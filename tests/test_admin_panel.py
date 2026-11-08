@@ -806,6 +806,11 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(self.post("/alarmes/99/alternar").status_code, 404)
 
     def test_alarm_pages(self):
+        # Este teste simula fluxos reais e depende do binario nfdump.
+        # O job unitario nao instala ferramentas do ambiente de coleta.
+        from fmn_filters.flow_query import NFDUMP
+        if not os.path.isfile(NFDUMP):
+            self.skipTest("nfdump ausente (teste de integracao)")
         self.login()
         page = self.c.get("/alarmes")
         self.assertEqual(page.status_code, 200)
