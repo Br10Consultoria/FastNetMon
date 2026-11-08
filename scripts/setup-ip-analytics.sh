@@ -12,6 +12,17 @@ mariadb orbymon -e "SELECT 1" >/dev/null
 echo "=== Criando tabelas IP sem alterar schema existente ==="
 mariadb orbymon < "$BASE/sql/ip_analytics.sql"
 mariadb orbymon < "$BASE/sql/interface_names.sql"
+# A rotina ip_analytics.prune() remove somente dados antigos destas duas tabelas.
+# O instalador principal libera SELECT/INSERT/UPDATE ao usuario do pipeline,
+# portanto DELETE deve ser concedido aqui em escopo minimo antes de iniciar o servico.
+echo "=== Permissoes minimas para retencao IP ==="
+DB_USER=$(sed -n 's/^ORBYMON_DB_USER=//p' /etc/orbymon/pipeline.env | tr -d "\"' " | head -n 1)
+DB_USER=${DB_USER:-orbymon_writer}
+[[ "$DB_USER" =~ ^[A-Za-z0-9_]+$ ]] || { echo "ORBYMON_DB_USER invalido" >&2; exit 1; }
+mariadb <<SQL
+GRANT DELETE ON orbymon.orby_ip_pairs_minute TO '$DB_USER'@'127.0.0.1';
+GRANT DELETE ON orbymon.orby_ip_ingested_files TO '$DB_USER'@'127.0.0.1';
+SQL
 echo "=== Validacao de leitura de arquivos reais ==="
 runuser -u orbymon -- "$BASE/.venv/bin/python" -m fmn_filters.ip_analytics \
   --source huawei --dry-run --max-files 2
