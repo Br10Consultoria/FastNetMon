@@ -135,8 +135,11 @@ def validate_config(obj):
         net = ip_network(cidr, strict=True)
         if net.version != 6 or not net.is_global:
             raise ValueError("ipv6_protected_cidrs aceita apenas prefixos IPv6 publicos: " + str(cidr))
-    if type(obj["enabled"]) is not bool or obj["source"] != "huawei":
-        raise ValueError("enabled booleano e source huawei obrigatorios")
+    if (type(obj["enabled"]) is not bool
+            or obj["source"] not in ("none", "huawei", "mikrotik")
+            or (obj["enabled"] and obj["source"] == "none")):
+        raise ValueError("enabled booleano; source none (inativo), huawei ou mikrotik")
+
     for key in ("cgnat_profile_path", "nat_socket"):
         if not isinstance(obj[key], str) or not obj[key].startswith("/"):
             raise ValueError(key + " deve ser caminho absoluto")
@@ -185,7 +188,10 @@ def load_profile(cfg):
 
 def build_scopes(cfg, profile=None):
     profile = profile if profile is not None else load_profile(cfg)
-    return ScopeMap(validate_profile(profile), cfg["extra_infrastructure_cidrs"],
+    profile = validate_profile(profile)
+    if cfg["enabled"] and not profile["protected_cidrs"]:
+        raise ValueError("Configure blocos protegidos antes de habilitar deteccao")
+    return ScopeMap(profile, cfg["extra_infrastructure_cidrs"],
                     cfg.get("ipv6_protected_cidrs", []))
 
 

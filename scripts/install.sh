@@ -7,8 +7,10 @@
 # Opcoes:
 #   --public-host H     IP ou dominio do servidor (certificado HTTPS do Grafana). Padrao: primeiro IP da maquina
 #   --admin-user NOME   primeiro usuario do painel (padrao admin; senha gerada em /root/orbyflow-painel-acesso.txt)
-#   --a10-ip IP         IP de origem do log NAT do A10: o receptor escuta direto na TCP/5514 aceitando so esse IP
-#   --mikrotik          liga tambem o coletor NetFlow do MikroTik (UDP/2057)
+#   --huawei            habilita coletor NetFlow Huawei (UDP/2056) e importador Huawei
+#   --mikrotik          habilita coletor NetFlow MikroTik (UDP/2057)
+#   --a10-ip IP         ativa receptor NAT A10 na TCP/5514 aceitando somente esse IP
+#   Sem opcoes de integracao: prepara painel, banco, regras e dashboards sem fornecedor
 #   --sem-clickhouse    nao instala o ClickHouse (dashboards e detalhe ficam no MariaDB)
 #   --sem-grafana       nao instala o Grafana (so painel web e deteccao)
 #   --sem-geoip         nao pergunta a licenca MaxMind (ASN/pais)
@@ -20,12 +22,13 @@ set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "Execute com sudo" >&2; exit 1; }
 BASE="$(cd "$(dirname "$0")/.." && pwd)"
 LOG=/var/log/orbyflow-install.log
-PUBLIC_HOST="" ADMIN_USER=admin A10_IP="" MIKROTIK=0 CLICKHOUSE=1 GRAFANA=1 GEOIP=1 ASK=1
+PUBLIC_HOST="" ADMIN_USER=admin A10_IP="" HUAWEI=0 MIKROTIK=0 CLICKHOUSE=1 GRAFANA=1 GEOIP=1 ASK=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --public-host) PUBLIC_HOST="${2:-}"; shift 2 ;;
     --admin-user) ADMIN_USER="${2:-}"; shift 2 ;;
     --a10-ip) A10_IP="${2:-}"; shift 2 ;;
+    --huawei) HUAWEI=1; shift ;;
     --mikrotik) MIKROTIK=1; shift ;;
     --sem-clickhouse) CLICKHOUSE=0; shift ;;
     --sem-grafana) GRAFANA=0; shift ;;
@@ -73,9 +76,18 @@ systemctl enable --now mariadb >/dev/null
 # ------------------------------------------------------------------ 2. usuario, diretorios e coletores
 step "2/14 Usuario orbymon, diretorios e coletores NetFlow"
 run bootstrap-pilot.sh
-systemctl enable --now orbymon-nfcapd@huawei.service
-(( MIKROTIK )) && systemctl enable --now orbymon-nfcapd@mikrotik.service
-systemctl is-active orbymon-nfcapd@huawei.service
+if (( HUAWEI )); then
+  systemctl enable --now orbymon-nfcapd@huawei.service
+  systemctl is-active orbymon-nfcapd@huawei.service
+else
+  echo "Huawei: coletor nao iniciado (configure depois se necessario)"
+fi
+if (( MIKROTIK )); then
+  systemctl enable --now orbymon-nfcapd@mikrotik.service
+  systemctl is-active orbymon-nfcapd@mikrotik.service
+else
+  echo "MikroTik: coletor nao iniciado (configure depois se necessario)"
+fi
 
 # ------------------------------------------------------------------ 3. python
 step "3/14 Ambiente Python (.venv)"
@@ -138,7 +150,11 @@ fi
 
 # ------------------------------------------------------------------ 7. fluxos e enriquecimento
 step "7/14 Pares de IP, interfaces e GeoIP"
-run setup-ip-analytics.sh
+if (( HUAWEI )); then
+  run setup-ip-analytics.sh
+else
+  run setup-ip-analytics.sh --no-start
+fi
 run setup-interface-names.sh
 if (( GEOIP )); then
   if [[ ! -s /etc/GeoIP.conf ]] || ! grep -Eq '^[[:space:]]*LicenseKey[[:space:]]+[A-Za-z0-9_]{10,}' /etc/GeoIP.conf; then
@@ -168,8 +184,10 @@ fi
 
 # ------------------------------------------------------------------ 8. deteccao
 step "8/14 Perfil CGNAT e deteccao bidirecional"
-run setup-cgnat-baseline.sh
-run setup-bidir.sh
+# Sem IPs, ASNs ou pools reais preconfigurados: nunca importar os exemplos do lab.
+run setup-neutral-config.sh
+# Banco/schema e painel preparados, mas sem receptor A10 nem detector ligado.
+run setup-bidir.sh --no-start
 if [[ -n "$A10_IP" ]]; then
   install -d -m 0755 /etc/systemd/system/orbymon-a10-nat.service.d
   cat > /etc/systemd/system/orbymon-a10-nat.service.d/10-porta-5514.conf <<UNIT
@@ -201,8 +219,8 @@ run setup-mitigation.sh
 run setup-health.sh
 
 step "12/14 Desempenho e portas do CGNAT"
-run setup-performance.sh
-run setup-cgnat-ports.sh
+run setup-performance.sh --no-start
+run setup-cgnat-ports.sh --no-start
 
 # ------------------------------------------------------------------ 13. clickhouse
 if (( CLICKHOUSE )); then
@@ -215,12 +233,13 @@ fi
 
 # ------------------------------------------------------------------ 14. verificacao
 step "14/14 Verificacao"
-UNITS="mariadb orbymon-nfcapd@huawei orbymon-a10-nat orbymon-admin orbymon-flow-rollup-huawei.timer
-orbymon-ip-huawei.timer orbymon-bidir-huawei.timer orbymon-filter-rules.timer orbymon-health.timer
+UNITS="mariadb orbymon-admin orbymon-filter-rules.timer orbymon-health.timer
 orbymon-reputation.timer orbymon-backup.timer orbymon-mitigation.timer orbymon-calibrate.timer"
+(( HUAWEI )) && UNITS="$UNITS orbymon-nfcapd@huawei.service orbymon-ip-huawei.timer"
+(( MIKROTIK )) && UNITS="$UNITS orbymon-nfcapd@mikrotik.service"
+[[ -n "$A10_IP" ]] && UNITS="$UNITS orbymon-a10-nat.service"
 (( GRAFANA )) && UNITS="$UNITS grafana-server"
 (( CLICKHOUSE )) && UNITS="$UNITS clickhouse-server"
-(( MIKROTIK )) && UNITS="$UNITS orbymon-nfcapd@mikrotik"
 FAIL=0
 for u in $UNITS; do
   st=$(systemctl is-active "$u" 2>/dev/null || true)
@@ -237,13 +256,14 @@ $( (( GRAFANA )) && echo "Grafana:     https://$PUBLIC_HOST:3000  (usuario e sen
 Certificados autoassinados: o navegador vai pedir confirmacao.
 
 Faltam (pelo painel ou no equipamento):
-  1. Painel > Rede: blocos do provedor, pools CGNAT, rede privada e ASN (vem com o exemplo: AJUSTE)
-  2. Huawei/roteador: exportar NetStream/NetFlow para $IP UDP/2056$( (( MIKROTIK )) && echo " (MikroTik: UDP/2057)")
-  3. A10: enviar o log NAT para $IP TCP/$( [[ -n "$A10_IP" ]] && echo 5514 || echo "5514 (rode de novo com --a10-ip IP_DO_A10)")
-  4. Painel > Telegram e E-mail/Webhook: avisos
-  5. Painel > Clientes: integracao com o ERP; Painel > Mitigacao: BGP (fica em simulacao)
-  6. Firewall (nao alterado): liberar 2056/udp so do roteador, 5514/tcp so do A10,
-     8443 e 3000/tcp so da rede de gerencia
+  1. Painel > Rede: INFORMAR os blocos reais, redes internas, ASN e pools CGNAT.
+     Nao ha blocos de clientes nem vendor predefinidos. Deteccao inicialmente desligada.
+  2. Escolher exportadores depois: --huawei (UDP/2056), --mikrotik (UDP/2057).
+  3. Se existir NAT A10, integrar depois: --a10-ip IP_DO_A10 (TCP/5514).
+  4. Painel > Telegram e E-mail/Webhook: configurar avisos.
+  5. Painel > Clientes: ERP; Painel > Mitigacao: BGP apenas em simulacao.
+  6. Firewall NAO alterado: liberar portas de coleta apenas dos equipamentos autorizados;
+     8443 e 3000/tcp apenas da rede de gerencia.
   7. Guardar fora do servidor a chave dos backups: /etc/orbymon/backup.key
 Log da instalacao: $LOG
 MSG

@@ -1,0 +1,12 @@
+{
+  "protected_cidrs": [],
+  "cgnat_pools": [],
+  "dedicated_public_cidrs": [],
+  "infrastructure_public_cidrs": [],
+  "lookback_hours": 1,
+  "settle_minutes": 5,
+  "min_samples": 10,
+  "max_rows": 80000,
+  "inside_private_cidrs": [],
+  "cgnat_pool_metadata": {}
+}

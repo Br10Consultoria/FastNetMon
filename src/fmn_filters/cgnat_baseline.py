@@ -37,8 +37,14 @@ def validate_config(raw):
             net = ip_network(cidr, strict=True)
             if net.version != 4 or not net.is_global:
                 raise ValueError("Apenas prefixos publicos IPv4; CGNAT 100.64/10 nao e pool publico")
+    # Instalacao neutra: permite rede ainda nao configurada SOMENTE se
+    # nenhuma classificacao/metadata for fornecida. A deteccao permanece inativa.
     if not raw["protected_cidrs"]:
-        raise ValueError("protected_cidrs obrigatorio")
+        if any(raw.get(k) for k in ("cgnat_pools", "dedicated_public_cidrs",
+                                    "infrastructure_public_cidrs", "inside_private_cidrs",
+                                    "cgnat_pool_metadata")):
+            raise ValueError("protected_cidrs obrigatorio ao declarar faixas")
+
     protected = [ip_network(s) for s in raw["protected_cidrs"]]
     if any(a.overlaps(b) for n, a in enumerate(protected) for b in protected[n+1:]):
         raise ValueError("protected_cidrs nao pode ter sobreposicao")
