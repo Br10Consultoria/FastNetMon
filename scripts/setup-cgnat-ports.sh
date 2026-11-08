@@ -6,6 +6,10 @@
 set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "Execute com sudo" >&2; exit 1; }
 BASE="$(cd "$(dirname "$0")/.." && pwd)"
+START=1
+for arg in "$@"; do
+  case "$arg" in --no-start) START=0 ;; *) echo "Opcao invalida: $arg"; exit 2 ;; esac
+done
 
 echo "=== Tabela ==="
 mariadb orbymon < "$BASE/sql/cgnat_ports.sql"
@@ -18,9 +22,13 @@ done
 echo "permissao de gravacao para $DB_USER"
 
 echo "=== Receptor NAT ==="
-systemctl restart orbymon-a10-nat
-sleep 3
-systemctl is-active orbymon-a10-nat
+if (( START )); then
+  systemctl restart orbymon-a10-nat
+  sleep 3
+  systemctl is-active orbymon-a10-nat
+else
+  echo "Receptor A10 nao iniciado (modo neutro)"
+fi
 
 echo "=== Dashboard ==="
 bash "$BASE/scripts/deploy-live-dashboards.sh" | grep -i "cgnat-portas" || true
