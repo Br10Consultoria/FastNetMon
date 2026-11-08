@@ -5,6 +5,10 @@
 set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "Execute com sudo" >&2; exit 1; }
 BASE="$(cd "$(dirname "$0")/.." && pwd)"
+START=1
+for arg in "$@"; do
+  case "$arg" in --no-start) START=0 ;; *) echo "Opcao invalida: $arg"; exit 2 ;; esac
+done
 
 echo "=== Tabelas agregadas ==="
 mariadb orbymon < "$BASE/sql/flow_aggregates.sql"
@@ -16,12 +20,14 @@ for host in $(mariadb -NBe "SELECT Host FROM mysql.user WHERE User='$DB_USER'");
   done
 done
 echo "o rollup passa a gravar os agregados na proxima execucao"
-systemctl restart orbymon-flow-rollup-huawei.service 2>/dev/null || true
+if (( START )); then
+  systemctl restart orbymon-flow-rollup-huawei.service 2>/dev/null || true
+fi
 
 echo "=== Preenchendo com o historico do detalhado (opcional; blocos de 15 min, mostra 1 linha por hora; Ctrl+C pode interromper) ==="
 # mesmo usuario e ambiente dos servicos (o EnvironmentFile e lido pelo systemd, nunca executado)
 # baixa prioridade de disco/CPU; uma falha aqui nao impede o resto (os agregados se completam com o tempo)
-if ! systemd-run --quiet --wait --pipe --collect -p User=orbymon -p EnvironmentFile=/etc/orbymon/pipeline.env \
+if (( START )) && ! systemd-run --quiet --wait --pipe --collect -p User=orbymon -p EnvironmentFile=/etc/orbymon/pipeline.env \
   -p Nice=10 -p IOSchedulingClass=idle \
   --setenv=PYTHONPATH="$BASE/src" "$BASE/.venv/bin/python" -m fmn_filters.flow_rollup \
   --config /etc/orbymon/bidir.json --backfill-aggregates 2>&1; then
