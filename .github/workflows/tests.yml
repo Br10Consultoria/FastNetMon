@@ -17,6 +17,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Dependencias do painel para testes
         run: python -m pip install -e '.[admin]'
+      - name: nfdump para testes de filtros de alarme
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq nfdump
       - name: Testes unitarios
         run: PYTHONPATH=src python -m unittest discover -s tests -v
       - name: Validar regras
