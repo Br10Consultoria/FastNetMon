@@ -34,6 +34,7 @@ import urllib.request
 
 FIREHOL = "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/"
 THREATFOX_API = "https://threatfox-api.abuse.ch/api/v1/"
+URLHAUS_API = "https://urlhaus-api.abuse.ch/v1/urls/recent/"
 MAX_DOWNLOAD = 64 * 1024 * 1024
 STATE_DIR = "/var/lib/orbymon/threat"
 MAX_WINDOW = timedelta(hours=6)
@@ -61,6 +62,10 @@ FEEDS = (
     Feed("spamhaus_drop", "Spamhaus DROP", "reputacao", FIREHOL + "spamhaus_drop.netset"),
     Feed("et_compromised", "Emerging Threats comprometidos", "reputacao",
          "https://rules.emergingthreats.net/blockrules/compromised-ips.txt"),
+    Feed("ipthreat_100", "IPThreat 100 (IPs suspeitos)", "reputacao",
+         "https://lists.ipthreat.net/file/ipthreat-lists/threat/threat-100.txt"),
+    Feed("urlhaus", "URLhaus (IP literal de URL maliciosa ativa)", "reputacao",
+         URLHAUS_API, "urlhaus"),
 )
 FEED_BY_NAME = {f.name: f for f in FEEDS}
 
@@ -120,15 +125,49 @@ def parse_threatfox(text):
     return out
 
 
+def parse_urlhaus(text):
+    """Somente host IPv4/IPv6 literal de URL ativa. Nunca resolver dominios
+    via DNS: um site compartilhado/CDN nao comprova que o IP inteiro e malicioso.
+    O endpoint recent limita a ultimas 1000 URLs; nao e uma lista completa.
+    """
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        raise ValueError("URLhaus: JSON invalido") from None
+    if not isinstance(data, dict) or data.get("query_status") not in ("ok", "no_results"):
+        raise ValueError("URLhaus: resposta ou status invalido")
+    rows = data.get("urls") or []
+    if not isinstance(rows, list):
+        raise ValueError("URLhaus: formato de URLs invalido")
+    out, seen = [], set()
+    for row in rows:
+        if not isinstance(row, dict) or row.get("url_status") != "online":
+            continue
+        try:
+            addr = ip_address(row.get("host") or "")
+        except ValueError:
+            continue
+        if not addr.is_global or addr in seen:
+            continue
+        seen.add(addr)
+        out.append((ip_network(str(addr)), 0, "URL ativa de distribuicao de malware"))
+    return out
+
+
 def fetch(feed, settings, opener=urllib.request.urlopen, timeout=60):
     headers = {"User-Agent": "OrbyFlow-threat/1.0"}
     data = None
     if feed.fmt == "threatfox":
         key = settings.get("threatfox_key", "")
         if not key:
-            raise LookupError("sem Auth-Key do abuse.ch (painel > C2 e botnets)")
+            raise LookupError("sem Auth-Key ThreatFox (painel > C2 e botnets)")
         headers.update({"Auth-Key": key, "Content-Type": "application/json"})
         data = json.dumps({"query": "get_iocs", "days": 7}).encode()
+    elif feed.fmt == "urlhaus":
+        key = settings.get("urlhaus_key", "")
+        if not key:
+            raise LookupError("sem Auth-Key URLhaus (painel > C2 e botnets)")
+        headers["Auth-Key"] = key
     req = urllib.request.Request(feed.url, data=data, headers=headers)
     with opener(req, timeout=timeout) as resp:
         body = resp.read(MAX_DOWNLOAD + 1)
@@ -141,12 +180,15 @@ def fetch(feed, settings, opener=urllib.request.urlopen, timeout=60):
         except (ValueError, AttributeError):
             status = "resposta invalida"
         if status not in ("ok", "no_result"):
-            raise ValueError("ThreatFox: %s" % str(status)[:80])
+            raise ValueError("ThreatFox: status nao aceito")
+    if feed.fmt == "urlhaus":
+        parse_urlhaus(text)  # valida formato antes de substituir cache
     return text
 
 
 def parse(feed, text):
-    return {"threatfox": parse_threatfox, "c2intel": parse_c2intel}.get(feed.fmt, parse_plain)(text)
+    return {"threatfox": parse_threatfox, "c2intel": parse_c2intel,
+            "urlhaus": parse_urlhaus}.get(feed.fmt, parse_plain)(text)
 
 
 def refresh(state_dir, settings, db=None, opener=urllib.request.urlopen, now=None, force=False, log=print):
@@ -415,7 +457,9 @@ def settings_from_env(env):
     every = int(env.get("ORBYMON_THREAT_REFRESH_H", "6") or 6)
     if not 1 <= every <= 168:
         raise ValueError("ORBYMON_THREAT_REFRESH_H entre 1 e 168")
-    return {"disabled": disabled, "refresh_h": every, "threatfox_key": env.get("THREATFOX_AUTH_KEY", "").strip(),
+    return {"disabled": disabled, "refresh_h": every,
+            "threatfox_key": env.get("THREATFOX_AUTH_KEY", "").strip(),
+            "urlhaus_key": env.get("URLHAUS_AUTH_KEY", "").strip(),
             "events_reputation": env.get("ORBYMON_THREAT_EVENTS_REPUTATION", "0").strip() == "1"}
 
 
