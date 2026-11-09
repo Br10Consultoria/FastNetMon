@@ -469,6 +469,11 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                     f.get("spamhaus_dqs_key", "").strip() or current.get("SPAMHAUS_DQS_KEY", ""))
                 if dqs_key and not re.fullmatch(r"[A-Za-z0-9]{26}", dqs_key):
                     raise ValueError("chave Spamhaus DQS: 26 caracteres alfanumericos (nao e token da API HTTPS)")
+                from ..spamhaus_https import valid_key
+                https_key = "" if f.get("clear_spamhaus_https_key") else (
+                    f.get("spamhaus_https_key", "").strip() or current.get("SPAMHAUS_HTTPS_KEY", ""))
+                if https_key and not valid_key(https_key):
+                    raise ValueError("Token HTTPS Spamhaus invalido (use o Bearer completo, sem 'Bearer ')")
                 every = int(f.get("heavy_every_h", "6"))
                 if not 1 <= every <= 168:
                     raise ValueError("intervalo das DNSBL entre 1 e 168 horas")
@@ -477,7 +482,8 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                 config.save_reputation({"ORBYMON_REP_DISABLED": ",".join(disabled),
                                         "ORBYMON_REP_DNSBL": "1" if f.get("dnsbl") else "0",
                                         "ORBYMON_REP_HEAVY_EVERY_H": every, "ABUSEIPDB_API_KEY": key,
-                                        "SPAMHAUS_DQS_KEY": dqs_key})
+                                        "SPAMHAUS_DQS_KEY": dqs_key,
+                                        "SPAMHAUS_HTTPS_KEY": https_key})
                 if dqs_key != current.get("SPAMHAUS_DQS_KEY", ""):
                     try:
                         store.invalidate_reputation_dnsbl_check()
@@ -485,7 +491,8 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                         flash("Aviso: nova consulta DNSBL pendente do proximo intervalo (%s)." % str(exc)[:90])
                 return {"desativadas": disabled, "dnsbl": bool(f.get("dnsbl")), "intervalo_h": every,
                         "abuseipdb": "configurada" if key else "sem chave",
-                        "spamhaus_dqs": "configurada" if dqs_key else "sem chave"}
+                        "spamhaus_dqs": "configurada" if dqs_key else "sem chave",
+                        "spamhaus_https": "configurada" if https_key else "sem chave"}
             safe("reputacao_alterada", apply, "Configuração salva. Vale na próxima verificação (de hora em hora).")
             return redirect(url_for("reputation"))
         try:
@@ -498,6 +505,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
         disabled = {n.strip() for n in current.get("ORBYMON_REP_DISABLED", "").split(",") if n.strip()}
         key = current.get("ABUSEIPDB_API_KEY", "")
         dqs_key = current.get("SPAMHAUS_DQS_KEY", "")
+        https_key = current.get("SPAMHAUS_HTTPS_KEY", "")
         return render_template("reputation.html", active=active_groups[:750], removed=removed_groups[:750],
                                active_count=len(active_groups), removed_count=len(removed_groups),
                                form=public_query_filters(filters), source_options=[
@@ -507,7 +515,34 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                                dnsbl_on=current.get("ORBYMON_REP_DNSBL", "1") != "0",
                                every=current.get("ORBYMON_REP_HEAVY_EVERY_H", "6"),
                                key_masked=(key[:4] + "••••" + key[-4:]) if key else "",
-                               dqs_masked=(dqs_key[:4] + "••••" + dqs_key[-4:]) if dqs_key else "")
+                               dqs_masked=(dqs_key[:4] + "••••" + dqs_key[-4:]) if dqs_key else "",
+                               spamhaus_https_set=bool(https_key))
+
+    @app.route("/reputacao/spamhaus-consultar", methods=["POST"])
+    def spamhaus_https_lookup():
+        # Consulta manual de UM IP por vez: nao gastar milhares de chamadas
+        # antes de saber a franquia contratada de API HTTPS.
+        from ..spamhaus_https import check_ip
+        key = config.reputation().get("SPAMHAUS_HTTPS_KEY", "")
+        if not key:
+            flash("Cadastre primeiro a chave de API HTTPS Spamhaus na pagina Reputacao.")
+            return redirect(url_for("reputation"))
+        ip = (request.form.get("ip") or "").strip()
+        try:
+            # Impedir URLs/parametros arbitrarios: apenas ip_address no helper.
+            result = check_ip(ip, key)
+            if result["listed"]:
+                msg = "Spamhaus HTTPS: %s LISTADO (%s)." % (result["ip"], ", ".join(result["codes"]))
+            elif result["pbl_only"]:
+                msg = "Spamhaus HTTPS: %s consta apenas na PBL (politica de email; nao comprova abuso)." % result["ip"]
+            else:
+                msg = "Spamhaus HTTPS: %s nao consta na ZEN nesta consulta." % result["ip"]
+            flash(msg)
+            audit("spamhaus_https_consulta", result["ip"])
+        except ValueError as exc:
+            # Erros nao exibem URL autenticada nem chave do provedor.
+            flash(str(exc))
+        return redirect(url_for("reputation"))
 
     @app.route("/reputacao/exportar.csv")
     def reputation_export():
@@ -537,7 +572,11 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                 key = "" if f.get("clear_key") else (f.get("threatfox_key", "").strip() or
                                                      current.get("THREATFOX_AUTH_KEY", ""))
                 if key and not re.fullmatch(r"[A-Za-z0-9]{20,128}", key):
-                    raise ValueError("Auth-Key do abuse.ch com formato inválido")
+                    raise ValueError("Auth-Key ThreatFox com formato inválido")
+                urlhaus_key = "" if f.get("clear_urlhaus_key") else (
+                    f.get("urlhaus_key", "").strip() or current.get("URLHAUS_AUTH_KEY", ""))
+                if urlhaus_key and not re.fullmatch(r"[A-Za-z0-9]{20,128}", urlhaus_key):
+                    raise ValueError("Auth-Key URLhaus com formato invalido")
                 every = int(f.get("refresh_h", "6"))
                 if not 1 <= every <= 168:
                     raise ValueError("atualização das listas entre 1 e 168 horas")
@@ -545,9 +584,10 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                 disabled = [n for n in names if n not in enabled]
                 config.save_threat({"ORBYMON_THREAT_DISABLED": ",".join(disabled), "ORBYMON_THREAT_REFRESH_H": every,
                                     "ORBYMON_THREAT_EVENTS_REPUTATION": "1" if f.get("events_rep") else "0",
-                                    "THREATFOX_AUTH_KEY": key})
+                                    "THREATFOX_AUTH_KEY": key, "URLHAUS_AUTH_KEY": urlhaus_key})
                 return {"desativadas": disabled, "atualizacao_h": every, "alerta_reputacao": bool(f.get("events_rep")),
-                        "threatfox": "configurada" if key else "sem chave"}
+                        "threatfox": "configurada" if key else "sem chave",
+                        "urlhaus": "configurada" if urlhaus_key else "sem chave"}
             safe("ameacas_alteradas", apply, "Configuração salva. Vale na próxima execução (a cada 10 min).")
             return redirect(url_for("threats"))
         a = request.args
@@ -562,12 +602,15 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                 ip = ""
         disabled = {n.strip() for n in current.get("ORBYMON_THREAT_DISABLED", "").split(",") if n.strip()}
         summary = {r[0]: {"cpes": r[1], "pares": r[2], "remotos": r[3]} for r in store.threat_summary(days)}
-        return render_template("threats.html", hits=store.threat_hits(cat, ip, days), summary=summary,
+        return render_template("threats.html", hits=store.threat_hits(cat, ip, days),
+                               inbound=store.threat_inbound(cat, ip, days), summary=summary,
                                sources=store.threat_sources(), feeds=FEEDS, disabled=disabled, categories=CATEGORIES,
                                form={"cat": cat, "dias": str(days), "ip": ip},
                                every=current.get("ORBYMON_THREAT_REFRESH_H", "6"),
                                events_rep=current.get("ORBYMON_THREAT_EVENTS_REPUTATION", "0") == "1",
-                               key_set=bool(current.get("THREATFOX_AUTH_KEY")), human_bytes=human_bytes)
+                               key_set=bool(current.get("THREATFOX_AUTH_KEY")),
+                               urlhaus_key_set=bool(current.get("URLHAUS_AUTH_KEY")),
+                               human_bytes=human_bytes)
 
     @app.route("/grupos-asn", methods=["GET", "POST"])
     def asn_groups():
