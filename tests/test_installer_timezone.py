@@ -25,6 +25,11 @@ class InstallerTimezoneTests(unittest.TestCase):
         self.assertIn('timedatectl set-timezone "$TIMEZONE"', s)
         self.assertIn('chmod 0600 "$TZ_MARKER"', s)
         self.assertIn('Fuso local preservado:', s)
+        self.assertIn('-s /etc/orbymon/pipeline.env && $TIMEZONE_EXPLICIT -eq 0', s)
+        self.assertIn('Fuso existente preservado na atualizacao:', s)
+        self.assertLess(
+            s.index('Fuso existente preservado na atualizacao:'),
+            s.index('Fuso configurado: $TIMEZONE'))
         self.assertLess(s.index('run bootstrap-pilot.sh'), s.index('TZ_MARKER='))
         self.assertLess(s.index('TZ_MARKER='), s.index('if (( HUAWEI )); then'))
 

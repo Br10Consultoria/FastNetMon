@@ -92,8 +92,14 @@ run bootstrap-pilot.sh
 # aplicar o padrao na primeira instalacao; em reexecucoes, preservar mudancas
 # posteriores feitas pelo administrador com timedatectl set-timezone.
 TZ_MARKER=/etc/orbymon/.timezone-initialized
-if [[ ! -f "$TZ_MARKER" ]] || (( TIMEZONE_EXPLICIT )); then
-  CURRENT_TIMEZONE=$(timedatectl show -p Timezone --value)
+CURRENT_TIMEZONE=$(timedatectl show -p Timezone --value)
+# Instalacoes anteriores a esta opcao ja tem pipeline.env, mas nao marcador.
+# Nelas, NAO substituir o fuso escolhido manualmente ao fazer upgrade.
+if [[ ! -f "$TZ_MARKER" && -s /etc/orbymon/pipeline.env && $TIMEZONE_EXPLICIT -eq 0 ]]; then
+  printf '%s\n' "$CURRENT_TIMEZONE" > "$TZ_MARKER"
+  chmod 0600 "$TZ_MARKER"
+  echo "Fuso existente preservado na atualizacao: $CURRENT_TIMEZONE"
+elif [[ ! -f "$TZ_MARKER" ]] || (( TIMEZONE_EXPLICIT )); then
   if [[ "$CURRENT_TIMEZONE" != "$TIMEZONE" ]]; then
     timedatectl set-timezone "$TIMEZONE"
   fi
@@ -101,7 +107,7 @@ if [[ ! -f "$TZ_MARKER" ]] || (( TIMEZONE_EXPLICIT )); then
   chmod 0600 "$TZ_MARKER"
   echo "Fuso configurado: $TIMEZONE (antes: $CURRENT_TIMEZONE)"
 else
-  echo "Fuso local preservado: $(timedatectl show -p Timezone --value)"
+  echo "Fuso local preservado: $CURRENT_TIMEZONE"
 fi
 if [[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)" != yes ]]; then
   echo "AVISO: NTP ainda nao consta como sincronizado; verifique timedatectl status."
