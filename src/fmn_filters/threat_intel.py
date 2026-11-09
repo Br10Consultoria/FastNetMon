@@ -207,8 +207,8 @@ def refresh(state_dir, settings, db=None, opener=urllib.request.urlopen, now=Non
         try:
             text = fetch(feed, settings, opener)
             n = len(parse(feed, text))
-            if n == 0 and path.exists() and feed.fmt != "threatfox":
-                raise ValueError("lista veio vazia; mantida a copia anterior")
+            if n == 0 and feed.fmt not in ("threatfox", "urlhaus"):
+                raise ValueError("lista sem enderecos IP validos; mantida copia anterior")
             tmp = path.with_suffix(".tmp")
             tmp.write_text(text, encoding="utf-8")
             tmp.replace(path)
