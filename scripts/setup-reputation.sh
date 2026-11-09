@@ -15,6 +15,9 @@ PY="$BASE/.venv/bin/python"
 
 echo "=== Tabelas ==="
 mariadb orbymon < "$BASE/sql/reputation.sql"
+# Painel administrativo pode invalidar SOMENTE o horario de uma verificacao
+# antiga apos mudanca de CIDR (sem alterar registros, status ou conteudo).
+mariadb -e "GRANT UPDATE (last_ok) ON orbymon.orby_reputation_sources TO 'orbymon_admin'@'127.0.0.1'"
 DB_USER=$(sed -n 's/^ORBYMON_DB_USER=//p' /etc/orbymon/pipeline.env | tr -d '"'"'"' ')
 [[ "$DB_USER" =~ ^[A-Za-z0-9_]+$ ]] || { echo "ORBYMON_DB_USER invalido em pipeline.env" >&2; exit 1; }
 for host in $(mariadb -NBe "SELECT Host FROM mysql.user WHERE User='$DB_USER'"); do
