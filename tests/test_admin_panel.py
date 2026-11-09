@@ -121,6 +121,10 @@ class FakeStore:
     def invalidate_reputation_dnsbl_check(self):
         self.dnsbl_invalidated = True
 
+    def threat_inbound(self, category="", ip="", days=7, limit=500):
+        """No fake traffic by default; tests can add inbound sample later."""
+        return []
+
     def threat_hits(self, category="", ip="", days=7, limit=500):
         self.threat_args = (category, ip, days)
         return [{"cpe_ip": "100.64.70.39", "remote_ip": "45.9.9.9", "protocol": "udp", "remote_port": 0,
