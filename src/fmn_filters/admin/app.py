@@ -455,6 +455,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
     @app.route("/reputacao", methods=["GET", "POST"])
     def reputation():
         from ..reputation import DNSBLS, SOURCES
+        from .reputation_view import parse_filters, public_query_filters
         current = config.reputation()
         names = [x.name for x in SOURCES] + [x.name for x in DNSBLS] + ["abuseipdb"]
         if request.method == "POST":
@@ -464,6 +465,10 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                 key = "" if f.get("clear_key") else (f.get("abuseipdb_key", "").strip() or current.get("ABUSEIPDB_API_KEY", ""))
                 if key and not re.fullmatch(r"[A-Za-z0-9]{40,128}", key):
                     raise ValueError("chave do AbuseIPDB com formato inválido")
+                dqs_key = "" if f.get("clear_spamhaus_key") else (
+                    f.get("spamhaus_dqs_key", "").strip() or current.get("SPAMHAUS_DQS_KEY", ""))
+                if dqs_key and not re.fullmatch(r"[A-Za-z0-9]{26}", dqs_key):
+                    raise ValueError("chave Spamhaus DQS: 26 caracteres alfanumericos (nao e token da API HTTPS)")
                 every = int(f.get("heavy_every_h", "6"))
                 if not 1 <= every <= 168:
                     raise ValueError("intervalo das DNSBL entre 1 e 168 horas")
@@ -471,19 +476,53 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                 disabled = [n for n in names if n not in enabled]
                 config.save_reputation({"ORBYMON_REP_DISABLED": ",".join(disabled),
                                         "ORBYMON_REP_DNSBL": "1" if f.get("dnsbl") else "0",
-                                        "ORBYMON_REP_HEAVY_EVERY_H": every, "ABUSEIPDB_API_KEY": key})
+                                        "ORBYMON_REP_HEAVY_EVERY_H": every, "ABUSEIPDB_API_KEY": key,
+                                        "SPAMHAUS_DQS_KEY": dqs_key})
+                if dqs_key != current.get("SPAMHAUS_DQS_KEY", ""):
+                    try:
+                        store.invalidate_reputation_dnsbl_check()
+                    except Exception as exc:
+                        flash("Aviso: nova consulta DNSBL pendente do proximo intervalo (%s)." % str(exc)[:90])
                 return {"desativadas": disabled, "dnsbl": bool(f.get("dnsbl")), "intervalo_h": every,
-                        "abuseipdb": "configurada" if key else "sem chave"}
+                        "abuseipdb": "configurada" if key else "sem chave",
+                        "spamhaus_dqs": "configurada" if dqs_key else "sem chave"}
             safe("reputacao_alterada", apply, "Configuração salva. Vale na próxima verificação (de hora em hora).")
             return redirect(url_for("reputation"))
+        try:
+            filters = parse_filters(request.args, names)
+        except ValueError as exc:
+            abort(400, str(exc))
+        rows = store.reputation_records(filters)
+        active_groups = _group_listings([r for r in rows if r["saiu"] is None])
+        removed_groups = _group_listings([r for r in rows if r["saiu"] is not None])
         disabled = {n.strip() for n in current.get("ORBYMON_REP_DISABLED", "").split(",") if n.strip()}
         key = current.get("ABUSEIPDB_API_KEY", "")
-        return render_template("reputation.html", active=_group_listings(store.reputation_listings(True)),
-                               removed=_group_listings(store.reputation_listings(False)),
+        dqs_key = current.get("SPAMHAUS_DQS_KEY", "")
+        return render_template("reputation.html", active=active_groups[:750], removed=removed_groups[:750],
+                               active_count=len(active_groups), removed_count=len(removed_groups),
+                               form=public_query_filters(filters), source_options=[
+                                   (s.name, s.label) for s in SOURCES] +
+                                   [(s.name, s.label) for s in DNSBLS] + [("abuseipdb", "AbuseIPDB")],
                                sources=store.reputation_sources(), feeds=SOURCES, dnsbls=DNSBLS, disabled=disabled,
                                dnsbl_on=current.get("ORBYMON_REP_DNSBL", "1") != "0",
                                every=current.get("ORBYMON_REP_HEAVY_EVERY_H", "6"),
-                               key_masked=(key[:4] + "••••" + key[-4:]) if key else "")
+                               key_masked=(key[:4] + "••••" + key[-4:]) if key else "",
+                               dqs_masked=(dqs_key[:4] + "••••" + dqs_key[-4:]) if dqs_key else "")
+
+    @app.route("/reputacao/exportar.csv")
+    def reputation_export():
+        from ..reputation import DNSBLS, SOURCES
+        from .reputation_view import parse_filters, group_listings, csv_export
+        names = [x.name for x in SOURCES] + [x.name for x in DNSBLS] + ["abuseipdb"]
+        try:
+            filters = parse_filters(request.args, names)
+        except ValueError as exc:
+            abort(400, str(exc))
+        groups = group_listings(store.reputation_records(filters))
+        content = csv_export(groups)
+        return Response(content, content_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition":
+                                 'attachment; filename="orbyflow-blacklists-%s.csv"' % filters["estado"]})
 
     @app.route("/ameacas", methods=["GET", "POST"])
     def threats():
