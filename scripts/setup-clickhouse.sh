@@ -53,13 +53,12 @@ else
 fi
 
 echo "=== Pacotes ==="
-if [[ ! -f /etc/apt/sources.list.d/clickhouse.list ]]; then
+# Revalida e renova a chave tambem quando a origem ja existe (caso NO_PUBKEY).
+# Faz download da chave publicada pelo fornecedor e confirma fingerprint completo.
+if ! command -v curl >/dev/null || ! command -v gpg >/dev/null; then
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q apt-transport-https ca-certificates curl gnupg >/dev/null
-  curl -fsSL 'https://packages.clickhouse.com/rpm/lts/repodata/repomd.xml.key' \
-    | gpg --dearmor --yes -o /usr/share/keyrings/clickhouse-keyring.gpg
-  echo "deb [signed-by=/usr/share/keyrings/clickhouse-keyring.gpg arch=$(dpkg --print-architecture)] https://packages.clickhouse.com/deb lts main" \
-    > /etc/apt/sources.list.d/clickhouse.list
 fi
+bash "$BASE/scripts/repair-clickhouse-apt.sh"
 PIN=/etc/apt/preferences.d/clickhouse-orbyflow
 if [[ -n "$SERIES" ]]; then
   [[ "$SERIES" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "ORBYFLOW_CH_SERIES invalido" >&2; exit 1; }
