@@ -23,7 +23,13 @@ def valid_key(value):
     return bool(re.fullmatch(r"[A-Za-z0-9_+./=\-]{20,1024}", value or ""))
 
 
-def check_ip(ip, key, opener=urllib.request.urlopen):
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Nunca repassar token Bearer para outro dominio via redirecionamento.
+        return None
+
+
+def check_ip(ip, key, opener=None):
     if not valid_key(key):
         raise ValueError("Informe uma chave de consulta HTTPS Spamhaus valida no painel")
     try:
@@ -35,6 +41,8 @@ def check_ip(ip, key, opener=urllib.request.urlopen):
         "Accept": "application/json",
         "User-Agent": "OrbyFlow-reputation/1.0"
     })
+    if opener is None:
+        opener = urllib.request.build_opener(NoRedirect()).open
     try:
         with opener(request, timeout=12) as response:
             payload = response.read(16384)
