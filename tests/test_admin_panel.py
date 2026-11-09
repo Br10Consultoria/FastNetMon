@@ -711,7 +711,7 @@ class PanelTests(unittest.TestCase):
         self.login()
         csv_resp = self.c.get("/reputacao/exportar.csv")
         self.assertEqual(csv_resp.status_code, 200)
-        self.assertTrue(csv_resp.data.startswith(b"\\xef\\xbb\\xbf"))
+        self.assertTrue(csv_resp.data.startswith(bytes.fromhex("efbbbf")))
         self.assertIn(b"45.238.170.70", csv_resp.data)
         self.assertIn("attachment;", csv_resp.headers["Content-Disposition"])
         self.assertIn("IP ou bloco", csv_resp.data.decode("utf-8-sig"))
