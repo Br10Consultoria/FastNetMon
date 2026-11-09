@@ -80,6 +80,13 @@ if [[ ! -s "$KEY" || ! -s "$CERT" || ! -f "$MARKER" || "$(cat "$MARKER")" != "$P
 fi
 chown root:grafana "$KEY" "$CERT"
 chmod 0640 "$KEY" "$CERT"
+# Validar a permissao real sob o usuario do servico antes de anunciar HTTPS.
+for file in "$KEY" "$CERT"; do
+  runuser -u grafana -- test -r "$file" || {
+    echo "Grafana nao consegue ler o TLS: $file (verifique ACL em /etc/orbymon)" >&2
+    exit 1
+  }
+done
 {
   printf 'ORBYMON_GRAFANA_DB_PASSWORD=%s\n' "$DB_PASS"
   printf 'GF_SECURITY_ADMIN_USER=admin\n'
