@@ -399,6 +399,7 @@ def run(cfg, profile, settings, db=None, opener=urllib.request.urlopen, resolver
     scopes = build_scopes(cfg, profile)
     blocks = [ip_network(c) for c in profile["protected_cidrs"]] + \
              [ip_network(c, strict=False) for c in cfg.get("ipv6_protected_cidrs", [])]
+    ipv4_blocks = [b for b in blocks if b.version == 4]
     run_at = now or utcnow()
     disabled = settings["disabled"]
     listings, ok_sources, status = [], [], {}
@@ -437,8 +438,10 @@ def run(cfg, profile, settings, db=None, opener=urllib.request.urlopen, resolver
         abuse_due = source_due(last_ok(cur, "abuseipdb"))
     if settings["dnsbl"] and not dnsbl_due:
         log("DNSBL: proximo ciclo conforme intervalo de %s h" % settings["heavy_every_h"])
-    if settings["dnsbl"] and dnsbl_due:
-        addresses = [str(a) for b in blocks if b.version == 4 for a in b]
+    if settings["dnsbl"] and not ipv4_blocks:
+        log("DNSBL: nenhum bloco IPv4 cadastrado; nao registrar consulta como concluida")
+    if settings["dnsbl"] and dnsbl_due and ipv4_blocks:
+        addresses = [str(a) for b in ipv4_blocks for a in b]
         if len(addresses) > MAX_DNSBL_ADDRESSES:
             log("DNSBL ignorada: %d endereços (máximo %d)" % (len(addresses), MAX_DNSBL_ADDRESSES))
         else:
@@ -455,7 +458,7 @@ def run(cfg, profile, settings, db=None, opener=urllib.request.urlopen, resolver
                 status[bl.name] = (ok, error, len(addresses), len(hits))
     if settings["abuseipdb_key"] and not abuse_due and "abuseipdb" not in disabled:
         log("AbuseIPDB: proximo ciclo conforme intervalo de %s h" % settings["heavy_every_h"])
-    if settings["abuseipdb_key"] and abuse_due and "abuseipdb" not in disabled:
+    if settings["abuseipdb_key"] and abuse_due and ipv4_blocks and "abuseipdb" not in disabled:
         try:
             ipv4_blocks = [b for b in blocks if b.version == 4]
             subnet24_count = sum(1 if b.prefixlen >= 24 else 1 << (24 - b.prefixlen)
