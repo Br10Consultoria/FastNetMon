@@ -240,7 +240,10 @@ fi
 # ------------------------------------------------------------------ 14. verificacao
 step "14/14 Verificacao"
 UNITS="mariadb orbymon-admin orbymon-filter-rules.timer orbymon-health.timer
-orbymon-reputation.timer orbymon-backup.timer orbymon-mitigation.timer orbymon-calibrate.timer"
+orbymon-reputation.timer orbymon-backup.timer orbymon-mitigation.timer"
+# A etapa 8 usa setup-bidir.sh --no-start para nao executar o detector
+# nem a calibracao antes de configurar a rede. Por isso, nao tratar
+# orbymon-calibrate.timer como requisito de instalacao neutra.
 (( HUAWEI )) && UNITS="$UNITS orbymon-nfcapd@huawei.service orbymon-ip-huawei.timer"
 (( MIKROTIK )) && UNITS="$UNITS orbymon-nfcapd@mikrotik.service"
 [[ -n "$A10_IP" ]] && UNITS="$UNITS orbymon-a10-nat.service"
