@@ -68,6 +68,12 @@ run() { bash "$BASE/scripts/$1" "${@:2}"; }
 # ------------------------------------------------------------------ 1. pacotes
 step "1/14 Pacotes do sistema"
 export DEBIAN_FRONTEND=noninteractive
+# Numa retomada apos falha em 13/14, apt-get update da etapa 1 falharia
+# antes de chegar ao ClickHouse; corrigir keyring existente primeiro.
+if [[ -f /etc/apt/sources.list.d/clickhouse.list ]]; then
+  echo "Verificando assinatura do repositorio ClickHouse existente..."
+  bash "$BASE/scripts/repair-clickhouse-apt.sh"
+fi
 apt-get update -q
 apt-get install -y -q python3 python3-venv python3-pip git nfdump tcpdump mariadb-server mariadb-client openssl \
   curl gnupg ca-certificates apt-transport-https acl iputils-ping traceroute dnsutils rsync gzip >/dev/null
