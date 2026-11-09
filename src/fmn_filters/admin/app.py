@@ -262,6 +262,11 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                     meta[cidr] = {"name": name[:64], "max_users_per_ip": users}
                 new_prof["cgnat_pools"], new_prof["cgnat_pool_metadata"] = pools, meta
                 config.save_network(new_cfg, new_prof)
+                if set(new_prof["protected_cidrs"]) != set(profile["protected_cidrs"]):
+                    try:
+                        store.invalidate_reputation_cidr_check()
+                    except Exception as exc:
+                        flash("Aviso: consultas DNSBL/AbuseIPDB nao reagendadas (%s)." % str(exc)[:120])
                 try:
                     store.sync_prefixes(new_cfg, new_prof)          # dashboards usam os blocos novos
                 except Exception as exc:                             # nao desfaz a configuracao salva

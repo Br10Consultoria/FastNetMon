@@ -388,8 +388,13 @@ def notify(db, telegram, formatter, budget=10):
 
 
 # ------------------------------------------------------------------ execucao
-def last_ok(cur, name):
-    cur.execute("SELECT last_ok FROM orby_reputation_sources WHERE source=%s", (name,))
+def last_ok(cur, name, require_entries=False):
+    # Uma DNSBL nao foi realmente verificada quando a rede ainda tinha zero IPv4.
+    # Nao deixar que um status 'ok' com entries=0 adie a primeira varredura real.
+    sql = "SELECT last_ok FROM orby_reputation_sources WHERE source=%s"
+    if require_entries:
+        sql += " AND entries>0"
+    cur.execute(sql, (name,))
     row = cur.fetchone()
     return row[0] if row else None
 
@@ -399,6 +404,7 @@ def run(cfg, profile, settings, db=None, opener=urllib.request.urlopen, resolver
     scopes = build_scopes(cfg, profile)
     blocks = [ip_network(c) for c in profile["protected_cidrs"]] + \
              [ip_network(c, strict=False) for c in cfg.get("ipv6_protected_cidrs", [])]
+    ipv4_blocks = [b for b in blocks if b.version == 4]
     run_at = now or utcnow()
     disabled = settings["disabled"]
     listings, ok_sources, status = [], [], {}
@@ -432,13 +438,20 @@ def run(cfg, profile, settings, db=None, opener=urllib.request.urlopen, resolver
     dnsbl_due = True
     abuse_due = True
     if cur is not None:
-        dnsbl_prev = last_ok(cur, "dnsbl_spamhaus_zen") or last_ok(cur, "dnsbl_spamcop")
+        dnsbl_prev = last_ok(cur, "dnsbl_spamhaus_zen", require_entries=True) or \
+                     last_ok(cur, "dnsbl_spamcop", require_entries=True)
         dnsbl_due = source_due(dnsbl_prev)
         abuse_due = source_due(last_ok(cur, "abuseipdb"))
     if settings["dnsbl"] and not dnsbl_due:
         log("DNSBL: proximo ciclo conforme intervalo de %s h" % settings["heavy_every_h"])
-    if settings["dnsbl"] and dnsbl_due:
-        addresses = [str(a) for b in blocks if b.version == 4 for a in b]
+    if settings["dnsbl"] and not ipv4_blocks:
+        log("DNSBL: nenhum bloco IPv4 cadastrado; nao registrar consulta como concluida")
+    if settings["dnsbl"] and dnsbl_due and ipv4_blocks:
+        addresses = [str(a) for b in ipv4_blocks for a in b]
+        if len(addresses) <= MAX_DNSBL_ADDRESSES:
+            enabled_dnsbls = [bl for bl in DNSBLS if bl.name not in disabled]
+            log("DNSBL: consultando %d IPv4 em ate %d listas" % (
+                len(addresses), len(enabled_dnsbls)))
         if len(addresses) > MAX_DNSBL_ADDRESSES:
             log("DNSBL ignorada: %d endereços (máximo %d)" % (len(addresses), MAX_DNSBL_ADDRESSES))
         else:
@@ -455,7 +468,7 @@ def run(cfg, profile, settings, db=None, opener=urllib.request.urlopen, resolver
                 status[bl.name] = (ok, error, len(addresses), len(hits))
     if settings["abuseipdb_key"] and not abuse_due and "abuseipdb" not in disabled:
         log("AbuseIPDB: proximo ciclo conforme intervalo de %s h" % settings["heavy_every_h"])
-    if settings["abuseipdb_key"] and abuse_due and "abuseipdb" not in disabled:
+    if settings["abuseipdb_key"] and abuse_due and ipv4_blocks and "abuseipdb" not in disabled:
         try:
             ipv4_blocks = [b for b in blocks if b.version == 4]
             subnet24_count = sum(1 if b.prefixlen >= 24 else 1 << (24 - b.prefixlen)
