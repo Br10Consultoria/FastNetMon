@@ -17,7 +17,7 @@ class NeutralCalibrationVerificationTests(unittest.TestCase):
         self.assertIn('if [[ $START -eq 1 ]]; then', setup)
 
         verification = installer.split('step "14/14 Verificacao"', 1)[1]
-        required_units = verification.split('FAIL=0', 1)[0]
+        required_units = verification.split('UNITS="', 1)[1].split('"', 1)[0]
         self.assertNotIn("orbymon-calibrate.timer", required_units)
 
     def test_scripts_are_valid_bash(self):
