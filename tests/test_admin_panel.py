@@ -707,6 +707,25 @@ class PanelTests(unittest.TestCase):
         self.post("/reputacao", src=["ipsum"], heavy_every_h="6", abuseipdb_key="x'; rm -rf /")
         self.assertEqual(read_env(Path(self.env["ORBYMON_REPUTATION_ENV"]))["ABUSEIPDB_API_KEY"], key)
 
+    def test_reputation_csv_filters_and_dqs_key(self):
+        self.login()
+        csv_resp = self.c.get("/reputacao/exportar.csv")
+        self.assertEqual(csv_resp.status_code, 200)
+        self.assertTrue(csv_resp.data.startswith(b"\\xef\\xbb\\xbf"))
+        self.assertIn(b"45.238.170.70", csv_resp.data)
+        self.assertIn("attachment;", csv_resp.headers["Content-Disposition"])
+        self.assertIn("IP ou bloco", csv_resp.data.decode("utf-8-sig"))
+        self.assertEqual(self.c.get("/reputacao?estado=errado").status_code, 400)
+        self.assertEqual(self.c.get("/reputacao?bloco=192.0.2.0/24").status_code, 200)
+        self.assertNotIn(b"45.238.170.70", self.c.get("/reputacao?bloco=192.0.2.0/24").data)
+        self.post("/reputacao", src=["dnsbl_spamhaus_zen"], dnsbl="1",
+                  heavy_every_h="6", spamhaus_dqs_key="A" * 26)
+        config = read_env(Path(self.env["ORBYMON_REPUTATION_ENV"]))
+        self.assertEqual(config["SPAMHAUS_DQS_KEY"], "A" * 26)
+        self.assertTrue(self.db.dnsbl_invalidated)
+        self.assertNotIn(("A" * 26).encode(), self.c.get("/reputacao").data)
+        self.assertNotIn("A" * 26, json.dumps(self.db.audits))
+
     def test_threats_page_filters_and_secret_key(self):
         self.login()
         page = self.c.get("/ameacas?cat=bot&dias=30&ip=100.64.70.39")
