@@ -35,7 +35,8 @@ ORBYMON_REP_DISABLED=''
 ORBYMON_REP_DNSBL='1'
 ORBYMON_REP_HEAVY_EVERY_H='6'
 ABUSEIPDB_API_KEY=''
-SPAMHAUS_DQS_KEY=''"
+SPAMHAUS_DQS_KEY=''
+SPAMHAUS_HTTPS_KEY=''"
   if [[ -d /etc/orbymon/managed ]] && id orbymon-admin >/dev/null 2>&1; then
     printf '%s\n' "$CONTENT" > /etc/orbymon/managed/reputation.env
     chown orbymon-admin:orbymon /etc/orbymon/managed/reputation.env
