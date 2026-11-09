@@ -34,7 +34,8 @@ if [[ ! -e "$REP" ]]; then
 ORBYMON_REP_DISABLED=''
 ORBYMON_REP_DNSBL='1'
 ORBYMON_REP_HEAVY_EVERY_H='6'
-ABUSEIPDB_API_KEY=''"
+ABUSEIPDB_API_KEY=''
+SPAMHAUS_DQS_KEY=''"
   if [[ -d /etc/orbymon/managed ]] && id orbymon-admin >/dev/null 2>&1; then
     printf '%s\n' "$CONTENT" > /etc/orbymon/managed/reputation.env
     chown orbymon-admin:orbymon /etc/orbymon/managed/reputation.env
@@ -63,13 +64,19 @@ if id orbymon-admin >/dev/null 2>&1; then
 fi
 
 echo "=== Resolvedor DNS (para as DNSBL) ==="
-ANS=$(getent ahostsv4 2.0.0.127.zen.spamhaus.org | awk 'NR==1{print $1}' || true)
-case "$ANS" in
-  127.0.0.*) echo "OK: Spamhaus responde ($ANS)";;
-  127.255.255.*) echo "AVISO: a Spamhaus recusou ($ANS): o servidor usa DNS publico. Use um recursivo proprio"
-                 echo "       (ex.: apt install unbound e nameserver 127.0.0.1) para consultar a Spamhaus.";;
-  *) echo "AVISO: sem resposta da Spamhaus ZEN (DNS bloqueado?). As outras fontes funcionam normalmente.";;
-esac
+# A chave DQS e segredo, nunca exibida no log do setup.
+DQS_CONFIGURED=$(sed -n "s/^SPAMHAUS_DQS_KEY=['\"]*\([^'\"]*\).*/\1/p" "$REP" | head -n 1)
+if [[ -n "$DQS_CONFIGURED" ]]; then
+  echo "Spamhaus DQS configurada; verifique o status via pagina Reputacao (uso comercial requer licenca)."
+else
+  ANS=$(getent ahostsv4 2.0.0.127.zen.spamhaus.org | awk 'NR==1{print $1}' || true)
+  case "$ANS" in
+    127.0.0.*) echo "OK: Spamhaus respondeu ao teste publico (isso nao comprova licenca comercial)";;
+    127.255.255.*) echo "AVISO: Spamhaus recusou o resolvedor ou o volume; use DQS licenciada para ISP.";;
+    *) echo "AVISO: sem resposta da Spamhaus ZEN publica. Outras fontes independentes continuam.";;
+  esac
+fi
+unset DQS_CONFIGURED
 
 echo "=== Servico ==="
 install -m 0644 "$BASE/deploy/systemd/orbymon-reputation.service" "$BASE/deploy/systemd/orbymon-reputation.timer" /etc/systemd/system/

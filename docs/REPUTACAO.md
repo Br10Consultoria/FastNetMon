@@ -6,6 +6,7 @@ Duas ferramentas para quando chegam e-mails de **ataques originados dentro da re
    **assinante** (IP privado 100.64.x) usando o log NAT do A10.
 2. **Reputação**: verifica de hora em hora se algum IP do provedor entrou em listas públicas de
    bloqueio e, para IP de pool CGNAT, aponta o assinante provável pelos fluxos de saída.
+   Possui filtros CIDR, lista, período UTC e exportação CSV para acompanhamento.
 
 ## Instalar
 
@@ -14,6 +15,41 @@ cd /opt/orbymon && sudo git pull
 sudo bash scripts/setup-admin.sh        # atualiza o painel (paginas novas)
 sudo bash scripts/setup-reputation.sh   # tabelas, timer, primeira verificacao e dashboard
 ```
+
+## Exportação CSV e filtros
+
+No painel administrativo (`https://IP:8443/reputacao`), a seção **Filtros e exportação** permite:
+
+- Filtrar uma fonte específica (Barracuda, Spamhaus ZEN, AbuseIPDB etc.) ou todas;
+- Selecionar **Listados atualmente**, **Histórico (já saíram)** ou **Todos**;
+- Filtrar IP ou bloco CIDR, incluindo sobreposição com entradas de rede maiores;
+- Filtrar datas de início/fim **em UTC** (período em que a ocorrência ficou registrada);
+- Usar **Exportar IPs (CSV)** para gerar relatório completo, sem limite de 500 linhas.
+
+O arquivo é `CSV UTF-8 BOM` separado por ponto e vírgula, legível no Excel e LibreOffice.
+Há **uma linha por IP/bloco**, com todas as listas coincidentes no filtro, quantidade de
+listas, categoria, tipo, pool CGNAT e timestamps UTC. A exportação é restrita à sessão
+autenticada do painel (usuário + 2FA). A tela mostra no máximo 750 IPs por seção, mas
+o arquivo contém todos os registros que atenderem ao filtro. Não inclui chaves de API,
+credenciais, dados de clientes ou logs NAT.
+
+### Spamhaus: DQS licenciada (opcional)
+
+Para ISPs, a Spamhaus requer acesso comercial autorizado para suas DNSBLs. O OrbyFlow
+suporta **Blocklists via DNS Query (DQS)** na lista Spamhaus ZEN. No painel **Reputação**,
+informe a chave DQS de **26 caracteres** que sua assinatura autoriza. Ela é mantida apenas
+em `/etc/orbymon/reputation.env`, com permissões restritas e máscara na interface.
+A chave DQS **não é** a chave Bearer da API HTTPS Spamhaus: essa outra API depende
+de produto/contrato e não é usada nesta integração.
+
+O DQS muda somente a zona de consulta da Spamhaus para
+`<query-key>.zen.dq.spamhaus.net`. As outras DNSBLs e o AbuseIPDB permanecem
+inalterados. Ao trocar a chave, a próxima execução verifica a Spamhaus sem esperar
+o intervalo antigo. Sem chave, o modo legado continua usando a zona pública
+`zen.spamhaus.org`, sujeita às restrições da Spamhaus; use-a somente se
+autorizado pelos termos aplicáveis.
+
+Fonte oficial: https://docs.spamhaus.com/datasets/docs/source/70-access-methods/data-query-service/020-dqs-auth.html
 
 ## Investigar uma denúncia
 

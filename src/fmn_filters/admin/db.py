@@ -228,6 +228,45 @@ FROM orby_attack_events ORDER BY event_time DESC LIMIT %s""", (limit,))
         keys = ("entry", "lista", "categoria", "scope", "pool", "desde", "visto", "saiu", "remocao", "detail")
         return [dict(zip(keys, r)) for r in rows]
 
+    def reputation_records(self, filters):
+        """Registros para filtros e CSV, sem o limite de 500 do painel antigo.
+
+        Somente parametros SQL vinculados; filtros CIDR sao checados em Python
+        para incluir redes listadas que se sobreponham ao bloco selecionado.
+        """
+        clauses, params = [], []
+        estado = filters["estado"]
+        if estado == "ativos":
+            clauses.append("removed_at IS NULL")
+        elif estado == "historico":
+            clauses.append("removed_at IS NOT NULL")
+        if filters["fonte"]:
+            clauses.append("source=%s")
+            params.append(filters["fonte"])
+        if filters["desde_utc"] is not None:
+            clauses.append("COALESCE(removed_at,last_seen)>=%s")
+            params.append(filters["desde_utc"])
+        if filters["ate_utc_exclusivo"] is not None:
+            clauses.append("first_seen<%s")
+            params.append(filters["ate_utc_exclusivo"])
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        sql = ("SELECT entry,source,source_label,category,scope,pool,first_seen,last_seen,"
+               "removed_at,removal_hint,detail FROM orby_reputation_listings" + where +
+               " ORDER BY entry,source")
+        rows = self._q(sql, tuple(params))
+        keys = ("entry", "source", "lista", "categoria", "scope", "pool",
+                "desde", "visto", "saiu", "remocao", "detail")
+        from .reputation_view import match_block
+        return [record for r in rows
+                if match_block(record := dict(zip(keys, r)), filters)]
+
+    def invalidate_reputation_dnsbl_check(self):
+        """Refaz a DNSBL se o operador trocar a chave de acesso Spamhaus."""
+        return self._q(
+            "UPDATE orby_reputation_sources SET last_ok=NULL "
+            "WHERE LEFT(source,6)='dnsbl_'",
+            fetch=False)
+
     def invalidate_reputation_cidr_check(self):
         """Forca nova DNSBL/AbuseIPDB quando os CIDRs publicos mudam no painel.
 

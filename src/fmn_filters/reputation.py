@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 import html
 from ipaddress import ip_address, ip_network
@@ -456,6 +456,15 @@ def run(cfg, profile, settings, db=None, opener=urllib.request.urlopen, resolver
             log("DNSBL ignorada: %d endereços (máximo %d)" % (len(addresses), MAX_DNSBL_ADDRESSES))
         else:
             lists = [bl for bl in DNSBLS if bl.name not in disabled]
+            dqs_key = settings.get("spamhaus_dqs_key", "")
+            if dqs_key:
+                # DQS eh DNSBL autenticada por chave no nome da zona:
+                # <IP-invertido>.<chave>.zen.dq.spamhaus.net
+                # Requer assinatura/autorizacao comercial em provedores ISP.
+                if not isinstance(dqs_key, str) or len(dqs_key) != 26 or not dqs_key.isalnum() or not dqs_key.isascii():
+                    raise ValueError("Chave Spamhaus DQS invalida")
+                lists = [replace(bl, zone=dqs_key + ".zen.dq.spamhaus.net")
+                         if bl.name == "dnsbl_spamhaus_zen" else bl for bl in lists]
             found, st = check_dnsbl(addresses, lists, resolver)
             for bl in lists:
                 ok, error = st.get(bl.name, (False, "não consultada"))
@@ -495,7 +504,9 @@ def settings_from_env(env):
     if not 1 <= every <= 168:
         raise ValueError("ORBYMON_REP_HEAVY_EVERY_H entre 1 e 168")
     return {"disabled": disabled, "dnsbl": env.get("ORBYMON_REP_DNSBL", "1").strip() != "0",
-            "abuseipdb_key": env.get("ABUSEIPDB_API_KEY", "").strip(), "heavy_every_h": every}
+            "abuseipdb_key": env.get("ABUSEIPDB_API_KEY", "").strip(),
+            "spamhaus_dqs_key": env.get("SPAMHAUS_DQS_KEY", "").strip(),
+            "heavy_every_h": every}
 
 
 def main(argv=None):

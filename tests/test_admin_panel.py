@@ -108,6 +108,19 @@ class FakeStore:
     def reputation_sources(self):
         return [("blocklist_de_ssh", None, datetime(2026, 11, 1), 4911, 1, "ok", "")]
 
+    def reputation_records(self, filters):
+        from fmn_filters.admin.reputation_view import match_block
+        if filters["estado"] == "historico":
+            return []
+        records = [dict(row, source="blocklist_de_ssh", visto=row["desde"])
+                   for row in self.reputation_listings(True)]
+        if filters["fonte"]:
+            records = [r for r in records if r["source"] == filters["fonte"]]
+        return [r for r in records if match_block(r, filters)]
+
+    def invalidate_reputation_dnsbl_check(self):
+        self.dnsbl_invalidated = True
+
     def threat_hits(self, category="", ip="", days=7, limit=500):
         self.threat_args = (category, ip, days)
         return [{"cpe_ip": "100.64.70.39", "remote_ip": "45.9.9.9", "protocol": "udp", "remote_port": 0,
@@ -693,6 +706,25 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(read_env(Path(self.env["ORBYMON_REPUTATION_ENV"]))["ABUSEIPDB_API_KEY"], key)
         self.post("/reputacao", src=["ipsum"], heavy_every_h="6", abuseipdb_key="x'; rm -rf /")
         self.assertEqual(read_env(Path(self.env["ORBYMON_REPUTATION_ENV"]))["ABUSEIPDB_API_KEY"], key)
+
+    def test_reputation_csv_filters_and_dqs_key(self):
+        self.login()
+        csv_resp = self.c.get("/reputacao/exportar.csv")
+        self.assertEqual(csv_resp.status_code, 200)
+        self.assertTrue(csv_resp.data.startswith(bytes.fromhex("efbbbf")))
+        self.assertIn(b"45.238.170.70", csv_resp.data)
+        self.assertIn("attachment;", csv_resp.headers["Content-Disposition"])
+        self.assertIn("IP ou bloco", csv_resp.data.decode("utf-8-sig"))
+        self.assertEqual(self.c.get("/reputacao?estado=errado").status_code, 400)
+        self.assertEqual(self.c.get("/reputacao?bloco=192.0.2.0/24").status_code, 200)
+        self.assertNotIn(b"45.238.170.70", self.c.get("/reputacao?bloco=192.0.2.0/24").data)
+        self.post("/reputacao", src=["dnsbl_spamhaus_zen"], dnsbl="1",
+                  heavy_every_h="6", spamhaus_dqs_key="A" * 26)
+        config = read_env(Path(self.env["ORBYMON_REPUTATION_ENV"]))
+        self.assertEqual(config["SPAMHAUS_DQS_KEY"], "A" * 26)
+        self.assertTrue(self.db.dnsbl_invalidated)
+        self.assertNotIn(("A" * 26).encode(), self.c.get("/reputacao").data)
+        self.assertNotIn("A" * 26, json.dumps(self.db.audits))
 
     def test_threats_page_filters_and_secret_key(self):
         self.login()
