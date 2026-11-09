@@ -420,12 +420,24 @@ def run(cfg, profile, settings, db=None, opener=urllib.request.urlopen, resolver
         except Exception as exc:                      # uma fonte fora do ar nao derruba as outras
             status[src.name] = (False, str(exc), 0, 0)
             log("fonte %s falhou: %s" % (src.name, exc))
-    heavy_due = True
+    # DNSBL e AbuseIPDB sao fontes independentes. A data da ultima DNSBL
+    # nunca deve adiar o primeiro uso de uma chave AbuseIPDB cadastrada depois.
+    # Tampouco devemos gastar cota AbuseIPDB de hora em hora quando o DNSBL
+    # nao respondeu por falha de resolvedor.
     cur = db.cursor() if db is not None else None
+    def source_due(last_run):
+        return last_run is None or run_at - last_run >= timedelta(
+            hours=settings["heavy_every_h"]) - timedelta(minutes=5)
+
+    dnsbl_due = True
+    abuse_due = True
     if cur is not None:
-        prev = last_ok(cur, "dnsbl_spamhaus_zen") or last_ok(cur, "dnsbl_spamcop")
-        heavy_due = prev is None or run_at - prev >= timedelta(hours=settings["heavy_every_h"]) - timedelta(minutes=5)
-    if settings["dnsbl"] and heavy_due:
+        dnsbl_prev = last_ok(cur, "dnsbl_spamhaus_zen") or last_ok(cur, "dnsbl_spamcop")
+        dnsbl_due = source_due(dnsbl_prev)
+        abuse_due = source_due(last_ok(cur, "abuseipdb"))
+    if settings["dnsbl"] and not dnsbl_due:
+        log("DNSBL: proximo ciclo conforme intervalo de %s h" % settings["heavy_every_h"])
+    if settings["dnsbl"] and dnsbl_due:
         addresses = [str(a) for b in blocks if b.version == 4 for a in b]
         if len(addresses) > MAX_DNSBL_ADDRESSES:
             log("DNSBL ignorada: %d endereços (máximo %d)" % (len(addresses), MAX_DNSBL_ADDRESSES))
@@ -441,14 +453,21 @@ def run(cfg, profile, settings, db=None, opener=urllib.request.urlopen, resolver
                 if ok:
                     ok_sources.append(bl.name)
                 status[bl.name] = (ok, error, len(addresses), len(hits))
-    if settings["abuseipdb_key"] and heavy_due and "abuseipdb" not in disabled:
+    if settings["abuseipdb_key"] and not abuse_due and "abuseipdb" not in disabled:
+        log("AbuseIPDB: proximo ciclo conforme intervalo de %s h" % settings["heavy_every_h"])
+    if settings["abuseipdb_key"] and abuse_due and "abuseipdb" not in disabled:
         try:
+            ipv4_blocks = [b for b in blocks if b.version == 4]
+            subnet24_count = sum(1 if b.prefixlen >= 24 else 1 << (24 - b.prefixlen)
+                                 for b in ipv4_blocks)
             found = check_abuseipdb(settings["abuseipdb_key"], blocks, opener)
+            log("AbuseIPDB: consultados %d blocos ate /24; %d IP(s) denunciado(s)" % (
+                subnet24_count, len(found)))
             for ip, extra in found.items():
                 listings.append(Listing(ip, "abuseipdb", "AbuseIPDB", "denunciado %s vez(es), confiança %s%%" % (
                     extra.get("denuncias"), extra.get("confianca")), "https://www.abuseipdb.com/check/" + ip, (), extra))
             ok_sources.append("abuseipdb")
-            status["abuseipdb"] = (True, "", sum(1 for b in blocks if b.version == 4), len(found))
+            status["abuseipdb"] = (True, "", subnet24_count, len(found))
         except Exception as exc:
             status["abuseipdb"] = (False, str(exc), 0, 0)
             log("AbuseIPDB falhou: %s" % exc)
