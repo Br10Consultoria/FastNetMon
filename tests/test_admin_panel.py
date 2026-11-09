@@ -108,6 +108,19 @@ class FakeStore:
     def reputation_sources(self):
         return [("blocklist_de_ssh", None, datetime(2026, 11, 1), 4911, 1, "ok", "")]
 
+    def reputation_records(self, filters):
+        from fmn_filters.admin.reputation_view import match_block
+        if filters["estado"] == "historico":
+            return []
+        records = [dict(row, source="blocklist_de_ssh", visto=row["desde"])
+                   for row in self.reputation_listings(True)]
+        if filters["fonte"]:
+            records = [r for r in records if r["source"] == filters["fonte"]]
+        return [r for r in records if match_block(r, filters)]
+
+    def invalidate_reputation_dnsbl_check(self):
+        self.dnsbl_invalidated = True
+
     def threat_hits(self, category="", ip="", days=7, limit=500):
         self.threat_args = (category, ip, days)
         return [{"cpe_ip": "100.64.70.39", "remote_ip": "45.9.9.9", "protocol": "udp", "remote_port": 0,
