@@ -228,6 +228,17 @@ FROM orby_attack_events ORDER BY event_time DESC LIMIT %s""", (limit,))
         keys = ("entry", "lista", "categoria", "scope", "pool", "desde", "visto", "saiu", "remocao", "detail")
         return [dict(zip(keys, r)) for r in rows]
 
+    def invalidate_reputation_cidr_check(self):
+        """Forca nova DNSBL/AbuseIPDB quando os CIDRs publicos mudam no painel.
+
+        Atualiza somente a data de validade da consulta; nao apaga ocorrencias,
+        historico, resultados, chave de API ou a configuracao do provedor.
+        """
+        return self._q(
+            "UPDATE orby_reputation_sources SET last_ok=NULL "
+            "WHERE LEFT(source,6)='dnsbl_' OR source='abuseipdb'",
+            fetch=False)
+
     def reputation_sources(self):
         try:
             return self._q("SELECT source,last_run,last_ok,entries,matched,status,error FROM orby_reputation_sources "
