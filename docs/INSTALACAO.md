@@ -29,7 +29,8 @@ Leva de 10 a 20 minutos. No fim aparece a lista de serviços (todos `active`) e 
 ### Fuso horário e sincronização
 
 O instalador define **`America/Bahia` (UTC−3)** somente na primeira execução e guarda um
-marcador em `/etc/orbymon/.timezone-initialized`. Reexecutar o instalador **não desfaz** uma
+marcador em `/etc/orbymon/.timezone-initialized`. Em instalações já existentes sem marcador,
+o fuso atual também é preservado quando o instalador é atualizado. Reexecutar o instalador **não desfaz** uma
 mudança manual posterior. Para trocar o fuso quando necessário:
 
 ```bash
