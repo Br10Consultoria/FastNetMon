@@ -6,6 +6,19 @@ BASE="$(cd "$(dirname "$0")/.." && pwd)"
 PY="$BASE/.venv/bin/python"
 [[ -x "$PY" ]] || { echo "Venv ausente" >&2; exit 1; }
 install -d -o root -g orbymon -m 0750 /etc/orbymon
+# GNU install -d pode recolocar 0750 e remover o x de outros concedido
+# anteriormente pelo setup-grafana. Preserve a passagem minima via ACL:
+# sem acesso de leitura ao diretorio nem aos segredos do pipeline.
+if id grafana >/dev/null 2>&1; then
+  command -v setfacl >/dev/null || { echo "Pacote acl/setfacl ausente" >&2; exit 1; }
+  setfacl -m u:grafana:--x /etc/orbymon
+  if [[ -f /etc/orbymon/grafana-tls/grafana.crt ]]; then
+    runuser -u grafana -- test -r /etc/orbymon/grafana-tls/grafana.crt || {
+      echo "Grafana nao consegue ler o certificado TLS" >&2; exit 1; }
+    runuser -u grafana -- test -r /etc/orbymon/grafana-tls/grafana.key || {
+      echo "Grafana nao consegue ler a chave TLS" >&2; exit 1; }
+  fi
+fi
 PROFILE=/etc/orbymon/cgnat-profiles.json
 CONFIG=/etc/orbymon/bidir.json
 if [[ ! -e "$PROFILE" ]]; then
