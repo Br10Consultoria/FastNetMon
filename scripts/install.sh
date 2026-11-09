@@ -7,6 +7,7 @@
 # Opcoes:
 #   --public-host H     IP ou dominio do servidor (certificado HTTPS do Grafana). Padrao: primeiro IP da maquina
 #   --admin-user NOME   primeiro usuario do painel (padrao admin; senha gerada em /root/orbyflow-painel-acesso.txt)
+#   --timezone FUSO     padrao America/Bahia, aplicado uma vez; opcao explicita altera depois
 #   --huawei            habilita coletor NetFlow Huawei (UDP/2056) e importador Huawei
 #   --mikrotik          habilita coletor NetFlow MikroTik (UDP/2057)
 #   --a10-ip IP         ativa receptor NAT A10 na TCP/5514 aceitando somente esse IP
@@ -23,10 +24,12 @@ set -euo pipefail
 BASE="$(cd "$(dirname "$0")/.." && pwd)"
 LOG=/var/log/orbyflow-install.log
 PUBLIC_HOST="" ADMIN_USER=admin A10_IP="" HUAWEI=0 MIKROTIK=0 CLICKHOUSE=1 GRAFANA=1 GEOIP=1 ASK=1
+TIMEZONE="America/Bahia" TIMEZONE_EXPLICIT=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --public-host) PUBLIC_HOST="${2:-}"; shift 2 ;;
     --admin-user) ADMIN_USER="${2:-}"; shift 2 ;;
+    --timezone) [[ $# -ge 2 ]] || { echo "--timezone exige America/Bahia ou outro fuso valido" >&2; exit 2; }; TIMEZONE="$2"; TIMEZONE_EXPLICIT=1; shift 2 ;;
     --a10-ip) A10_IP="${2:-}"; shift 2 ;;
     --huawei) HUAWEI=1; shift ;;
     --mikrotik) MIKROTIK=1; shift ;;
@@ -48,6 +51,9 @@ done
 [[ -z "$PUBLIC_HOST" ]] && PUBLIC_HOST=$(hostname -I | awk '{print $1}')
 [[ "$PUBLIC_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "--public-host invalido" >&2; exit 1; }
 [[ "$ADMIN_USER" =~ ^[a-z0-9_.-]{3,40}$ ]] || { echo "--admin-user: 3 a 40 caracteres a-z 0-9 . _ -" >&2; exit 1; }
+# Conferir o fuso local instalado, sem permitir caminhos relativos ou arbitrarios.
+[[ "$TIMEZONE" =~ ^[A-Za-z0-9_+/-]+$ && -f "/usr/share/zoneinfo/$TIMEZONE" ]] || {
+  echo "Fuso desconhecido: $TIMEZONE (confira timedatectl list-timezones)" >&2; exit 2; }
 if [[ -n "$A10_IP" ]]; then
   python3 -c "import ipaddress,sys; ipaddress.ip_address(sys.argv[1])" "$A10_IP" 2>/dev/null || {
     echo "--a10-ip invalido" >&2; exit 1; }
@@ -82,6 +88,24 @@ systemctl enable --now mariadb >/dev/null
 # ------------------------------------------------------------------ 2. usuario, diretorios e coletores
 step "2/14 Usuario orbymon, diretorios e coletores NetFlow"
 run bootstrap-pilot.sh
+# Fuso exibido pelo sistema nao modifica os timestamps UTC do banco. So
+# aplicar o padrao na primeira instalacao; em reexecucoes, preservar mudancas
+# posteriores feitas pelo administrador com timedatectl set-timezone.
+TZ_MARKER=/etc/orbymon/.timezone-initialized
+if [[ ! -f "$TZ_MARKER" ]] || (( TIMEZONE_EXPLICIT )); then
+  CURRENT_TIMEZONE=$(timedatectl show -p Timezone --value)
+  if [[ "$CURRENT_TIMEZONE" != "$TIMEZONE" ]]; then
+    timedatectl set-timezone "$TIMEZONE"
+  fi
+  printf '%s\n' "$TIMEZONE" > "$TZ_MARKER"
+  chmod 0600 "$TZ_MARKER"
+  echo "Fuso configurado: $TIMEZONE (antes: $CURRENT_TIMEZONE)"
+else
+  echo "Fuso local preservado: $(timedatectl show -p Timezone --value)"
+fi
+if [[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)" != yes ]]; then
+  echo "AVISO: NTP ainda nao consta como sincronizado; verifique timedatectl status."
+fi
 if (( HUAWEI )); then
   systemctl enable --now orbymon-nfcapd@huawei.service
   systemctl is-active orbymon-nfcapd@huawei.service

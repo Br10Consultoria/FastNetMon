@@ -18,12 +18,32 @@ Leva de 10 a 20 minutos. No fim aparece a lista de serviços (todos `active`) e 
 |---|---|
 | `--public-host H` | IP ou domínio usado no certificado HTTPS do Grafana (padrão: primeiro IP da máquina) |
 | `--admin-user NOME` | primeiro usuário do painel (padrão `admin`) |
+| `--timezone FUSO` | define explicitamente outro fuso, por exemplo `America/Sao_Paulo`; padrão `America/Bahia` na primeira instalação |
 | `--a10-ip IP` | o receptor do log NAT escuta direto na TCP/5514 e aceita só esse IP |
 | `--mikrotik` | liga também o coletor NetFlow do MikroTik (UDP/2057) |
 | `--sem-clickhouse` | não instala o ClickHouse (dashboards e detalhe ficam no MariaDB) |
 | `--sem-grafana` | não instala o Grafana |
 | `--sem-geoip` | não pergunta a licença MaxMind |
 | `--nao-perguntar` | sem perguntas (pula o GeoIP se a licença não estiver em `/etc/GeoIP.conf`) |
+
+### Fuso horário e sincronização
+
+O instalador define **`America/Bahia` (UTC−3)** somente na primeira execução e guarda um
+marcador em `/etc/orbymon/.timezone-initialized`. Reexecutar o instalador **não desfaz** uma
+mudança manual posterior. Para trocar o fuso quando necessário:
+
+```bash
+sudo timedatectl set-timezone America/Sao_Paulo
+timedatectl status
+```
+
+A opção explícita `--timezone America/Bahia` substitui o fuso atual, mesmo após a primeira
+instalação. Para verificar a precisão do **relógio**, confira `System clock synchronized` e
+`NTP service` no `timedatectl status`: **alterar o fuso não sincroniza o horário**. Os registros
+e datas UTC de banco, ClickHouse e consultas não devem ser convertidos manualmente.
+
+`journalctl` normalmente mostra horários no fuso local; `journalctl --utc` permite consultar
+os eventos em UTC. Horários de `last_ok` e `last_run` nas tabelas de reputação continuam UTC.
 
 Requisitos: 4 GB de RAM (recomendado 16 GB), 20 GB livres, repositório em `/opt/orbymon`, acesso à internet
 (pacotes do Ubuntu, Grafana, ClickHouse e PyPI).
