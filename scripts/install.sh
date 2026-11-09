@@ -237,6 +237,38 @@ else
 fi
 (( GRAFANA )) && run deploy-live-dashboards.sh >/dev/null
 
+# O ClickHouse reinicia o Grafana na etapa 13. O systemd pode marcar
+# "active" antes de a porta 3000 estar pronta, e o processo pode cair depois.
+# Nao anunciar instalacao concluida sem confirmar HTTPS local real e estavel.
+if (( GRAFANA )); then
+  echo "=== Verificando Grafana apos integracao com ClickHouse ==="
+  GRAFANA_READY=0
+  for _ in {1..60}; do
+    if systemctl is-active --quiet grafana-server && \
+       curl --noproxy '*' -kfsS --connect-timeout 2 --max-time 2 \
+         https://127.0.0.1:3000/api/health >/dev/null 2>&1; then
+      GRAFANA_READY=1
+      break
+    fi
+    sleep 1
+  done
+  if (( GRAFANA_READY )); then
+    sleep 5
+    if ! systemctl is-active --quiet grafana-server || \
+       ! curl --noproxy '*' -kfsS --connect-timeout 2 --max-time 2 \
+         https://127.0.0.1:3000/api/health >/dev/null 2>&1; then
+      GRAFANA_READY=0
+    fi
+  fi
+  if (( ! GRAFANA_READY )); then
+    echo "ERRO: Grafana nao responde em HTTPS localhost:3000 apos ClickHouse." >&2
+    echo "Verifique logs do servico e a causa do desligamento (nao apenas context canceled)." >&2
+    journalctl -u grafana-server -n 80 --no-pager -l || true
+    exit 1
+  fi
+  echo "[OK] Grafana respondeu via HTTPS/3000 apos o reinicio"
+fi
+
 # ------------------------------------------------------------------ 14. verificacao
 step "14/14 Verificacao"
 UNITS="mariadb orbymon-admin orbymon-filter-rules.timer orbymon-health.timer
