@@ -18,7 +18,7 @@ mariadb orbymon < "$BASE/sql/threat_intel.sql"
 DB_USER=$(sed -n 's/^ORBYMON_DB_USER=//p' /etc/orbymon/pipeline.env | tr -d '"'"'"' ')
 [[ "$DB_USER" =~ ^[A-Za-z0-9_]+$ ]] || { echo "ORBYMON_DB_USER invalido em pipeline.env" >&2; exit 1; }
 for host in $(mariadb -NBe "SELECT Host FROM mysql.user WHERE User='$DB_USER'"); do
-  for table in orby_threat_hits orby_threat_sources; do
+  for table in orby_threat_hits orby_threat_sources orby_threat_inbound; do
     mariadb -e "GRANT SELECT, INSERT, UPDATE, DELETE ON orbymon.$table TO '$DB_USER'@'$host'"
   done
   mariadb -e "GRANT SELECT, INSERT ON orbymon.orby_attack_events TO '$DB_USER'@'$host'"
@@ -38,7 +38,8 @@ if [[ ! -e "$TE" ]]; then
 ORBYMON_THREAT_DISABLED=''
 ORBYMON_THREAT_REFRESH_H='6'
 ORBYMON_THREAT_EVENTS_REPUTATION='0'
-THREATFOX_AUTH_KEY=''"
+THREATFOX_AUTH_KEY=''
+URLHAUS_AUTH_KEY=''"
   if [[ -d /etc/orbymon/managed ]] && id orbymon-admin >/dev/null 2>&1; then
     printf '%s\n' "$CONTENT" > /etc/orbymon/managed/threat.env
     chown orbymon-admin:orbymon /etc/orbymon/managed/threat.env

@@ -311,6 +311,26 @@ FROM orby_attack_events ORDER BY event_time DESC LIMIT %s""", (limit,))
         except Exception:
             return []
 
+    def threat_inbound(self, category="", ip="", days=7, limit=500):
+        """Trafego RECEBIDO de origem listada. IP alvo pode ser compartilhado CGNAT."""
+        where, params = ["last_seen>=UTC_TIMESTAMP()-INTERVAL %s DAY"], [int(days)]
+        if category in ("bot", "reputacao"):
+            where.append("category=%s")
+            params.append(category)
+        if ip:
+            where.append("(target_ip=%s OR remote_ip=%s)")
+            params.extend([ip, ip])
+        cols = ("target_ip", "remote_ip", "protocol", "remote_port", "scope", "pool",
+                "category", "sources", "malware", "first_seen", "last_seen",
+                "flows", "packets", "bytes")
+        try:
+            rows = self._q("SELECT " + ",".join(cols) + " FROM orby_threat_inbound WHERE " +
+                           " AND ".join(where) + " ORDER BY last_seen DESC,bytes DESC LIMIT %s",
+                           tuple(params) + (int(limit),))
+        except Exception:
+            return []
+        return [dict(zip(cols, r)) for r in rows]
+
     def threat_sources(self):
         try:
             return self._q("SELECT name,label,category,last_run,last_ok,entries,status,error FROM orby_threat_sources "

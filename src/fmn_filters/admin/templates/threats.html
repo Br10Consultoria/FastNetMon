@@ -49,6 +49,30 @@ cai na amostra, então os clientes infectados vão aparecendo ao longo dos dias.
 </section>
 
 <section class="card">
+  <h2>Tráfego recebido de IPs listados <span class="pill {{ 'warn' if inbound else 'ok' }}">{{ inbound|length }}</span></h2>
+  <p class="muted">Correlação passiva: uma origem externa presente em lista de ameaças teve fluxo amostrado
+    para IP público do provedor. <b>Isso não prova ataque</b> nem identifica automaticamente o assinante de
+    um IP CGNAT compartilhado. Verifique taxa, duração, protocolo e logs antes de classificar o evento.</p>
+  {% if inbound %}
+  <div class="scroll"><table>
+    <tr><th>IP alvo local</th><th>Origem externa listada</th><th>Protocolo / porta remota</th>
+        <th>Tipo</th><th>Fontes / indicador</th><th>Fluxos</th><th>Volume estimado</th><th>Visto (UTC)</th></tr>
+    {% for h in inbound %}
+    <tr>
+      <td><code>{{ h.target_ip }}</code>{% if h.pool %}<small class="muted"> · {{ h.pool }}</small>{% endif %}</td>
+      <td><code>{{ h.remote_ip }}</code></td>
+      <td>{{ h.protocol|upper }}/{{ h.remote_port or '—' }}</td>
+      <td><span class="pill warn">{{ categories.get(h.category, h.category) }}</span></td>
+      <td><small>{{ h.sources }}</small>{% if h.malware %}<br><small>{{ h.malware }}</small>{% endif %}</td>
+      <td class="num">{{ h.flows }}</td>
+      <td class="num">{{ human_bytes(h.bytes) }}</td>
+      <td><small>{{ h.first_seen }} a {{ h.last_seen }}</small></td>
+    </tr>{% endfor %}
+  </table></div>
+  {% else %}<p>Nenhum IP listado observado como origem de tráfego recebido no período.</p>{% endif %}
+</section>
+
+<section class="card">
   <h2>Listas</h2>
   {% if sources %}
   <div class="scroll"><table>
@@ -74,6 +98,14 @@ cai na amostra, então os clientes infectados vão aparecendo ao longo dos dias.
   <label>Auth-Key {% if key_set %}<span class="pill ok">configurada</span>{% endif %}
     <input name="threatfox_key" type="password" autocomplete="new-password" placeholder="{{ 'deixe em branco para manter' if key_set else 'cole a chave' }}"></label>
   {% if key_set %}<label class="check"><input type="checkbox" name="clear_key" value="1"> remover a chave</label>{% endif %}
+  <h2>URLhaus (abuse.ch)</h2>
+  <p class="muted">Cruza somente IPs literais de URLs de malware <b>ativas</b> do conjunto recente
+  (até 1000 URLs em 3 dias). Não resolve nomes DNS nem considera toda hospedagem compartilhada maliciosa.
+  O uso comercial pode exigir plano apropriado da abuse.ch.</p>
+  <label>Auth-Key URLhaus {% if urlhaus_key_set %}<span class="pill ok">configurada</span>{% endif %}
+    <input name="urlhaus_key" type="password" autocomplete="new-password"
+           placeholder="{{ 'deixe em branco para manter' if urlhaus_key_set else 'chave do portal auth.abuse.ch' }}"></label>
+  {% if urlhaus_key_set %}<label class="check"><input type="checkbox" name="clear_urlhaus_key" value="1"> Remover chave URLhaus</label>{% endif %}
   <button>Salvar</button>
 </form>
 {% endblock %}

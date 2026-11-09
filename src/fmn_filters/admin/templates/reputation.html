@@ -1,4 +1,15 @@
-{% extends "base.html" %}{% block title %}Reputação{% endblock %}
+{% extends "base.html" %}{% block title %}Reputação{% if spamhaus_https_set %}
+<form method="post" action="{{ url_for('spamhaus_https_lookup') }}" class="card" autocomplete="off">
+  {% include "_csrf.html" %}
+  <h2>Consulta pontual Spamhaus HTTPS</h2>
+  <p class="muted">Consulta somente o IP informado na ZEN e exibe os códigos SBL/XBL/PBL.
+     PBL isolada é tratada como política de e-mail, não como evidência de ataque.
+     Não modifica nem apaga os registros já coletados.</p>
+  <label>IP a consultar <input name="ip" placeholder="187.87.200.50" required></label>
+  <button type="submit">Consultar IP na Spamhaus</button>
+</form>
+{% endif %}
+{% endblock %}
 {% block body %}
 <h1>Reputação dos IPs do provedor</h1>
 <p class="muted">Listas públicas de bloqueio verificadas de hora em hora; DNSBLs e AbuseIPDB a cada {{ every }} h. Para IPs de pool CGNAT, o OrbyFlow cruza a listagem com os fluxos de saída (48 h) e os ataques originados para apontar o assinante provável.</p>
@@ -100,6 +111,16 @@
     <small class="muted">Não é a chave Bearer da API HTTPS: a DQS usa consultas DNS na zona da assinatura.</small>
   </label>
   {% if dqs_masked %}<label class="check"><input type="checkbox" name="clear_spamhaus_key" value="1"> Remover chave Spamhaus DQS</label>{% endif %}
+  <h2>Spamhaus Blocklists via HTTPS API (Bearer)</h2>
+  <p class="muted">Opção diferente da DQS. A chave HTTPS (geralmente mais longa) usa o endpoint oficial
+    `apibl.spamhaus.net`. Consulte <b>um IP por vez</b> para respeitar as cotas comerciais;
+    não executa milhares de requisições automaticamente em um /20.</p>
+  <label>Token de consulta HTTPS Spamhaus {% if spamhaus_https_set %}<span class="pill ok">configurado</span>{% endif %}
+    <input name="spamhaus_https_key" type="password" autocomplete="new-password"
+           placeholder="{{ 'deixe vazio para manter' if spamhaus_https_set else 'token completo, sem prefixo Bearer' }}">
+  </label>
+  {% if spamhaus_https_set %}<label class="check"><input type="checkbox" name="clear_spamhaus_https_key" value="1">
+    Remover token HTTPS</label>{% endif %}
   <div class="grid">
     <label>DNSBL e AbuseIPDB a cada (horas) <input name="heavy_every_h" type="number" min="1" max="168" value="{{ every }}"></label>
     <label>Chave da API do AbuseIPDB (opcional, gratuita) {% if key_masked %}<small>atual: <code>{{ key_masked }}</code> — deixe vazio para manter</small>{% endif %}

@@ -34,6 +34,7 @@ import urllib.request
 
 FIREHOL = "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/"
 THREATFOX_API = "https://threatfox-api.abuse.ch/api/v1/"
+URLHAUS_API = "https://urlhaus-api.abuse.ch/v1/urls/recent/"
 MAX_DOWNLOAD = 64 * 1024 * 1024
 STATE_DIR = "/var/lib/orbymon/threat"
 MAX_WINDOW = timedelta(hours=6)
@@ -61,6 +62,10 @@ FEEDS = (
     Feed("spamhaus_drop", "Spamhaus DROP", "reputacao", FIREHOL + "spamhaus_drop.netset"),
     Feed("et_compromised", "Emerging Threats comprometidos", "reputacao",
          "https://rules.emergingthreats.net/blockrules/compromised-ips.txt"),
+    Feed("ipthreat_100", "IPThreat 100 (IPs suspeitos)", "reputacao",
+         "https://lists.ipthreat.net/file/ipthreat-lists/threat/threat-100.txt"),
+    Feed("urlhaus", "URLhaus (IP literal de URL maliciosa ativa)", "reputacao",
+         URLHAUS_API, "urlhaus"),
 )
 FEED_BY_NAME = {f.name: f for f in FEEDS}
 
@@ -120,15 +125,49 @@ def parse_threatfox(text):
     return out
 
 
+def parse_urlhaus(text):
+    """Somente host IPv4/IPv6 literal de URL ativa. Nunca resolver dominios
+    via DNS: um site compartilhado/CDN nao comprova que o IP inteiro e malicioso.
+    O endpoint recent limita a ultimas 1000 URLs; nao e uma lista completa.
+    """
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        raise ValueError("URLhaus: JSON invalido") from None
+    if not isinstance(data, dict) or data.get("query_status") not in ("ok", "no_results"):
+        raise ValueError("URLhaus: resposta ou status invalido")
+    rows = data.get("urls") or []
+    if not isinstance(rows, list):
+        raise ValueError("URLhaus: formato de URLs invalido")
+    out, seen = [], set()
+    for row in rows:
+        if not isinstance(row, dict) or row.get("url_status") != "online":
+            continue
+        try:
+            addr = ip_address(row.get("host") or "")
+        except ValueError:
+            continue
+        if not addr.is_global or addr in seen:
+            continue
+        seen.add(addr)
+        out.append((ip_network(str(addr)), 0, "URL ativa de distribuicao de malware"))
+    return out
+
+
 def fetch(feed, settings, opener=urllib.request.urlopen, timeout=60):
     headers = {"User-Agent": "OrbyFlow-threat/1.0"}
     data = None
     if feed.fmt == "threatfox":
         key = settings.get("threatfox_key", "")
         if not key:
-            raise LookupError("sem Auth-Key do abuse.ch (painel > C2 e botnets)")
+            raise LookupError("sem Auth-Key ThreatFox (painel > C2 e botnets)")
         headers.update({"Auth-Key": key, "Content-Type": "application/json"})
         data = json.dumps({"query": "get_iocs", "days": 7}).encode()
+    elif feed.fmt == "urlhaus":
+        key = settings.get("urlhaus_key", "")
+        if not key:
+            raise LookupError("sem Auth-Key URLhaus (painel > C2 e botnets)")
+        headers["Auth-Key"] = key
     req = urllib.request.Request(feed.url, data=data, headers=headers)
     with opener(req, timeout=timeout) as resp:
         body = resp.read(MAX_DOWNLOAD + 1)
@@ -141,12 +180,15 @@ def fetch(feed, settings, opener=urllib.request.urlopen, timeout=60):
         except (ValueError, AttributeError):
             status = "resposta invalida"
         if status not in ("ok", "no_result"):
-            raise ValueError("ThreatFox: %s" % str(status)[:80])
+            raise ValueError("ThreatFox: status nao aceito")
+    if feed.fmt == "urlhaus":
+        parse_urlhaus(text)  # valida formato antes de substituir cache
     return text
 
 
 def parse(feed, text):
-    return {"threatfox": parse_threatfox, "c2intel": parse_c2intel}.get(feed.fmt, parse_plain)(text)
+    return {"threatfox": parse_threatfox, "c2intel": parse_c2intel,
+            "urlhaus": parse_urlhaus}.get(feed.fmt, parse_plain)(text)
 
 
 def refresh(state_dir, settings, db=None, opener=urllib.request.urlopen, now=None, force=False, log=print):
@@ -165,8 +207,8 @@ def refresh(state_dir, settings, db=None, opener=urllib.request.urlopen, now=Non
         try:
             text = fetch(feed, settings, opener)
             n = len(parse(feed, text))
-            if n == 0 and path.exists() and feed.fmt != "threatfox":
-                raise ValueError("lista veio vazia; mantida a copia anterior")
+            if n == 0 and feed.fmt not in ("threatfox", "urlhaus"):
+                raise ValueError("lista sem enderecos IP validos; mantida copia anterior")
             tmp = path.with_suffix(".tmp")
             tmp.write_text(text, encoding="utf-8")
             tmp.replace(path)
@@ -267,6 +309,21 @@ class MariaSource:
     def __init__(self, db, source):
         self.db, self.source = db, source
 
+    def inbound_remotes(self, start, end):
+        cur = self.db.cursor()
+        cur.execute("SELECT DISTINCT remote_ip FROM orby_flow_minute WHERE bucket_utc>=%s AND bucket_utc<%s "
+                    "AND direction='in' AND source=%s", (start, end, self.source))
+        return [r[0] for r in cur.fetchall()]
+
+    def inbound_detail(self, start, end, ips):
+        cur = self.db.cursor()
+        ph = ",".join(["%s"] * len(ips))
+        cur.execute("SELECT local_ip,subscriber_ip,scope,pool,remote_ip,protocol,remote_port,SUM(packets),SUM(bytes),"
+                    "SUM(flows),MIN(bucket_utc),MAX(bucket_utc) FROM orby_flow_minute WHERE bucket_utc>=%s AND "
+                    "bucket_utc<%s AND direction='in' AND source=%s AND remote_ip IN (" + ph + ") GROUP BY local_ip,"
+                    "subscriber_ip,scope,pool,remote_ip,protocol,remote_port", [start, end, self.source] + list(ips))
+        return [tuple(r) for r in cur.fetchall()]
+
     def remotes(self, start, end):
         cur = self.db.cursor()
         cur.execute("SELECT DISTINCT remote_ip FROM orby_flow_minute WHERE bucket_utc>=%s AND bucket_utc<%s "
@@ -287,6 +344,24 @@ class ClickSource:
     def __init__(self, client, source):
         self.c, self.source = client, source
         self.t = "%s.flow_minute" % client.database
+
+    def inbound_remotes(self, start, end):
+        rows = self.c.query(
+            "SELECT DISTINCT remote_ip AS r FROM %s WHERE source={s:String} AND bucket>={a:DateTime('UTC')} "
+            "AND bucket<{b:DateTime('UTC')} AND direction='in'" % self.t, self._p(start, end))
+        return [r["r"] for r in rows]
+
+    def inbound_detail(self, start, end, ips):
+        p = self._p(start, end)
+        p["ips"] = "[" + ",".join("'%s'" % str(ip_address(i)) for i in ips) + "]"
+        rows = self.c.query(
+            "SELECT local_ip AS a,subscriber_ip AS b,scope AS c,pool AS d,remote_ip AS e,protocol AS f,remote_port AS g,"
+            "sum(packets) AS h,sum(bytes) AS i,sum(flows) AS j,min(bucket) AS k,max(bucket) AS l FROM %s WHERE "
+            "source={s:String} AND bucket>={a:DateTime('UTC')} AND bucket<{b:DateTime('UTC')} AND direction='in' AND "
+            "remote_ip IN {ips:Array(String)} GROUP BY a,b,c,d,e,f,g" % self.t, p)
+        fmt = "%Y-%m-%d %H:%M:%S"
+        return [(r["a"], r["b"], r["c"], r["d"], r["e"], r["f"], int(r["g"]), float(r["h"]), float(r["i"]),
+                 int(r["j"]), datetime.strptime(r["k"], fmt), datetime.strptime(r["l"], fmt)) for r in rows]
 
     def _p(self, start, end):
         return {"s": self.source, "a": start, "b": end}
@@ -369,9 +444,57 @@ def store(db, hits, events_for=("bot",)):
     return events
 
 
+INBOUND_SQL = """INSERT INTO orby_threat_inbound
+ (target_ip,remote_ip,protocol,remote_port,scope,pool,category,sources,malware,first_seen,last_seen,flows,packets,bytes)
+ VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+ ON DUPLICATE KEY UPDATE scope=VALUES(scope),pool=VALUES(pool),category=VALUES(category),
+ sources=VALUES(sources),malware=VALUES(malware),first_seen=LEAST(first_seen,VALUES(first_seen)),
+ last_seen=GREATEST(last_seen,VALUES(last_seen)),flows=flows+VALUES(flows),
+ packets=packets+VALUES(packets),bytes=bytes+VALUES(bytes)"""
+
+
+def incoming_hits(rows, idx):
+    """Trafego RECEBIDO de IP externo listado. Evidencia de contato, nao de ataque."""
+    out = []
+    for (local, sub, scope, pool, remote, proto, remote_port, pk, by, fl, t0, t1) in rows:
+        infos = idx.lookup(remote)
+        if not infos:
+            continue
+        cat, sources, listed_port, malware = classify(infos)
+        out.append({"target_ip": local, "remote_ip": remote,
+                    "protocol": proto, "remote_port": int(remote_port or 0),
+                    "scope": scope, "pool": pool or "", "category": cat,
+                    "sources": sources, "malware": malware, "first_seen": t0,
+                    "last_seen": t1, "flows": int(fl), "packets": float(pk),
+                    "bytes": float(by)})
+    return out
+
+
+def scan_inbound(flows, idx, start, end, db=None, chunk=500):
+    """Correlacao passiva de IP de origem listado com destino publico local.
+    Nao bloqueia, nao cria evento de ataque e nao identifica assinante CGNAT.
+    """
+    if end <= start:
+        return []
+    matched = [ip for ip in flows.inbound_remotes(start, end) if idx.lookup(ip)]
+    hits = []
+    for n in range(0, len(matched), chunk):
+        hits += incoming_hits(flows.inbound_detail(start, end, matched[n:n + chunk]), idx)
+    if db is not None and hits:
+        cur = db.cursor()
+        for h in hits:
+            cur.execute(INBOUND_SQL, tuple(h[k] for k in (
+                "target_ip", "remote_ip", "protocol", "remote_port", "scope", "pool",
+                "category", "sources", "malware", "first_seen", "last_seen",
+                "flows", "packets", "bytes")))
+        db.commit()
+    return hits
+
+
 def prune(db, now, days=RETENTION_DAYS):
     cur = db.cursor()
     cur.execute("DELETE FROM orby_threat_hits WHERE last_seen < %s", (now - timedelta(days=days),))
+    cur.execute("DELETE FROM orby_threat_inbound WHERE last_seen < %s", (now - timedelta(days=days),))
     db.commit()
 
 
@@ -415,7 +538,9 @@ def settings_from_env(env):
     every = int(env.get("ORBYMON_THREAT_REFRESH_H", "6") or 6)
     if not 1 <= every <= 168:
         raise ValueError("ORBYMON_THREAT_REFRESH_H entre 1 e 168")
-    return {"disabled": disabled, "refresh_h": every, "threatfox_key": env.get("THREATFOX_AUTH_KEY", "").strip(),
+    return {"disabled": disabled, "refresh_h": every,
+            "threatfox_key": env.get("THREATFOX_AUTH_KEY", "").strip(),
+            "urlhaus_key": env.get("URLHAUS_AUTH_KEY", "").strip(),
             "events_reputation": env.get("ORBYMON_THREAT_EVENTS_REPUTATION", "0").strip() == "1"}
 
 
@@ -458,13 +583,16 @@ def main(argv=None):
             now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
             start, end = window(args.state_dir, now)
             hits, events = run(flows, idx, start, end, None if args.dry_run else db, settings)
+            incoming = scan_inbound(flows, idx, start, end, None if args.dry_run else db)
             if not args.dry_run:
                 save_window(args.state_dir, end)
                 prune(db, now)
             bots = sum(1 for h in hits if h["category"] == "bot")
-            print("ameacas %s a %s: %d entradas nas listas, %d par(es) cliente x IP listado (%d C2/botnet), "
-                  "%d evento(s) novo(s), %.0f s" % (start, end, idx.size(), len(hits), bots, events,
-                                                   time.time() - started))
+            print("ameacas %s a %s: %d entradas nas listas, %d par(es) SAIDA x IP listado (%d C2/botnet), "
+                  "%d par(es) ENTRADA de origem listada (observacao, nao comprovacao de ataque), "
+                  "%d evento(s) novo(s), %.0f s" % (
+                      start, end, idx.size(), len(hits), bots, len(incoming), events,
+                      time.time() - started))
             if args.dry_run:
                 for h in sorted(hits, key=lambda x: -x["bytes"])[:50]:
                     print("  %-15s -> %-39s %s/%s %-9s %s %s" % (h["cpe_ip"], h["remote_ip"], h["protocol"],
