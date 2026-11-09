@@ -55,6 +55,7 @@ class ReputationExportTests(TestCase):
             record("187.87.200.50", "dnsbl_spamhaus_zen", "Spamhaus ZEN"),
             record("187.87.206.21", "abuseipdb", "=evil formula"),
         ]
+        data[2]["categoria"] = "=evil formula"
         groups = group_listings(data)
         self.assertEqual(len(groups), 2)
         text = csv_export(groups)
