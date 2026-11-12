@@ -73,7 +73,17 @@ actual_sha=$(git -C "$builddir/source" rev-parse HEAD)
   }
 )
 
-echo "Make concluido"; compiled="$builddir/source/src/nfdump/nfdump"
+# A arvore compilada do autotools pode conter um wrapper libtool (nao
+# relocavel). Usar make install com DESTDIR para obter o binario real ELF.
+echo "Make concluido. Instalando em staging isolado..."
+(
+  cd "$builddir/source"
+  make install DESTDIR="$builddir/staging" > "$builddir/staging.log" 2>&1 || {
+    tail -n 100 "$builddir/staging.log" >&2
+    exit 1
+  }
+)
+compiled="$builddir/staging/usr/local/bin/nfdump"
 [[ -x "$compiled" ]] || { echo "Binario compilado nao encontrado" >&2; exit 1; }
 "$compiled" -V | grep -qE 'Version:[[:space:]]*1\.7\.5' || {
   echo "Compilacao nao produziu nfdump 1.7.5" >&2
