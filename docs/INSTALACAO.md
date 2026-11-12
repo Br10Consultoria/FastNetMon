@@ -7,7 +7,7 @@ Grafana, detecção, painel web, reputação, alarmes, saúde, backup, portas do
 sudo apt update && sudo apt install -y git
 cd /opt && sudo git clone https://github.com/Br10Consultoria/FastNetMon.git orbymon
 cd /opt/orbymon
-sudo bash scripts/install.sh --public-host IP_OU_DOMINIO_DO_SERVIDOR --huawei
+sudo bash scripts/install.sh --public-host IP_OU_DOMINIO_DO_SERVIDOR
 ```
 
 Leva de 10 a 20 minutos. No fim aparece a lista de serviços (todos `active`) e o que falta configurar.
