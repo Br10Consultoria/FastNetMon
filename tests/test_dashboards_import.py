@@ -17,6 +17,7 @@ class DashboardImportTests(unittest.TestCase):
         after = {p.name: p.read_text() for p in DASH.glob("*.json")}
         self.assertEqual(before, after, "rode python3 grafana/import_v2.py e faça commit do resultado")
         self.assertEqual(set(after), {"orbyflow-f4-ataques.json", "orbyflow-cgnat.json", "orbyflow-ip-analytics.json",
+                                      "orbyflow-mikrotik-ip-analytics.json",
                                       "orbyflow-huawei-live.json", "orbyflow-reputacao.json", "orbyflow-overview.json",
                                       "orbyflow-cgnat-portas.json",       # gerado por grafana/build_cgnat_ports.py
                                       "orbyflow-cgnat-assinantes.json",  # gerado por grafana/build_cgnat_subscribers.py
@@ -45,7 +46,7 @@ class DashboardImportTests(unittest.TestCase):
             for p in d["panels"]:
                 for t in p.get("targets", []):
                     self.assertEqual(t["datasource"], {"type": "mysql", "uid": "orbyflow-mysql"})
-        self.assertEqual(len(uids), 13)
+        self.assertEqual(len(uids), 14)
 
     def test_cgnat_ports_dashboard_is_generated(self):
         sys.path.insert(0, str(ROOT / "grafana"))
