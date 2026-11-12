@@ -113,8 +113,9 @@ No **Painel > Rede**, cadastre os prefixos publicos protegidos, pools CGNAT, red
 Depois, apenas para habilitar o **rollup F4 de observabilidade**, salve um backup e edite `/etc/orbymon/bidir.json`: mude `"source": "none"` para `"source": "huawei"`; mantenha `"enabled": false` ate validar regras e limites. O rollup utiliza `source` mesmo quando o detector esta desabilitado.
 
 ```bash
-sudo cp -a /etc/orbymon/bidir.json "/etc/orbymon/bidir.json.bak.$(date +%Y%m%d-%H%M%S)"
-sudoedit /etc/orbymon/bidir.json
+CFG=$(readlink -f /etc/orbymon/bidir.json)
+sudo cp -p "$CFG" "$CFG.bak.$(date +%Y%m%d-%H%M%S)"
+sudoedit "$CFG"
 sudo /opt/orbymon/.venv/bin/python -m fmn_filters.bidir_detector --config /etc/orbymon/bidir.json --validate
 sudo systemctl enable --now orbymon-flow-rollup-huawei.timer
 sudo systemctl start orbymon-flow-rollup-huawei.service
