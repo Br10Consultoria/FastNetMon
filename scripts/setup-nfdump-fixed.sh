@@ -12,7 +12,7 @@ set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "Execute como root (sudo)"; exit 1; }
 
 MODE=install
-case "\${1:-}" in
+case "${1:-}" in
   "") ;;
   --check) MODE=check ;;
   *) echo "Uso: sudo bash scripts/setup-nfdump-fixed.sh [--check]" >&2; exit 2 ;;
