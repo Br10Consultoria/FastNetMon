@@ -358,11 +358,12 @@ $( (( GRAFANA )) && echo "Grafana:     https://$PUBLIC_HOST:3000  (usuario e sen
 Certificados autoassinados: o navegador vai pedir confirmacao.
 
 Faltam (pelo painel ou no equipamento):
-  1. Painel > Rede: INFORMAR os blocos reais, redes internas, ASN e pools CGNAT.
-     Nao ha blocos de clientes nem vendor predefinidos. Deteccao inicialmente desligada.
-  2. Huawei/MikroTik: use --huawei (UDP/2056) e/ou --mikrotik (UDP/2057)
-     quando desejar iniciar os respectivos coletores e a Fase 2 Huawei.
-  3. Se existir NAT A10, integrar depois: --a10-ip IP_DO_A10 (TCP/5514).
+  1. Painel > Rede/Bordas: conferir blocos, ASN, pools CGNAT e ifIndex de uplinks.
+     Sem esses dados o detector permanece desligado (mesmo com o coletor ativo).
+  2. NetFlow: Huawei UDP/2056 e MikroTik UDP/2057 conforme selecao; confira
+     exportacao real no roteador e regras do firewall (nao alteradas).
+  3. CGNAT A10 TCP/5514: confira IP de origem e recebimento real do syslog.
+     Log NAT MikroTik/Hillstone ainda exige parser homologado.
   4. Painel > Telegram e E-mail/Webhook: configurar avisos.
   5. Painel > Clientes: ERP; Painel > Mitigacao: BGP apenas em simulacao.
   6. Firewall NAO alterado: liberar portas de coleta apenas dos equipamentos autorizados;
@@ -371,11 +372,18 @@ Faltam (pelo painel ou no equipamento):
 Log da instalacao: $LOG
 MSG
 if (( HUAWEI )); then
-  echo "Huawei solicitado: coletor e importador Fase 2 iniciados (validar recebimento real no nfdump)."
+  echo "Huawei: coletor e importador Fase 2 preparados (confirme trafego real no nfdump)."
 else
-  echo "Huawei NAO solicitado: coleta e Fase 2 permanecem em modo neutro; use --huawei para ativar."
+  echo "Huawei: nao selecionado."
 fi
-echo "Fase 4: rollup e detector nao iniciados automaticamente; cadastre redes, bordas e valide os limites."
+if (( MIKROTIK )); then
+  echo "MikroTik: coletor e importador Fase 2 preparados (confirme trafego real)."
+fi
+if (( WIZARD_RAN )); then
+  echo "Wizard aplicado: consulte status de F4 no painel; requisitos incompletos ficam pendentes."
+else
+  echo "Fase 4: ativacao manual apos configurar redes, bordas e revisar os limites."
+fi
 echo "Guia: docs/INSTALACAO.md (wizard e ativacao de pipelines)."
 if (( FAIL )); then
   echo "ATENCAO: algum servico acima nao esta ativo; veja journalctl -u <servico> -n 50"
