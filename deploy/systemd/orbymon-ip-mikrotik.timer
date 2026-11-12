@@ -1,0 +1,11 @@
+[Unit]
+Description=OrbyFlow Fase 2 - importar IPs e interfaces MikroTik periodicamente
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+Unit=orbymon-ip-mikrotik.service
+
+[Install]
+WantedBy=timers.target
