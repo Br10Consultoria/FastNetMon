@@ -24,6 +24,21 @@ cd /opt/orbymon && sudo bash scripts/install.sh --public-host IP_DO_SERVIDOR --h
 Detalhes, opções e o que configurar depois: **[docs/INSTALACAO.md](docs/INSTALACAO.md)**. As seções abaixo
 descrevem a instalação manual, etapa por etapa.
 
+## Instalacao assistida por fabricante (primeira instalacao)
+
+Em um **Ubuntu 24.04 limpo**, execute `sudo bash scripts/install.sh --public-host IP_DO_SERVIDOR` num terminal interativo. O assistente pergunta:
+
+- Exportadores de fluxo: Huawei (UDP/2056), MikroTik (UDP/2057), ambos ou nenhum.
+- CGNAT: A10 (parser NAT existente), MikroTik, Hillstone ou nenhum.
+- ASN, CIDRs publicos protegidos, pools CGNAT, redes privadas 100.64/10 e ifIndex de uplinks.
+- Fabricante do peer BGP para uso futuro (Huawei/MikroTik); a mitigacao segue apenas em simulacao.
+
+O wizard habilita automaticamente coletores e importadores da Fase 2 selecionados. Com prefixos publicos validos, inicia o rollup F4. A deteccao passiva F4 e ativada quando ha blocos protegidos **e** ifIndex de borda. Sem esses dados, os modulos dependentes permanecem pendentes, sem processar trafego sem escopo.
+
+**Limite atual:** A10 e o unico CGNAT com parser de log NAT; selecionar MikroTik ou Hillstone registra a topologia, mas ainda nao habilita correlacao IP publico:porta → assinante. Para duas fontes NetFlow simultaneas, a Fase 2 processa ambas separadamente e a F4 utiliza apenas Huawei; agregacao F4 multiorigem nao esta homologada.
+
+Ao atualizar uma instalacao existente, o assistente nao e iniciado automaticamente e a topologia e preservada. Para reconfigurar deliberadamente: `sudo bash scripts/install.sh --wizard --public-host IP_DO_SERVIDOR`. Para pular perguntas: `--no-wizard` ou `--nao-perguntar`.
+
 ## Instalar servidor do zero — começar somente pelo Huawei
 
 **Piloto atual:** [Huawei NE8000 primeiro; MikroTik só após calibração](docs/HUAWEI_PILOT.md). O bootstrap prepara ambas as fontes, mas inicie **apenas** o serviço Huawei no primeiro teste.
