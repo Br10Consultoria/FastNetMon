@@ -16,7 +16,7 @@ class NfdumpJsonFixTests(unittest.TestCase):
         code = (ROOT / "scripts/setup-nfdump-fixed.sh").read_text()
         self.assertIn("1\\.7\\.(3|4)", code)
         self.assertIn("79d251c89b4075ebea1e6939883e6fe489b7611a", code)
-        self.assertIn("src/nfdump/nfdump", code)
+        self.assertIn("staging/usr/local/bin/nfdump", code)
         self.assertIn("/usr/local/bin/nfdump", code)
         self.assertNotIn("systemctl stop", code)
         self.assertNotIn("systemctl restart", code)
