@@ -4,12 +4,17 @@ set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "Execute com sudo" >&2; exit 1; }
 BASE="$(cd "$(dirname "$0")/.." && pwd)"
 START=1
-for arg in "$@"; do
-  case "$arg" in
-    --no-start) START=0 ;;
-    *) echo "Opcao desconhecida: $arg" >&2; exit 2 ;;
+SOURCE=huawei
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --no-start) START=0; shift ;;
+    --source) SOURCE="${2:-}"; shift 2 ;;
+    *) echo "Opcao desconhecida: $1" >&2; exit 2 ;;
   esac
 done
+[[ "$SOURCE" == huawei || "$SOURCE" == mikrotik ]] || {
+  echo "--source deve ser huawei ou mikrotik" >&2; exit 2; }
+UNIT="orbymon-ip-$SOURCE"
 for bin in mariadb nfdump python3 systemctl runuser; do
   command -v "$bin" >/dev/null || { echo "Dependencia ausente: $bin" >&2; exit 1; }
 done
@@ -33,30 +38,32 @@ SQL
 if (( START )); then
   echo "=== Validacao de arquivos do Huawei ==="
   runuser -u orbymon -- "$BASE/.venv/bin/python" -m fmn_filters.ip_analytics \
-    --source huawei --dry-run --max-files 2
+    --source "$SOURCE" --dry-run --max-files 2
 else
   echo "Modo neutro: nao processar arquivos nem iniciar importador Huawei"
 fi
 echo "=== Configurando timer e servico Fase 2 ==="
-install -m 0644 "$BASE/deploy/systemd/orbymon-ip-huawei.service" /etc/systemd/system/
-install -m 0644 "$BASE/deploy/systemd/orbymon-ip-huawei.timer" /etc/systemd/system/
+install -m 0644 "$BASE/deploy/systemd/$UNIT.service" /etc/systemd/system/
+install -m 0644 "$BASE/deploy/systemd/$UNIT.timer" /etc/systemd/system/
 systemctl daemon-reload
 if (( START )); then
-  systemctl start orbymon-ip-huawei.service
-  systemctl enable --now orbymon-ip-huawei.timer
+  systemctl start "$UNIT.service"
+  systemctl enable --now "$UNIT.timer"
 fi
 echo "=== Importando dashboard Grafana ==="
 DASH_DIR=/var/lib/grafana/dashboards/orbymon
 if [[ -d "$DASH_DIR" ]] && id grafana >/dev/null 2>&1; then
+  DASH_FILE=orbyflow-ip-analytics.json
+  [[ "$SOURCE" == mikrotik ]] && DASH_FILE=orbyflow-mikrotik-ip-analytics.json
   install -o grafana -g grafana -m 0644 \
-    "$BASE/grafana/dashboards/orbyflow-ip-analytics.json" "$DASH_DIR/"
+    "$BASE/grafana/dashboards/$DASH_FILE" "$DASH_DIR/"
   systemctl try-restart grafana-server
   echo "Dashboard OrbyFlow - IPs, Redes e Interfaces importado por provisioning."
 else
   echo "Diretorio Grafana ausente: execute setup-grafana.sh primeiro."
 fi
 echo "=== Verificacao ==="
-if (( START )); then systemctl is-active orbymon-ip-huawei.timer; fi
+if (( START )); then systemctl is-active "$UNIT.timer"; fi
 mariadb orbymon -e \
   "SELECT COUNT(*) arquivos,COALESCE(SUM(flow_count),0) fluxos FROM orby_ip_ingested_files"
-echo "Fase 2 preparada; importador Huawei $( (( START )) && echo ativo || echo nao iniciado )."
+echo "Fase 2 preparada; importador $SOURCE $( (( START )) && echo ativo || echo nao iniciado )."

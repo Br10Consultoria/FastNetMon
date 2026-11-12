@@ -9,6 +9,8 @@
 #   --admin-user NOME   primeiro usuario do painel (padrao admin; senha gerada em /root/orbyflow-painel-acesso.txt)
 #   --timezone FUSO     padrao America/Bahia, aplicado uma vez; opcao explicita altera depois
 #   --huawei            habilita coletor NetFlow Huawei (UDP/2056) e importador Huawei
+#   --wizard            solicita fontes, CGNAT, blocos/ASN/uplinks e ativa pipelines compativeis
+#   --no-wizard         nao exibe perguntas de topologia na primeira instalacao
 #   --mikrotik          habilita coletor NetFlow MikroTik (UDP/2057)
 #   --a10-ip IP         ativa receptor NAT A10 na TCP/5514 aceitando somente esse IP
 #   Sem opcoes de integracao: prepara painel, banco, regras e dashboards sem fornecedor
@@ -25,14 +27,17 @@ BASE="$(cd "$(dirname "$0")/.." && pwd)"
 LOG=/var/log/orbyflow-install.log
 PUBLIC_HOST="" ADMIN_USER=admin A10_IP="" HUAWEI=0 MIKROTIK=0 CLICKHOUSE=1 GRAFANA=1 GEOIP=1 ASK=1
 TIMEZONE="America/Bahia" TIMEZONE_EXPLICIT=0
+WIZARD_FORCE=0 WIZARD_DISABLED=0 WIZARD_RAN=0 EXPLICIT_VENDOR=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --public-host) PUBLIC_HOST="${2:-}"; shift 2 ;;
     --admin-user) ADMIN_USER="${2:-}"; shift 2 ;;
+    --wizard) WIZARD_FORCE=1; shift ;;
+    --no-wizard) WIZARD_DISABLED=1; shift ;;
     --timezone) [[ $# -ge 2 ]] || { echo "--timezone exige America/Bahia ou outro fuso valido" >&2; exit 2; }; TIMEZONE="$2"; TIMEZONE_EXPLICIT=1; shift 2 ;;
-    --a10-ip) A10_IP="${2:-}"; shift 2 ;;
-    --huawei) HUAWEI=1; shift ;;
-    --mikrotik) MIKROTIK=1; shift ;;
+    --a10-ip) A10_IP="${2:-}"; EXPLICIT_VENDOR=1; shift 2 ;;
+    --huawei) HUAWEI=1; EXPLICIT_VENDOR=1; shift ;;
+    --mikrotik) MIKROTIK=1; EXPLICIT_VENDOR=1; shift ;;
     --sem-clickhouse) CLICKHOUSE=0; shift ;;
     --sem-grafana) GRAFANA=0; shift ;;
     --sem-geoip) GEOIP=0; shift ;;
@@ -70,6 +75,20 @@ STEP=""
 trap 'rc=$?; if (( rc )); then echo; echo "FALHOU na etapa: $STEP (codigo $rc). Detalhes: $LOG"; echo "Corrija e rode o instalador de novo: as etapas prontas sao preservadas."; fi' EXIT
 step() { STEP="$1"; echo; echo "==================== $1 ===================="; }
 run() { bash "$BASE/scripts/$1" "${@:2}"; }
+
+# Ao instalar do zero pelo terminal sem escolher um fornecedor por flag,
+# perguntar a topologia. Upgrade e execucoes sem TTY permanecem neutros.
+if (( WIZARD_FORCE )) || { (( ASK && ! WIZARD_DISABLED && ! EXPLICIT_VENDOR )) && [[ ! -s /etc/orbymon/pipeline.env ]]; }; then
+  [[ -t 0 ]] || { echo "O assistente requer terminal interativo. Use --no-wizard ou --huawei/--mikrotik." >&2; exit 2; }
+  step "0/14 Assistente de fontes de trafego e CGNAT"
+  python3 "$BASE/scripts/install-assistant.py" --collect
+  mapfile -t WIZARD_ARGS < <(python3 "$BASE/scripts/install-assistant.py" --install-args)
+  (( ${#WIZARD_ARGS[@]} == 3 )) || { echo "Perfil assistido incompleto"; exit 1; }
+  HUAWEI="${WIZARD_ARGS[0]}"
+  MIKROTIK="${WIZARD_ARGS[1]}"
+  A10_IP="${WIZARD_ARGS[2]}"
+  WIZARD_RAN=1
+fi
 
 # ------------------------------------------------------------------ 1. pacotes
 step "1/14 Pacotes do sistema"
@@ -187,8 +206,12 @@ fi
 # ------------------------------------------------------------------ 7. fluxos e enriquecimento
 step "7/14 Pares de IP, interfaces e GeoIP"
 if (( HUAWEI )); then
-  run setup-ip-analytics.sh
-else
+  run setup-ip-analytics.sh --source huawei
+fi
+if (( MIKROTIK )); then
+  run setup-ip-analytics.sh --source mikrotik
+fi
+if (( ! HUAWEI && ! MIKROTIK )); then
   run setup-ip-analytics.sh --no-start
 fi
 run setup-interface-names.sh
@@ -232,7 +255,8 @@ ExecStart=
 ExecStart=$BASE/.venv/bin/python -m fmn_filters.a10_nat --config /etc/orbymon/bidir.json --listen 0.0.0.0 --port 5514 --allow $A10_IP --log-dir /var/log/orbymon/a10nat --time-source received
 UNIT
   systemctl daemon-reload
-  systemctl restart orbymon-a10-nat
+  systemctl enable --now orbymon-a10-nat.service
+  systemctl restart orbymon-a10-nat.service
   echo "receptor NAT do A10 na TCP/5514, aceitando so $A10_IP"
 fi
 
@@ -266,6 +290,13 @@ else
   step "13/14 ClickHouse: pulado (--sem-clickhouse)"
 fi
 (( GRAFANA )) && run deploy-live-dashboards.sh >/dev/null
+
+# Configura topologia antes de processar F4, evitando registrar fluxos sem escopo.
+# O detector so e ligado com prefixos reais e ifIndex de observacao informados.
+if (( WIZARD_RAN )); then
+  step "13b/14 Ativar automaticamente os pipelines suportados"
+  "$BASE/.venv/bin/python" "$BASE/scripts/install-assistant.py" --apply
+fi
 
 # O ClickHouse reinicia o Grafana na etapa 13. O systemd pode marcar
 # "active" antes de a porta 3000 estar pronta, e o processo pode cair depois.
@@ -307,7 +338,7 @@ orbymon-reputation.timer orbymon-backup.timer orbymon-mitigation.timer"
 # nem a calibracao antes de configurar a rede. Por isso, nao tratar
 # orbymon-calibrate.timer como requisito de instalacao neutra.
 (( HUAWEI )) && UNITS="$UNITS orbymon-nfcapd@huawei.service orbymon-ip-huawei.timer"
-(( MIKROTIK )) && UNITS="$UNITS orbymon-nfcapd@mikrotik.service"
+(( MIKROTIK )) && UNITS="$UNITS orbymon-nfcapd@mikrotik.service orbymon-ip-mikrotik.timer"
 [[ -n "$A10_IP" ]] && UNITS="$UNITS orbymon-a10-nat.service"
 (( GRAFANA )) && UNITS="$UNITS grafana-server"
 (( CLICKHOUSE )) && UNITS="$UNITS clickhouse-server"
@@ -327,10 +358,12 @@ $( (( GRAFANA )) && echo "Grafana:     https://$PUBLIC_HOST:3000  (usuario e sen
 Certificados autoassinados: o navegador vai pedir confirmacao.
 
 Faltam (pelo painel ou no equipamento):
-  1. Painel > Rede: INFORMAR os blocos reais, redes internas, ASN e pools CGNAT.
-     Nao ha blocos de clientes nem vendor predefinidos. Deteccao inicialmente desligada.
-  2. Escolher exportadores depois: --huawei (UDP/2056), --mikrotik (UDP/2057).
-  3. Se existir NAT A10, integrar depois: --a10-ip IP_DO_A10 (TCP/5514).
+  1. Painel > Rede/Bordas: conferir blocos, ASN, pools CGNAT e ifIndex de uplinks.
+     Sem esses dados o detector permanece desligado (mesmo com o coletor ativo).
+  2. NetFlow: Huawei UDP/2056 e MikroTik UDP/2057 conforme selecao; confira
+     exportacao real no roteador e regras do firewall (nao alteradas).
+  3. CGNAT A10 TCP/5514: confira IP de origem e recebimento real do syslog.
+     Log NAT MikroTik/Hillstone ainda exige parser homologado.
   4. Painel > Telegram e E-mail/Webhook: configurar avisos.
   5. Painel > Clientes: ERP; Painel > Mitigacao: BGP apenas em simulacao.
   6. Firewall NAO alterado: liberar portas de coleta apenas dos equipamentos autorizados;
@@ -338,6 +371,20 @@ Faltam (pelo painel ou no equipamento):
   7. Guardar fora do servidor a chave dos backups: /etc/orbymon/backup.key
 Log da instalacao: $LOG
 MSG
+if (( HUAWEI )); then
+  echo "Huawei: coletor e importador Fase 2 preparados (confirme trafego real no nfdump)."
+else
+  echo "Huawei: nao selecionado."
+fi
+if (( MIKROTIK )); then
+  echo "MikroTik: coletor e importador Fase 2 preparados (confirme trafego real)."
+fi
+if (( WIZARD_RAN )); then
+  echo "Wizard aplicado: consulte status de F4 no painel; requisitos incompletos ficam pendentes."
+else
+  echo "Fase 4: ativacao manual apos configurar redes, bordas e revisar os limites."
+fi
+echo "Guia: docs/INSTALACAO.md (wizard e ativacao de pipelines)."
 if (( FAIL )); then
   echo "ATENCAO: algum servico acima nao esta ativo; veja journalctl -u <servico> -n 50"
   exit 1

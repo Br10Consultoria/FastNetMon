@@ -7,10 +7,29 @@ Grafana, detecção, painel web, reputação, alarmes, saúde, backup, portas do
 sudo apt update && sudo apt install -y git
 cd /opt && sudo git clone https://github.com/Br10Consultoria/FastNetMon.git orbymon
 cd /opt/orbymon
-sudo bash scripts/install.sh --public-host IP_OU_DOMINIO_DO_SERVIDOR --a10-ip IP_DO_A10
+sudo bash scripts/install.sh --public-host IP_OU_DOMINIO_DO_SERVIDOR
 ```
 
 Leva de 10 a 20 minutos. No fim aparece a lista de serviços (todos `active`) e o que falta configurar.
+
+## Assistente de primeira instalacao
+
+No servidor novo, execute `sudo bash scripts/install.sh --public-host IP_OU_DOMINIO` **diretamente em um terminal** (nao via pipe). Se nenhum exportador for definido em flags e ainda nao existir configuracao previa, abre um wizard. A coleta e o processamento Fase 2 sao iniciados por fabricante:
+
+| Escolha | Automatizado | Pendente / validacao |
+|---|---|---|
+| Huawei (NetStream) | nfcapd UDP/2056 + Fase 2 | Confirmar exportacao no roteador, firewall e indices de borda |
+| MikroTik (Traffic Flow) | nfcapd UDP/2057 + Fase 2 separada | Confirmar exportacao no roteador e tamanho da amostragem |
+| Huawei + MikroTik | Ambos coletores + ambos importadores Fase 2 | F4 usa Huawei como fonte principal; nao soma fontes duplicadas |
+| CGNAT A10 | Receptor TCP/5514, se informar IP de origem | Configurar syslog no A10 e validar eventos reais |
+| CGNAT MikroTik/Hillstone | Selecao e topologia registradas | Parser de logs NAT por fabricante ainda pendente |
+| Mitigacao BGP | Dados de fabricante/peer podem ser registrados | Nenhuma sessao ou anuncio BGP; segue em simulacao |
+
+O wizard solicita blocos IPv4 publicos protegidos, pools CGNAT, redes CGNAT 100.64/10, ASN e ifIndex de uplinks. Com blocos e interfaces validos, liga rollup e detector F4 em **modo passivo**. Com blocos mas sem ifIndex, inicia apenas rollup. Sem blocos, nao inicia F4 (para impedir consumir arquivos sem classificacao). O modulo de reputacao de IPs e as demais funcoes nao dependentes de fornecedor continuam ativos.
+
+A alteracao nao configura router/firewall/BGP; verifique a chegada de arquivos pelo `scripts/inspect-pilot.sh huawei` ou `mikrotik`. A conexao log NAT de MikroTik e Hillstone ainda **nao tem parser**; a selecao no wizard nao torna a correlacao por assinante funcional.
+
+Para reexecutar o wizard em uma instalacao existente, use explicitamente `--wizard`: ele cria backup dos arquivos de rede antes de aplicar novas escolhas. Atualizacoes comuns (`git pull` e `install.sh` sem flag) preservam a configuracao e nao reabrem o assistente. `--no-wizard` desativa perguntas; `--nao-perguntar` tambem opera sem TTY.
 
 ## Opções
 
@@ -19,7 +38,10 @@ Leva de 10 a 20 minutos. No fim aparece a lista de serviços (todos `active`) e 
 | `--public-host H` | IP ou domínio usado no certificado HTTPS do Grafana (padrão: primeiro IP da máquina) |
 | `--admin-user NOME` | primeiro usuário do painel (padrão `admin`) |
 | `--timezone FUSO` | define explicitamente outro fuso, por exemplo `America/Sao_Paulo`; padrão `America/Bahia` na primeira instalação |
-| `--a10-ip IP` | o receptor do log NAT escuta direto na TCP/5514 e aceita só esse IP |
+| `--huawei` | inicia o coletor Huawei UDP/2056 e o importador Fase 2; sem a opção, ambos ficam em modo neutro |
+| `--wizard` | reabre o assistente em terminal, inclusive ao atualizar uma instalacao existente |
+| `--no-wizard` | nao oferece perguntas iniciais; mantem modo neutro salvo flags explicitas | 
+| `--a10-ip IP` | opcional: receptor de log NAT A10 na TCP/5514, restrito ao IP informado |
 | `--mikrotik` | liga também o coletor NetFlow do MikroTik (UDP/2057) |
 | `--sem-clickhouse` | não instala o ClickHouse (dashboards e detalhe ficam no MariaDB) |
 | `--sem-grafana` | não instala o Grafana |
@@ -67,7 +89,7 @@ Requisitos: 4 GB de RAM (recomendado 16 GB), 20 GB livres, repositório em `/opt
 13. ClickHouse (escolhe a versão certa para a CPU) e dashboards de tráfego nele.
 14. Verificação dos serviços e resumo.
 
-O log completo fica em `/var/log/orbyflow-install.log`. Se uma etapa falhar, o instalador diz qual; corrija e
+O log completo fica em `/var/log/orbyflow-install.log`. **A instalação com `--huawei` não inicia automaticamente a Fase 4**: primeiro configure a rede, as interfaces de observação e os limites de detecção. Serviços `*.timer` F4 inativos nesse estágio são esperados, não significam necessariamente erro. Se uma etapa falhar, o instalador diz qual; corrija e
 rode de novo: as etapas prontas são preservadas (senhas, configuração e dados não são recriados).
 
 ## Depois da instalação
@@ -86,6 +108,45 @@ rode de novo: as etapas prontas são preservadas (senhas, configuração e dados
    a maior de C2 ativos. Sem ela, as outras listas funcionam.
 9. **Painel → Grupos de ASN:** ajustar os grupos (Google, Meta, Netflix...) e cadastrar os blocos dos caches de CDN
    dentro do trânsito; o Grafana mostra em **Tráfego por grupo de ASN/CDN**.
+
+## Ativar o pipeline Huawei apos uma instalacao neutra
+
+Nao e necessario reinstalar o servidor. Execute as verificacoes e a ativacao gradualmente:
+
+```bash
+cd /opt/orbymon
+
+# Confirme a recepcao real: arquivo rotacionado e contadores nao vazios.
+sudo bash scripts/inspect-pilot.sh huawei
+sudo ss -lunp | grep ':2056 '
+
+# Caso o coletor nao esteja habilitado, ative so a coleta passiva.
+sudo systemctl enable --now orbymon-nfcapd@huawei.service
+
+# Fase 2: instala tabelas/timer, importa os arquivos elegiveis para MariaDB.
+sudo bash scripts/setup-ip-analytics.sh
+sudo journalctl -u orbymon-ip-huawei.service -n 40 --no-pager
+sudo mariadb orbymon -e "SELECT COUNT(*) arquivos, COALESCE(SUM(flow_count),0) flows FROM orby_ip_ingested_files"
+```
+
+No **Painel > Rede**, cadastre os prefixos publicos protegidos, pools CGNAT, redes privadas e ASN. No **Painel > Bordas**, cadastre e revise os ifIndex dos uplinks para evitar dupla contagem. Nao aplique os IPs ou interfaces de exemplo do laboratorio.
+
+Depois, apenas para habilitar o **rollup F4 de observabilidade**, salve um backup e edite `/etc/orbymon/bidir.json`: mude `"source": "none"` para `"source": "huawei"`; mantenha `"enabled": false` ate validar regras e limites. O rollup utiliza `source` mesmo quando o detector esta desabilitado.
+
+```bash
+CFG=$(readlink -f /etc/orbymon/bidir.json)
+sudo cp -p "$CFG" "$CFG.bak.$(date +%Y%m%d-%H%M%S)"
+sudoedit "$CFG"
+sudo /opt/orbymon/.venv/bin/python -m fmn_filters.bidir_detector --config /etc/orbymon/bidir.json --validate
+sudo systemctl enable --now orbymon-flow-rollup-huawei.timer
+sudo systemctl start orbymon-flow-rollup-huawei.service
+sudo journalctl -u orbymon-flow-rollup-huawei.service -n 50 --no-pager
+sudo mariadb orbymon -e "SELECT COUNT(*) linhas, MAX(bucket_utc) ultimo_minuto FROM orby_flow_minute"
+```
+
+Apenas **depois** de validar trafego real, escopos, ifIndex e limites, altere `enabled` para `true`, valide novamente a configuracao e inicie `orbymon-bidir-huawei.timer`. Ele gera alertas passivos; nao ativa RTBH ou bloqueios. O receptor A10 e independente e deve ser configurado somente quando a origem do syslog for conhecida.
+
+**Nota:** `systemctl is-active` do coletor comprova somente o processo, nao o recebimento. Arquivos vazios, faltando ou sem dados no `nfdump` exigem conferir NetStream no roteador, UDP/2056 e firewall. Os importadores so consideram arquivos elegiveis e rotacionados (idade minima de 45 segundos).
 
 ## Atualizar
 
