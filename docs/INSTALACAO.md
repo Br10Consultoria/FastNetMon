@@ -12,6 +12,25 @@ sudo bash scripts/install.sh --public-host IP_OU_DOMINIO_DO_SERVIDOR --huawei
 
 Leva de 10 a 20 minutos. No fim aparece a lista de serviços (todos `active`) e o que falta configurar.
 
+## Assistente de primeira instalacao
+
+No servidor novo, execute `sudo bash scripts/install.sh --public-host IP_OU_DOMINIO` **diretamente em um terminal** (nao via pipe). Se nenhum exportador for definido em flags e ainda nao existir configuracao previa, abre um wizard. A coleta e o processamento Fase 2 sao iniciados por fabricante:
+
+| Escolha | Automatizado | Pendente / validacao |
+|---|---|---|
+| Huawei (NetStream) | nfcapd UDP/2056 + Fase 2 | Confirmar exportacao no roteador, firewall e indices de borda |
+| MikroTik (Traffic Flow) | nfcapd UDP/2057 + Fase 2 separada | Confirmar exportacao no roteador e tamanho da amostragem |
+| Huawei + MikroTik | Ambos coletores + ambos importadores Fase 2 | F4 usa Huawei como fonte principal; nao soma fontes duplicadas |
+| CGNAT A10 | Receptor TCP/5514, se informar IP de origem | Configurar syslog no A10 e validar eventos reais |
+| CGNAT MikroTik/Hillstone | Selecao e topologia registradas | Parser de logs NAT por fabricante ainda pendente |
+| Mitigacao BGP | Dados de fabricante/peer podem ser registrados | Nenhuma sessao ou anuncio BGP; segue em simulacao |
+
+O wizard solicita blocos IPv4 publicos protegidos, pools CGNAT, redes CGNAT 100.64/10, ASN e ifIndex de uplinks. Com blocos e interfaces validos, liga rollup e detector F4 em **modo passivo**. Com blocos mas sem ifIndex, inicia apenas rollup. Sem blocos, nao inicia F4 (para impedir consumir arquivos sem classificacao). O modulo de reputacao de IPs e as demais funcoes nao dependentes de fornecedor continuam ativos.
+
+A alteracao nao configura router/firewall/BGP; verifique a chegada de arquivos pelo `scripts/inspect-pilot.sh huawei` ou `mikrotik`. A conexao log NAT de MikroTik e Hillstone ainda **nao tem parser**; a selecao no wizard nao torna a correlacao por assinante funcional.
+
+Para reexecutar o wizard em uma instalacao existente, use explicitamente `--wizard`: ele cria backup dos arquivos de rede antes de aplicar novas escolhas. Atualizacoes comuns (`git pull` e `install.sh` sem flag) preservam a configuracao e nao reabrem o assistente. `--no-wizard` desativa perguntas; `--nao-perguntar` tambem opera sem TTY.
+
 ## Opções
 
 | Opção | O que faz |
@@ -19,7 +38,9 @@ Leva de 10 a 20 minutos. No fim aparece a lista de serviços (todos `active`) e 
 | `--public-host H` | IP ou domínio usado no certificado HTTPS do Grafana (padrão: primeiro IP da máquina) |
 | `--admin-user NOME` | primeiro usuário do painel (padrão `admin`) |
 | `--timezone FUSO` | define explicitamente outro fuso, por exemplo `America/Sao_Paulo`; padrão `America/Bahia` na primeira instalação |
-| `--huawei` | inicia o coletor Huawei UDP/2056 e o importador Fase 2; sem a opção, ambos ficam em modo neutro | 
+| `--huawei` | inicia o coletor Huawei UDP/2056 e o importador Fase 2; sem a opção, ambos ficam em modo neutro |
+| `--wizard` | reabre o assistente em terminal, inclusive ao atualizar uma instalacao existente |
+| `--no-wizard` | nao oferece perguntas iniciais; mantem modo neutro salvo flags explicitas | 
 | `--a10-ip IP` | opcional: receptor de log NAT A10 na TCP/5514, restrito ao IP informado |
 | `--mikrotik` | liga também o coletor NetFlow do MikroTik (UDP/2057) |
 | `--sem-clickhouse` | não instala o ClickHouse (dashboards e detalhe ficam no MariaDB) |
