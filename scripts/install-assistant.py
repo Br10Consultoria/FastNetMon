@@ -221,6 +221,8 @@ def apply():
     if p["primary"] == "none":
         print("Wizard: modo neutro, sem fontes para importar.")
         return
+    # Sem retencao, a coleta de flows pode encher o disco mesmo sem F4.
+    systemctl("enable", "--now", "orbymon-retention.timer")
     from fmn_filters.cgnat_baseline import validate_config as validate_profile
     from fmn_filters.bidir_config import validate_config as validate_bidir, build_scopes
 
@@ -264,14 +266,19 @@ def apply():
         print("F4 rollup ativo.")
         if ready:
             systemctl("enable", "--now", "orbymon-bidir-huawei.timer")
-            print("Detector passivo F4 ativo; mitigacao permanece em simulacao.")
+            systemctl("enable", "--now", "orbymon-calibrate.timer")
+            print("Detector passivo F4 e calendario de calibracao (somente relatorio) ativos.")
         else:
             print("PENDENTE: preencha ifIndex em Painel > Bordas para ativar o detector.")
     if p["cgnat_vendor"] in ("mikrotik", "hillstone"):
         print("PENDENTE: parser de log NAT %s; sem atribuicao assinante/porta." % p["cgnat_vendor"])
     if p["cgnat_vendor"] == "a10" and not p["a10_source_ip"]:
         print("PENDENTE: IP origem do A10 para habilitar receptor de log NAT.")
-    print("Mitigacao BGP: simulacao, sem sessao nem anuncios.")
+    mode_file = Path("/etc/orbymon/mitigation.json")
+    mode = json.loads(mode_file.read_text(encoding="utf-8")).get("mode", "simulate") if mode_file.exists() else "simulate"
+    print("Mitigacao BGP: modo atual = " + mode + "; wizard nao configura sessao nem anuncia rotas.")
+    if mode not in ("off", "simulate"):
+        print("ATENCAO: instalacao existente ja possui mitigacao ativa; wizard preservou esse modo.")
 
 
 def main():
