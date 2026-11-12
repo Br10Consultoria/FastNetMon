@@ -7,7 +7,8 @@
 # Instala SOMENTE o binario de leitura nfdump corrigido em /usr/local/bin.
 # O coletor /usr/bin/nfcapd permanece intacto e em execucao.
 # Uso: sudo bash scripts/setup-nfdump-fixed.sh [--check]
-set -euo pipefail
+set -Eeuo pipefail
+trap 'code=$?; echo "ERRO no setup-nfdump-fixed.sh linha $LINENO (status $code)" >&2' ERR
 
 [[ $EUID -eq 0 ]] || { echo "Execute como root (sudo)"; exit 1; }
 
@@ -62,17 +63,17 @@ actual_sha=$(git -C "$builddir/source" rev-parse HEAD)
     cat "$builddir/autogen.log" >&2
     exit 1
   }
-  ./configure --prefix=/usr/local > "$builddir/configure.log" 2>&1 || {
+  echo "Autogen concluido"; ./configure --prefix=/usr/local > "$builddir/configure.log" 2>&1 || {
     tail -n 100 "$builddir/configure.log" >&2
     exit 1
   }
-  make -j2 > "$builddir/make.log" 2>&1 || {
+  echo "Configure concluido"; make -j2 > "$builddir/make.log" 2>&1 || {
     tail -n 100 "$builddir/make.log" >&2
     exit 1
   }
 )
 
-compiled="$builddir/source/src/nfdump/nfdump"
+echo "Make concluido"; compiled="$builddir/source/src/nfdump/nfdump"
 [[ -x "$compiled" ]] || { echo "Binario compilado nao encontrado" >&2; exit 1; }
 "$compiled" -V | grep -qE 'Version:[[:space:]]*1\.7\.5' || {
   echo "Compilacao nao produziu nfdump 1.7.5" >&2
