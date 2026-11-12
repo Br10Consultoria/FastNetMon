@@ -16,8 +16,10 @@ alarmes, saúde, backup e ClickHouse):
 ```bash
 sudo apt update && sudo apt install -y git
 cd /opt && sudo git clone https://github.com/Br10Consultoria/FastNetMon.git orbymon
-cd /opt/orbymon && sudo bash scripts/install.sh --public-host IP_DO_SERVIDOR --a10-ip IP_DO_A10
+cd /opt/orbymon && sudo bash scripts/install.sh --public-host IP_DO_SERVIDOR --huawei
 ```
+
+`--huawei` inicia o coletor NetFlow (UDP/2056) e o importador de IPs Fase 2. Sem essa opção, a instalação fica em **modo neutro**, com os pipelines de Huawei parados. O receptor NAT A10 é opcional (`--a10-ip IP_REAL_DO_A10`). A **Fase 4 (rollup e detecção)** permanece desligada até cadastrar as redes protegidas e revisar a configuração; não é habilitada automaticamente, mesmo com `--huawei`. Consulte [a ativação pós-instalação](docs/INSTALACAO.md#ativar-o-pipeline-huawei-apos-uma-instalacao-neutra).
 
 Detalhes, opções e o que configurar depois: **[docs/INSTALACAO.md](docs/INSTALACAO.md)**. As seções abaixo
 descrevem a instalação manual, etapa por etapa.
