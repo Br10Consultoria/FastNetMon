@@ -12,6 +12,24 @@ sudo bash scripts/install.sh --public-host IP_OU_DOMINIO_DO_SERVIDOR
 
 Leva de 10 a 20 minutos. No fim aparece a lista de serviços (todos `active`) e o que falta configurar.
 
+## nfdump 1.7.3 — erro nos bytes JSON e grafico de banda
+
+O Ubuntu 24.04 traz o nfdump 1.7.3. O bug [upstream de 18/10/2024](https://github.com/phaag/nfdump/commit/b1d2a1f3a885aca4257d73797634cf4a94e50fce) faz a saida `-o json` escrever contagem de **pacotes** no campo `in_bytes`, apesar de `nfdump -I` mostrar contadores corretos. Como Fase 2 e F4 importam JSON, isso subestima Mbps e afeta regras volumetricas.
+
+O instalador chama automaticamente `setup-nfdump-fixed.sh` depois da instalacao de dependencias e **antes** de iniciar importadores. O script detecta especificamente 1.7.3/1.7.4; confere o hash exato do codigo upstream v1.7.5, compila e instala apenas `/usr/local/bin/nfdump`, preservando `/usr/bin/nfcapd` e os arquivos brutos.
+
+Em servidor existente, execute, **sem reinstalar ou limpar bancos**:
+
+```bash
+cd /opt/orbymon
+sudo bash scripts/setup-nfdump-fixed.sh --check # 1 = bug presente; 0 = sem problema conhecido
+sudo bash scripts/setup-nfdump-fixed.sh
+/usr/local/bin/nfdump -V
+sudo -u orbymon /usr/local/bin/nfdump -V
+```
+
+Novo nfdump corrige **somente novos arquivos importados**. Registros antigos de MariaDB/ClickHouse foram gravados com bytes falsos e nao sao reescritos por esta operacao. Para reprocessar historico, use procedimento controlado com backup e checkpoints; nao apague tabelas de producao. **Nao multiplique novamente por 1024**: o sampling NetStream pode ja ter sido compensado em nfcapd e isso mascararia a causa verdadeira. Somente calibrar a F4 depois de dados limpos.
+
 ## Assistente de primeira instalacao
 
 No servidor novo, execute `sudo bash scripts/install.sh --public-host IP_OU_DOMINIO` **diretamente em um terminal** (nao via pipe). Se nenhum exportador for definido em flags e ainda nao existir configuracao previa, abre um wizard. A coleta e o processamento Fase 2 sao iniciados por fabricante:

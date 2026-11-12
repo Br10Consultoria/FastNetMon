@@ -102,6 +102,9 @@ fi
 apt-get update -q
 apt-get install -y -q python3 python3-venv python3-pip git nfdump tcpdump mariadb-server mariadb-client openssl \
   curl gnupg ca-certificates apt-transport-https acl iputils-ping traceroute dnsutils rsync gzip >/dev/null
+# Ubuntu 24.04 distribui nfdump 1.7.3: JSON in_bytes contem in_packets.
+# Antes de importar flows, garantir um binario corrigido para novos dados.
+run setup-nfdump-fixed.sh
 systemctl enable --now mariadb >/dev/null
 
 # ------------------------------------------------------------------ 2. usuario, diretorios e coletores

@@ -1,0 +1,30 @@
+name: Compatibilidade nfdump JSON
+on:
+  push:
+    paths:
+      - 'scripts/setup-nfdump-fixed.sh'
+      - '.github/workflows/nfdump-compat.yml'
+  pull_request:
+    paths:
+      - 'scripts/setup-nfdump-fixed.sh'
+      - '.github/workflows/nfdump-compat.yml'
+permissions:
+  contents: read
+jobs:
+  nfdump-json-fix:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar nfdump do Ubuntu 24.04
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nfdump
+          /usr/bin/nfdump -V
+      - name: Compilar leitor corrigido com SHA fixo
+        run: sudo bash scripts/setup-nfdump-fixed.sh
+      - name: Validar leitor novo e coletor do sistema
+        run: |
+          test "$(command -v nfdump)" = "/usr/local/bin/nfdump"
+          nfdump -V | grep -E 'Version:[[:space:]]*1\.7\.5'
+          test -x /usr/bin/nfcapd
+          /usr/bin/nfcapd -V

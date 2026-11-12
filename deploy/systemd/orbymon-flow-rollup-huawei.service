@@ -8,6 +8,7 @@ Type=oneshot
 User=orbymon
 Group=orbymon
 WorkingDirectory=/opt/orbymon
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=/etc/orbymon/pipeline.env
 EnvironmentFile=-/etc/orbymon/clickhouse.env
 ExecStart=/opt/orbymon/.venv/bin/python -m fmn_filters.flow_rollup --config /etc/orbymon/bidir.json
