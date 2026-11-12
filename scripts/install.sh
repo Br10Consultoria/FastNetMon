@@ -329,7 +329,8 @@ Certificados autoassinados: o navegador vai pedir confirmacao.
 Faltam (pelo painel ou no equipamento):
   1. Painel > Rede: INFORMAR os blocos reais, redes internas, ASN e pools CGNAT.
      Nao ha blocos de clientes nem vendor predefinidos. Deteccao inicialmente desligada.
-  2. Escolher exportadores depois: --huawei (UDP/2056), --mikrotik (UDP/2057).
+  2. Huawei/MikroTik: use --huawei (UDP/2056) e/ou --mikrotik (UDP/2057)
+     quando desejar iniciar os respectivos coletores e a Fase 2 Huawei.
   3. Se existir NAT A10, integrar depois: --a10-ip IP_DO_A10 (TCP/5514).
   4. Painel > Telegram e E-mail/Webhook: configurar avisos.
   5. Painel > Clientes: ERP; Painel > Mitigacao: BGP apenas em simulacao.
@@ -338,6 +339,13 @@ Faltam (pelo painel ou no equipamento):
   7. Guardar fora do servidor a chave dos backups: /etc/orbymon/backup.key
 Log da instalacao: $LOG
 MSG
+if (( HUAWEI )); then
+  echo "Huawei solicitado: coletor e importador Fase 2 iniciados (validar recebimento real no nfdump)."
+else
+  echo "Huawei NAO solicitado: coleta e Fase 2 permanecem em modo neutro; use --huawei para ativar."
+fi
+echo "Fase 4: rollup e detector nao iniciados automaticamente; cadastre redes, bordas e valide os limites."
+echo "Guia: docs/INSTALACAO.md (ativacao do pipeline Huawei apos instalacao neutra)."
 if (( FAIL )); then
   echo "ATENCAO: algum servico acima nao esta ativo; veja journalctl -u <servico> -n 50"
   exit 1
