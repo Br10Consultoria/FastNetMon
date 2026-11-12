@@ -63,7 +63,7 @@ actual_sha=$(git -C "$builddir/source" rev-parse HEAD)
     cat "$builddir/autogen.log" >&2
     exit 1
   }
-  echo "Autogen concluido"; ./configure --prefix=/usr/local > "$builddir/configure.log" 2>&1 || {
+  echo "Autogen concluido"; ./configure --prefix=/usr/local --disable-shared > "$builddir/configure.log" 2>&1 || {
     tail -n 100 "$builddir/configure.log" >&2
     exit 1
   }
