@@ -39,6 +39,20 @@ O wizard habilita automaticamente coletores e importadores da Fase 2 selecionado
 
 Ao atualizar uma instalacao existente, o assistente nao e iniciado automaticamente e a topologia e preservada. Para reconfigurar deliberadamente: `sudo bash scripts/install.sh --wizard --public-host IP_DO_SERVIDOR`. Para pular perguntas: `--no-wizard` ou `--nao-perguntar`.
 
+### Erro de bytes no Ubuntu 24.04 (nfdump 1.7.3)
+
+A versao `nfdump 1.7.3` do Ubuntu 24.04 tem bug upstream no formato JSON: `in_bytes` recebe `in_packets`. Isso torna graficos de Mbps e regras de ataque volumetrico incorretos, embora `nfdump -I` indique bytes reais. Corrigido upstream em [v1.7.5](https://github.com/phaag/nfdump/commit/b1d2a1f3a885aca4257d73797634cf4a94e50fce).
+
+O instalador agora executa `scripts/setup-nfdump-fixed.sh` **antes de importar flows**. Se detectar 1.7.3/1.7.4, compila o leitor 1.7.5 de codigo upstream com commit fixo e instala **somente o nfdump** em `/usr/local/bin/nfdump`. O coletor ativo `/usr/bin/nfcapd` nao e reiniciado. Para corrigir servidor existente sem rodar o instalador completo:
+
+```bash
+cd /opt/orbymon
+sudo bash scripts/setup-nfdump-fixed.sh
+nfdump -V
+```
+
+Os dados antigos importados com bytes errados **nao sao corrigidos automaticamente**. Nao aplique calibracao F4 baseada nesses registros; para recomputar historico deve-se planejar reimportacao segura de arquivos brutos com backup e checkpoints.
+
 ## Instalar servidor do zero — começar somente pelo Huawei
 
 **Piloto atual:** [Huawei NE8000 primeiro; MikroTik só após calibração](docs/HUAWEI_PILOT.md). O bootstrap prepara ambas as fontes, mas inicie **apenas** o serviço Huawei no primeiro teste.
