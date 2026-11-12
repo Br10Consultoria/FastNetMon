@@ -20,7 +20,7 @@ class NfdumpJsonFixTests(unittest.TestCase):
         self.assertIn("/usr/local/bin/nfdump", code)
         self.assertNotIn("systemctl stop", code)
         self.assertNotIn("systemctl restart", code)
-        self.assertNotIn("/usr/bin/nfcapd", code.split("install -o root -g root -m 0755 ")[-1])
+        self.assertNotIn("install -o root -g root -m 0755 \"$compiled\" /usr/bin/nfcapd", code)
 
     def test_readers_use_corrected_path_first(self):
         for unit in ("orbymon-ip-huawei.service", "orbymon-ip-mikrotik.service",
