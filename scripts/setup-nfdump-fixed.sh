@@ -86,6 +86,18 @@ fi
 install -o root -g root -m 0755 "$compiled" /usr/local/bin/nfdump
 hash -r
 new_version=$(/usr/local/bin/nfdump -V 2>&1)
+# Em instalacoes existentes, assegurar que os importadores agendados selecionem
+# /usr/local/bin/nfdump sem reinstalar todos os servicos do OrbyFlow.
+for unit in orbymon-ip-huawei.service orbymon-ip-mikrotik.service orbymon-flow-rollup-huawei.service; do
+  if systemctl cat "$unit" >/dev/null 2>&1; then
+    install -d -m 0755 "/etc/systemd/system/$unit.d"
+    cat > "/etc/systemd/system/$unit.d/10-orbyflow-nfdump-path.conf" <<'UNIT'
+[Service]
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+UNIT
+  fi
+done
+systemctl daemon-reload
 echo "NOVO LEITOR: $new_version"
 echo "Binario em /usr/local/bin/nfdump (coletor /usr/bin/nfcapd preservado)."
 echo "IMPORTANTE: os dados de bytes ja gravados no banco nao sao corrigidos automaticamente."
