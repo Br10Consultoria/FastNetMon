@@ -524,6 +524,15 @@ def main(argv=None):
             alerts, recovered, reminders = save(db, items, now)
         finally:
             db.close()
+        # O watchdog envia avisos de disco por tmpfs, mesmo com MariaDB cheio.
+        # Evitar avisos duplicados; caso o timer esteja parado, o fluxo
+        # tradicional de saude continua avisando normalmente.
+        disk_external = (os.environ.get("ORBYMON_DISK_ALERTS_EXTERNAL") == "1"
+                         and (_systemctl(["is-active", "orbymon-disk-watch.timer"]) or "").strip() == "active")
+        if disk_external:
+            alerts = [a for a in alerts if not a["key"].startswith("disk:")]
+            recovered = [a for a in recovered if not a["key"].startswith("disk:")]
+            reminders = [a for a in reminders if not a["key"].startswith("disk:")]
         for it in items:
             if it["status"] != OK:
                 print("%s %s: %s %s" % (it["status"].upper(), it["label"], it["value"], it["detail"]))
