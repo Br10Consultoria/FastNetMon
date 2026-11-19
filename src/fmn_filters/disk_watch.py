@@ -114,6 +114,28 @@ def make_message(action, worst, disks, site=""):
                       "Investigue logs e crescimento do MariaDB; nao apague os arquivos de banco."])
 
 
+def safe_error_reason(exc):
+    """Diagnostico util sem imprimir token, URL autenticada ou credenciais."""
+    msg = str(exc).lower()
+    if "sem acesso a api.telegram.org" in msg:
+        return "sem acesso a api.telegram.org (DNS, firewall ou conectividade)"
+    if "telegram recusou:" in msg:
+        if "chat not found" in msg:
+            return "Telegram: chat ID nao encontrado"
+        if "bot was blocked" in msg:
+            return "Telegram: o bot foi bloqueado no chat"
+        if "unauthorized" in msg or "401" in msg:
+            return "Telegram: token do bot invalido"
+        if "forbidden" in msg or "403" in msg:
+            return "Telegram: bot sem permissao para enviar ao chat"
+        if "too many requests" in msg or "429" in msg:
+            return "Telegram: limite temporario de requisicoes"
+        return "Telegram recusou a mensagem; confira token, chat e permissoes"
+    if isinstance(exc, PermissionError):
+        return "permissao negada para ler configuracao ou gravar estado em /run"
+    return type(exc).__name__
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     mode = ap.add_mutually_exclusive_group()
@@ -152,7 +174,7 @@ def main(argv=None):
         return 0
     except Exception as exc:
         # Nao expor token, URLs de webhook nem credenciais em journals.
-        print("DISK-WATCH FALHA: %s" % type(exc).__name__, file=sys.stderr)
+        print("DISK-WATCH FALHA: %s" % safe_error_reason(exc), file=sys.stderr)
         return 1
 
 
