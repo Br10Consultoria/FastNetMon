@@ -18,4 +18,5 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
+ReadWritePaths=/run/orbymon-disk-watch
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
