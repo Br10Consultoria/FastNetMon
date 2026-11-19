@@ -1,0 +1,11 @@
+[Unit]
+Description=OrbyFlow - checagem independente do disco a cada 2 minutos
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=2min
+AccuracySec=10s
+Unit=orbymon-disk-watch.service
+
+[Install]
+WantedBy=timers.target
