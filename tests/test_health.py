@@ -37,6 +37,18 @@ class FileChecks(unittest.TestCase):
         self.assertEqual([(i["key"], i["status"]) for i in out],
                          [("disk:/", h.OK), ("disk:/var/lib/orbymon", h.WARN), ("disk:/var/log/orbymon", h.CRIT)])
 
+    def test_ext4_reserved_blocks_match_df_percent(self):
+        # df Use% considera blocos reservados fora do espaco disponivel.
+        U = namedtuple("U", "total used free")
+        S = namedtuple("S", "st_dev")
+        out = h.check_disks(
+            paths=("/",),
+            usage=lambda p: U(100, 80, 10),
+            stat=lambda p: S(1))
+        self.assertEqual(out[0]["status"], h.WARN)
+        self.assertIn("89% usado", out[0]["value"])
+
+
 
 class BackupChecks(unittest.TestCase):
     def test_backup_age(self):
