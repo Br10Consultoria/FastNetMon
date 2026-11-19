@@ -33,6 +33,56 @@ def units(panel, mapping):
     return panel
 
 
+
+# Todas as ocorrencias usam orby_attack_events como fonte principal: o analisador
+# detalhado trabalha somente com detection='flow'. Nao ocultar filtros nem NAT
+# em telas vazias quando nao ha linhas em orby_attack_analysis.
+EVENTS_SQL = """SELECT
+e.event_time AS 'Quando (UTC)',
+CASE e.detection WHEN 'flow' THEN 'NetFlow (estimado)' WHEN 'filter' THEN 'Filtro de trafego'
+ WHEN 'nat' THEN 'Contador NAT A10' ELSE e.detection END AS 'Origem',
+IF(e.direction='in','recebido','originado') AS 'Sentido',
+IF(e.subscriber_ip<>'',e.subscriber_ip,e.local_ip) AS 'Alvo / assinante',
+e.local_ip AS 'IP publico/local',e.pool AS 'Pool',
+e.rule_name AS 'Regra',e.severity AS 'Severidade',
+CASE WHEN a.event_id IS NULL AND e.detection='nat' THEN 'Anomalia NAT (nao confirma ataque)'
+ WHEN a.event_id IS NULL AND e.detection='filter' THEN 'Filtro disparado (vetor nao analisado)'
+ WHEN a.event_id IS NULL THEN 'Analise de vetor pendente'
+ ELSE a.vector END AS 'Vetor / evidencia',
+CASE WHEN e.detection='nat' THEN 'Contadores A10; requer correlacao'
+ WHEN e.detection='filter' THEN 'Filtro; sem analise automatica de vetor'
+ WHEN a.event_id IS NULL THEN 'Sem analise detalhada'
+ WHEN a.vector LIKE 'Sem arquivos de fluxo%' THEN 'Sem arquivos NetFlow da janela'
+ WHEN a.vector LIKE 'Analise falhou:%' THEN 'Analise com erro'
+ ELSE 'Analise complementar disponivel' END AS 'Estado',
+e.protocol AS 'Protocolo',NULLIF(e.local_port,0) AS 'Porta local',
+NULLIF(e.remote_port,0) AS 'Porta remota',
+NULLIF(e.remote_ips,0) AS 'Remotos (amostra)',
+NULLIF(e.pps,0) AS 'Pacotes/s (est.)',
+NULLIF(e.mbps*1000000,0) AS 'Taxa (est.)',
+IF(a.top_asn>0,CONCAT('AS',a.top_asn,' ',a.top_asn_name),'') AS 'ASN (amostra)',
+JSON_VALUE(e.details,'$.minutes') AS 'Janela (min)',
+e.event_id AS 'ID evento'
+FROM orby_attack_events e LEFT JOIN orby_attack_analysis a ON a.event_id=e.event_id
+WHERE $__timeFilter(e.event_time) AND __DIRECTION__
+ORDER BY e.event_time DESC LIMIT 300"""
+
+NAT_EVIDENCE_SQL = """SELECT
+e.event_time AS 'Quando (UTC)',e.subscriber_ip AS 'Assinante (IP privado)',
+e.rule_name AS 'Regra',e.severity AS 'Severidade',
+CAST(JSON_VALUE(e.details,'$.minutes') AS UNSIGNED) AS 'Minutos consecutivos',
+CAST(JSON_VALUE(e.details,'$.allocs_per_min') AS UNSIGNED) AS 'Pico alocacoes/min',
+CAST(JSON_VALUE(e.details,'$.active_ports') AS UNSIGNED) AS 'Portas ativas (estim.)',
+CAST(JSON_VALUE(e.details,'$.thresholds.min_allocs_per_min') AS UNSIGNED) AS 'Limite alocacoes/min',
+CAST(JSON_VALUE(e.details,'$.thresholds.min_active_ports') AS UNSIGNED) AS 'Limite portas ativas',
+JSON_EXTRACT(e.details,'$.minute_samples') AS 'Evidencia por minuto (UTC)',
+JSON_EXTRACT(e.details,'$.top_portas') AS 'Destinos (NetFlow amostrado)',
+JSON_EXTRACT(e.details,'$.public_ips') AS 'IPs publicos (NetFlow)',
+e.event_id AS 'ID evento'
+FROM orby_attack_events e WHERE e.detection='nat' AND $__timeFilter(e.event_time)
+ORDER BY e.event_time DESC LIMIT 200"""
+
+
 def build():
     orange = [{"value": None, "color": "green"}, {"value": 1, "color": "orange"}]
     red = [{"value": None, "color": "green"}, {"value": 1, "color": "red"}]
@@ -95,16 +145,19 @@ def build():
                        "dedicado): ataque originado vale 3, contato com C2 vale 5, alerta de NAT vale 2, IP de má "
                        "reputação vale 1. Primeiros da lista = candidatos a contato do suporte."),
                  22, 12, 12, 9), {}),
-        units(at(table(11, "Ataques analisados",
-                       "SELECT a.event_time AS 'Quando (UTC)'," + SENT % "a." + " AS 'Sentido',IF(a.subscriber_ip<>'',"
-                       "a.subscriber_ip,a.local_ip) AS 'IP nosso',a.vector AS 'Vetor',a.remote_ips AS 'Origens',"
-                       "IF(a.top_asn>0,CONCAT('AS',a.top_asn,' ',a.top_asn_name,IF(a.top_country<>'',CONCAT(' (',"
-                       "a.top_country,')'),'')),'') AS 'Rede principal',a.bytes_per_packet AS 'Bytes/pacote',"
-                       "ROUND(100*a.fragment_share) AS 'Fragmentos (%)',e.mbps*1000000 AS 'Taxa',e.rule_name AS 'Regra' "
-                       "FROM orby_attack_analysis a LEFT JOIN orby_attack_events e ON e.event_id=a.event_id WHERE "
-                       "$__timeFilter(a.event_time) AND " + DIR % "a." + " ORDER BY a.event_time DESC LIMIT 300", 31, 11,
-                       "Detalhe completo (origens, redes, flags TCP): painel web > Ataques > detalhe."),
-                 31, h=11), {"Taxa": "bps"}),
+        units(at(table(11, "Ocorrências e evidências (inclui eventos não analisados)",
+                       EVENTS_SQL.replace("__DIRECTION__", DIR % "e."),
+                       31, 11,
+                       "Uma linha por evento detectado, inclusive filtros e NAT. "
+                       "NAT elevado e um sinal operacional, nao prova de ataque. "
+                       "NetFlow e amostrado; 'sem analise' significa que o vetor nao foi confirmado."),
+                 31, h=11), {"Taxa (est.)": "bps"}),
+        at(table(12, "CGNAT A10: justificativa dos alertas e limites por minuto",
+                 NAT_EVIDENCE_SQL, 42, 10,
+                 "Alocacoes/min e portas estimadas abertas, por IP privado. "
+                 "Limites e amostras por minuto so aparecem para eventos gravados apos esta atualizacao. "
+                 "Um alarme NAT e um indicio de abuso ou saturacao, NAO um ataque confirmado."),
+           42, h=10),
     ]
     var = {"type": "custom", "name": "sentido", "label": "Sentido",
            "query": "Todos : all,Recebidos : in,Originados : out",
