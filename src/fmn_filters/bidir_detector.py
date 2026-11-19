@@ -193,8 +193,22 @@ def evaluate_nat(rows, rule, start):
             "local_ip": ip, "subscriber_ip": ip, "protocol": "", "local_port": 0, "remote_port": 0,
             "pps": 0.0, "mbps": 0.0, "remote_ips": 0, "syn_ratio": 0.0, "input_if": 0, "output_if": 0,
             "bucket": end - timedelta(minutes=1), "detection": "nat",
-            "details": {"allocs_per_min": max(p["allocs"] for p in points),
-                        "active_ports": max(p["active_ports"] for p in points), "minutes": n}})
+            "details": {
+                "allocs_per_min": max(p["allocs"] for p in points),
+                "active_ports": max(p["active_ports"] for p in points),
+                "minutes": n,
+                # O A10 reporta eventos sem amostragem. As portas ativas sao
+                # estado estimado em memoria ao fechar o minuto, nao uma
+                # contagem de pacotes nem prova de atividade maliciosa.
+                "evidence_type": "a10_nat_operational",
+                "thresholds": {k: rule[k] for k in ("min_allocs_per_min", "min_active_ports") if k in rule},
+                "minute_samples": [{
+                    "bucket_utc": p["bucket_utc"].strftime("%Y-%m-%d %H:%M:%S"),
+                    "allocs": int(p["allocs"]),
+                    "frees": int(p["frees"]),
+                    "active_ports": int(p["active_ports"]),
+                } for p in points],
+            }})
     return events
 
 

@@ -74,6 +74,19 @@ class DashboardImportTests(unittest.TestCase):
         self.assertEqual(json.loads((DASH / "orbyflow-cgnat-assinantes.json").read_text()), s.build(),
                          "rode python3 grafana/build_cgnat_subscribers.py")
 
+    def test_attack_dashboard_exposes_unanalyzed_and_nat_evidence(self):
+        dash = json.loads((DASH / "orbyflow-analise-ataques.json").read_text())
+        panels = {p["id"]: p for p in dash["panels"]}
+        event_sql = panels[11]["targets"][0]["rawSql"]
+        self.assertIn("FROM orby_attack_events e LEFT JOIN orby_attack_analysis a", event_sql)
+        self.assertIn("e.detection='nat'", event_sql)
+        self.assertIn("Sem analise detalhada", event_sql)
+        self.assertIn("$__timeFilter(e.event_time)", event_sql)
+        nat_sql = panels[12]["targets"][0]["rawSql"]
+        self.assertIn("minute_samples", nat_sql)
+        self.assertIn("thresholds.min_active_ports", nat_sql)
+        self.assertIn("WHERE e.detection='nat'", nat_sql)
+
     def test_protocol_filter_has_all_protocols(self):
         d = json.loads((DASH / "orbyflow-f4-ataques.json").read_text())
         proto = [v for v in d["templating"]["list"] if v["name"] == "proto"][0]
