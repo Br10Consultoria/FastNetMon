@@ -12,6 +12,7 @@ Environment=PYTHONPATH=/opt/orbymon/src
 ExecStart=/opt/orbymon/.venv/bin/python -m fmn_filters.disk_watch
 RuntimeDirectory=orbymon-disk-watch
 RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 TimeoutStartSec=75
 NoNewPrivileges=true
 PrivateTmp=true
