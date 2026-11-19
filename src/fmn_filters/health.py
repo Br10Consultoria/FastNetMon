@@ -119,7 +119,11 @@ def check_disks(paths=DISK_PATHS, usage=shutil.disk_usage, stat=os.stat):
             continue
         seen.add(dev)
         u = usage(p)
-        pct = 100.0 * u.used / u.total if u.total else 0.0
+        # Usar o espaco realmente disponivel para o usuario do servico. Em ext4,
+        # o percentual de df considera blocos reservados ao root; total pode
+        # exceder used + free e mascarar um disco quase cheio.
+        usable = u.used + u.free
+        pct = 100.0 * u.used / usable if usable else (100.0 if u.total else 0.0)
         st = CRIT if pct >= 93 else WARN if pct >= 85 else OK
         out.append(item("disk:" + p, "Disco %s" % p, st, "%.0f%% usado · %.1f GB livres" % (pct, u.free / 1e9),
                         "" if st == OK else "reduza a retenção (página Retenção) ou amplie o disco"))

@@ -55,6 +55,16 @@ class DiskWatchTests(unittest.TestCase):
         self.assertIn("95% usado", msg)
         self.assertIn("DISCO CRITICO", msg)
 
+    def test_telegram_error_safe_diagnostic(self):
+        self.assertEqual(
+            d.safe_error_reason(RuntimeError("Telegram recusou: Bad Request: chat not found")),
+            "Telegram: chat ID nao encontrado")
+        self.assertIn("DNS", d.safe_error_reason(
+            RuntimeError("sem acesso a api.telegram.org: <token nao deve aparecer>")))
+        self.assertEqual(d.safe_error_reason(RuntimeError("desconhecido SUPER-SEGREDO")),
+                         "RuntimeError")
+
+
     def test_source_unit_does_not_depend_on_mariadb(self):
         root = Path(__file__).resolve().parent.parent
         unit = (root / "deploy/systemd/orbymon-disk-watch.service").read_text()
