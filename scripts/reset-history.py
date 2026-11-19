@@ -81,6 +81,8 @@ def maria(sql):
 def clickhouse_admin():
     path = Path("/etc/orbymon/clickhouse-admin.env")
     if not path.is_file():
+        if is_active("clickhouse-server.service"):
+            raise RuntimeError("ClickHouse ativo sem credencial admin: abortando para evitar reset parcial")
         return None
     env = read_env(path)
     client = Client.from_env(env)
