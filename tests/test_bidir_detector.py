@@ -140,6 +140,22 @@ class NatRuleTests(unittest.TestCase):
         self.assertEqual(evaluate_nat(self.nat(allocs=100), NAT_RULES["NAT taxa de alocacao de portas"], START), [])
         self.assertEqual(evaluate_nat(self.nat(minutes=1), NAT_RULES["NAT taxa de alocacao de portas"], START), [])
 
+    def test_nat_evidence_contains_thresholds_and_every_minute(self):
+        rule = NAT_RULES["NAT taxa de alocacao de portas"]
+        records = self.nat(allocs=7000, ports=4000)
+        records[0]["frees"] = 40
+        records[1]["frees"] = 60
+        found = evaluate_nat(records, rule, START)
+        self.assertEqual(len(found), 1)
+        evidence = found[0]["details"]
+        self.assertEqual(evidence["evidence_type"], "a10_nat_operational")
+        self.assertEqual(evidence["thresholds"]["min_allocs_per_min"], 6000)
+        self.assertEqual(evidence["minutes"], 2)
+        self.assertEqual(len(evidence["minute_samples"]), 2)
+        self.assertEqual(evidence["minute_samples"][0]["frees"], 40)
+        self.assertEqual(evidence["minute_samples"][1]["allocs"], 7000)
+        self.assertEqual(evidence["minute_samples"][0]["bucket_utc"], START.strftime("%Y-%m-%d %H:%M:%S"))
+
     def test_active_ports_rule(self):
         found = evaluate_nat(self.nat(allocs=1, ports=25000), NAT_RULES["NAT portas ativas por assinante"], START)
         self.assertEqual(found[0]["details"]["active_ports"], 25000)
