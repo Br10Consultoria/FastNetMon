@@ -53,7 +53,7 @@ CASE WHEN e.detection='nat' THEN 'Contadores A10; requer correlacao'
  WHEN e.detection='filter' THEN 'Filtro; sem analise automatica de vetor'
  WHEN a.event_id IS NULL THEN 'Sem analise detalhada'
  WHEN a.vector LIKE 'Sem arquivos de fluxo%' THEN 'Sem arquivos NetFlow da janela'
- WHEN a.vector LIKE 'Analise falhou:%' THEN 'Analise com erro'
+ WHEN a.vector LIKE '%falhou:%' THEN 'Analise com erro'
  ELSE 'Analise complementar disponivel' END AS 'Estado',
 e.protocol AS 'Protocolo',NULLIF(e.local_port,0) AS 'Porta local',
 NULLIF(e.remote_port,0) AS 'Porta remota',
