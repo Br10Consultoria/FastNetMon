@@ -49,7 +49,7 @@ def unit_override(panel, column, unit):
 
 def build():
     red = [{"value": None, "color": "green"}, {"value": 1, "color": "red"}]
-    state = table(5, "Alarmes agora",
+    state = table(5, "Regras monitoradas (estado atual e último incidente)",
                   "SELECT r.name AS 'Alarme',IF(r.enabled,'ligado','desligado') AS 'Ligado',"
                   "CASE WHEN NOT r.enabled THEN '—' WHEN s.status='open' THEN 'INCIDENTE' WHEN s.status='cooling' "
                   "THEN 'resfriando' WHEN s.last_bucket IS NULL THEN 'aguardando' ELSE 'normal' END AS 'Situação',"
