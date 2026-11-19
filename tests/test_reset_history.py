@@ -21,6 +21,12 @@ class ResetHistoryTests(unittest.TestCase):
         self.assertIn("SIMULACAO", result.stdout)
         self.assertIn("--execute", result.stdout)
 
+    def test_root_check_uses_os_geteuid_not_sys(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("os.geteuid() != 0", source)
+        self.assertNotIn('hasattr(sys, "getuid")', source)
+        self.assertIn("VALIDACAO: usuario root OK", source)
+
     def test_configuration_tables_explicitly_excluded(self):
         tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
         assigned = {}

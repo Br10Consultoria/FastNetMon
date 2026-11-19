@@ -10,6 +10,7 @@ Nao cria backup. Nao para MariaDB, Grafana, gobgpd ou o monitor de disco.
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -136,8 +137,9 @@ def main():
         print("PRESERVADO: esquemas, usuarios, filtros, ASN, blocos, RADIUS, Grafana, regras e credenciais.")
         print("Sem backup. Para executar: sudo /opt/orbymon/.venv/bin/python scripts/reset-history.py --execute")
         return 0
-    if not hasattr(sys, "getuid") or __import__("os").geteuid() != 0:
+    if os.geteuid() != 0:
         raise RuntimeError("Execute como root")
+    print("VALIDACAO: usuario root OK", flush=True)
     if shutil.which("mariadb") is None:
         raise RuntimeError("Cliente MariaDB nao instalado")
     schema = maria("SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='orbymon'")
@@ -146,7 +148,9 @@ def main():
     existing = set(maria("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA='orbymon'").splitlines())
     if not {"orby_flow_minute", "orby_ip_pairs_minute", "orby_traffic_minute"} <= existing:
         raise RuntimeError("Esquema MariaDB incompleto; abortado para evitar estado misturado")
+    print("VALIDACAO: esquema MariaDB OK; conferindo acesso ClickHouse", flush=True)
     ch = clickhouse_admin()  # validar antes de qualquer exclusao
+    print("VALIDACAO: ClickHouse OK" if ch is not None else "VALIDACAO: ClickHouse ausente/inativo", flush=True)
     active_timers = []
     active_services = []
     print("IRREVERSIVEL: nao sera feito backup; iniciando limpeza.", flush=True)
@@ -192,5 +196,19 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:
-        print("ERRO NA LIMPEZA: %s" % type(exc).__name__, file=sys.stderr)
+        # A configuracao pode conter credenciais; nao ecoar erros externos,
+        # URLs de API nem comandos com tokens no terminal.
+        msg = str(exc)
+        safe = (
+            "Execute como root",
+            "Cliente MariaDB nao instalado",
+            "Banco orbymon nao existe",
+            "Esquema MariaDB incompleto; abortado para evitar estado misturado",
+            "ClickHouse ativo sem credencial admin: abortando para evitar reset parcial",
+            "ClickHouse: credenciais admin ou banco inesperados",
+            "ClickHouse configurado mas inativo; inicie antes de limpar",
+            "ClickHouse nao responde",
+        )
+        reason = msg if msg in safe else type(exc).__name__
+        print("ERRO NA LIMPEZA: %s" % reason, file=sys.stderr)
         raise SystemExit(1)
