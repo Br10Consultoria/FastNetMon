@@ -20,6 +20,8 @@ journalctl -u orbymon-health -n 20 --no-pager
 | Eventos sem aviso no Telegram há 10+ min | qualquer | — |
 | Retenção do rollup (dado mais antigo além da retenção + 12 h) | sim | — |
 | Disco (`/`, `/var/lib/orbymon`, `/var/log/orbymon`, `/var/lib/mysql`) | 85% | 93% |
+
+**Alerta de disco independente:** o timer `orbymon-disk-watch.timer` envia notificacoes por Telegram mesmo quando o MariaDB nao consegue gravar por falta de espaco. Usa estado em `/run` (tmpfs), confirma aviso em duas verificacoes, notifica critico imediatamente, relembra a cada 2 horas e envia recuperacao. Instale em servidores existentes com `sudo bash scripts/setup-disk-watch.sh`. Veja `docs/DISCO-ALERTA.md`.
 | Serviços `orbymon-*` com falha | — | qualquer |
 | Tempo de execução dos timers de 1 min (rollup: 30 s) | 45 s (40 s) | 90 s |
 

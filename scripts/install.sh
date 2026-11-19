@@ -280,6 +280,7 @@ run setup-customers.sh
 run setup-baseline.sh
 run setup-mitigation.sh
 run setup-health.sh
+run setup-disk-watch.sh
 
 step "12/14 Desempenho e portas do CGNAT"
 run setup-performance.sh --no-start
@@ -336,7 +337,7 @@ fi
 # ------------------------------------------------------------------ 14. verificacao
 step "14/14 Verificacao"
 UNITS="mariadb orbymon-admin orbymon-filter-rules.timer orbymon-health.timer
-orbymon-reputation.timer orbymon-backup.timer orbymon-mitigation.timer"
+orbymon-reputation.timer orbymon-backup.timer orbymon-mitigation.timer orbymon-disk-watch.timer"
 # A etapa 8 usa setup-bidir.sh --no-start para nao executar o detector
 # nem a calibracao antes de configurar a rede. Por isso, nao tratar
 # orbymon-calibrate.timer como requisito de instalacao neutra.
