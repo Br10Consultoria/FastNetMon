@@ -442,7 +442,7 @@
         "spec": {
           "id": 12,
           "title": "Protocolos e portas de serviço",
-          "description": "Porta 0 = efêmera (não guardada) ou porta 0 real; a coluna 'Porta 0/frag.' mostra só porta 0 real e fragmentos.",
+          "description": "'efêmera ou 0' = porta alta não guardada (acima de 1023 e fora da lista) ou porta 0 real; a coluna 'Porta 0/frag.' mostra só a porta 0 real e fragmentos.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -461,8 +461,8 @@
                       "spec": {
                         "editorMode": "code",
                         "format": "table",
-                        "rawSql": "/*fast*/ SELECT * FROM ((SELECT CASE direction WHEN 'in' THEN 'recebido' ELSE 'originado' END AS 'Sentido',protocol AS 'Proto',local_port AS 'Porta local',remote_port AS 'Porta remota',SUM(bytes) AS 'Volume',SUM(packets)/GREATEST(1,$__unixEpochTo()-$__unixEpochFrom()) AS 'Pacotes/s médio',SUM(zero_port_packets)/GREATEST(1,SUM(packets)) AS 'Porta 0/frag.' FROM orby_flow_port_5m WHERE (${ip:sqlstring}='' AND ${remoto:sqlstring}='') AND source='huawei' AND $__timeFilter(bucket_utc) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY direction,protocol,local_port,remote_port ORDER BY SUM(bytes) DESC LIMIT 50) UNION ALL (SELECT CASE direction WHEN 'in' THEN 'recebido' ELSE 'originado' END AS 'Sentido',protocol AS 'Proto',local_port AS 'Porta local',remote_port AS 'Porta remota',SUM(bytes) AS 'Volume',SUM(packets)/GREATEST(1,$__unixEpochTo()-$__unixEpochFrom()) AS 'Pacotes/s médio',SUM(zero_port_packets)/GREATEST(1,SUM(packets)) AS 'Porta 0/frag.' FROM orby_flow_minute WHERE NOT (${ip:sqlstring}='' AND ${remoto:sqlstring}='') AND source='huawei' AND $__timeFilter(bucket_utc) AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${remoto:sqlstring}='' OR remote_ip=${remoto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY direction,protocol,local_port,remote_port ORDER BY SUM(bytes) DESC LIMIT 50)) u",
-                        "rawSqlDetalhado": "SELECT CASE direction WHEN 'in' THEN 'recebido' ELSE 'originado' END AS 'Sentido',protocol AS 'Proto',local_port AS 'Porta local',remote_port AS 'Porta remota',SUM(bytes) AS 'Volume',SUM(packets)/GREATEST(1,$__unixEpochTo()-$__unixEpochFrom()) AS 'Pacotes/s médio',SUM(zero_port_packets)/GREATEST(1,SUM(packets)) AS 'Porta 0/frag.' FROM orby_flow_minute WHERE source='huawei' AND $__timeFilter(bucket_utc) AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${remoto:sqlstring}='' OR remote_ip=${remoto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY direction,protocol,local_port,remote_port ORDER BY SUM(bytes) DESC LIMIT 50"
+                        "rawSql": "/*fast*/ SELECT * FROM ((SELECT CASE direction WHEN 'in' THEN 'recebido' ELSE 'originado' END AS 'Sentido',protocol AS 'Proto',IF(local_port=0,'efêmera ou 0',CAST(local_port AS CHAR)) AS 'Porta local',IF(remote_port=0,'efêmera ou 0',CAST(remote_port AS CHAR)) AS 'Porta remota',SUM(bytes) AS 'Volume',SUM(packets)/GREATEST(1,$__unixEpochTo()-$__unixEpochFrom()) AS 'Pacotes/s médio',SUM(zero_port_packets)/GREATEST(1,SUM(packets)) AS 'Porta 0/frag.' FROM orby_flow_port_5m WHERE (${ip:sqlstring}='' AND ${remoto:sqlstring}='') AND source='huawei' AND $__timeFilter(bucket_utc) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY direction,protocol,local_port,remote_port ORDER BY SUM(bytes) DESC LIMIT 50) UNION ALL (SELECT CASE direction WHEN 'in' THEN 'recebido' ELSE 'originado' END AS 'Sentido',protocol AS 'Proto',IF(local_port=0,'efêmera ou 0',CAST(local_port AS CHAR)) AS 'Porta local',IF(remote_port=0,'efêmera ou 0',CAST(remote_port AS CHAR)) AS 'Porta remota',SUM(bytes) AS 'Volume',SUM(packets)/GREATEST(1,$__unixEpochTo()-$__unixEpochFrom()) AS 'Pacotes/s médio',SUM(zero_port_packets)/GREATEST(1,SUM(packets)) AS 'Porta 0/frag.' FROM orby_flow_minute WHERE NOT (${ip:sqlstring}='' AND ${remoto:sqlstring}='') AND source='huawei' AND $__timeFilter(bucket_utc) AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${remoto:sqlstring}='' OR remote_ip=${remoto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY direction,protocol,local_port,remote_port ORDER BY SUM(bytes) DESC LIMIT 50)) u",
+                        "rawSqlDetalhado": "SELECT CASE direction WHEN 'in' THEN 'recebido' ELSE 'originado' END AS 'Sentido',protocol AS 'Proto',IF(local_port=0,'efêmera ou 0',CAST(local_port AS CHAR)) AS 'Porta local',IF(remote_port=0,'efêmera ou 0',CAST(remote_port AS CHAR)) AS 'Porta remota',SUM(bytes) AS 'Volume',SUM(packets)/GREATEST(1,$__unixEpochTo()-$__unixEpochFrom()) AS 'Pacotes/s médio',SUM(zero_port_packets)/GREATEST(1,SUM(packets)) AS 'Porta 0/frag.' FROM orby_flow_minute WHERE source='huawei' AND $__timeFilter(bucket_utc) AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${remoto:sqlstring}='' OR remote_ip=${remoto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY direction,protocol,local_port,remote_port ORDER BY SUM(bytes) DESC LIMIT 50"
                       }
                     },
                     "refId": "A",
@@ -813,7 +813,7 @@
         "spec": {
           "id": 2,
           "title": "Ataque RECEBIDOS no período",
-          "description": "",
+          "description": "Detecções por fluxo (NetFlow) e alarmes por filtro. Alertas de portas NAT do A10 não entram aqui: aparecem na tabela de eventos (Origem = Alerta NAT A10) e no dashboard CGNAT.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -832,7 +832,7 @@
                       "spec": {
                         "editorMode": "code",
                         "format": "table",
-                        "rawSql": "SELECT COUNT(*) AS value FROM orby_attack_events WHERE $__timeFilter(event_time) AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND direction='in'"
+                        "rawSql": "SELECT COUNT(*) AS value FROM orby_attack_events WHERE $__timeFilter(event_time) AND detection IN ('flow','filter') AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND direction='in'"
                       }
                     },
                     "refId": "A",
@@ -898,7 +898,7 @@
         "spec": {
           "id": 3,
           "title": "Ataque ORIGINADOS no período",
-          "description": "",
+          "description": "Detecções por fluxo (NetFlow) e alarmes por filtro. Alertas de portas NAT do A10 não entram aqui: aparecem na tabela de eventos (Origem = Alerta NAT A10) e no dashboard CGNAT.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -917,7 +917,7 @@
                       "spec": {
                         "editorMode": "code",
                         "format": "table",
-                        "rawSql": "SELECT COUNT(*) AS value FROM orby_attack_events WHERE $__timeFilter(event_time) AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND direction='out'"
+                        "rawSql": "SELECT COUNT(*) AS value FROM orby_attack_events WHERE $__timeFilter(event_time) AND detection IN ('flow','filter') AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND direction='out'"
                       }
                     },
                     "refId": "A",
@@ -983,7 +983,7 @@
         "spec": {
           "id": 4,
           "title": "Pico de taxa no filtro (1 min)",
-          "description": "",
+          "description": "Maior minuto de UM sentido (recebido ou originado) que casa com os filtros. Com Sentido = Todos, não soma entrada e saída.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1002,8 +1002,8 @@
                       "spec": {
                         "editorMode": "code",
                         "format": "table",
-                        "rawSql": "/*fast*/ SELECT MAX(value) AS value FROM ((SELECT COALESCE(MAX(v),0) AS value FROM (SELECT SUM(bytes)*8/60 AS v FROM orby_flow_agg_minute WHERE (${ip:sqlstring}='' AND ${remoto:sqlstring}='' AND ${porta:sqlstring}='') AND source='huawei' AND $__timeFilter(bucket_utc) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY bucket_utc) t) UNION ALL (SELECT COALESCE(MAX(v),0) AS value FROM (SELECT SUM(bytes)*8/60 AS v FROM orby_flow_minute WHERE NOT (${ip:sqlstring}='' AND ${remoto:sqlstring}='' AND ${porta:sqlstring}='') AND source='huawei' AND $__timeFilter(bucket_utc) AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${remoto:sqlstring}='' OR remote_ip=${remoto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY bucket_utc) t)) u",
-                        "rawSqlDetalhado": "SELECT COALESCE(MAX(v),0) AS value FROM (SELECT SUM(bytes)*8/60 AS v FROM orby_flow_minute WHERE source='huawei' AND $__timeFilter(bucket_utc) AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${remoto:sqlstring}='' OR remote_ip=${remoto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY bucket_utc) t"
+                        "rawSql": "/*fast*/ SELECT MAX(value) AS value FROM ((SELECT COALESCE(MAX(v),0) AS value FROM (SELECT SUM(bytes)*8/60 AS v FROM orby_flow_agg_minute WHERE (${ip:sqlstring}='' AND ${remoto:sqlstring}='' AND ${porta:sqlstring}='') AND source='huawei' AND $__timeFilter(bucket_utc) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY bucket_utc,direction) t) UNION ALL (SELECT COALESCE(MAX(v),0) AS value FROM (SELECT SUM(bytes)*8/60 AS v FROM orby_flow_minute WHERE NOT (${ip:sqlstring}='' AND ${remoto:sqlstring}='' AND ${porta:sqlstring}='') AND source='huawei' AND $__timeFilter(bucket_utc) AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${remoto:sqlstring}='' OR remote_ip=${remoto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY bucket_utc,direction) t)) u",
+                        "rawSqlDetalhado": "SELECT COALESCE(MAX(v),0) AS value FROM (SELECT SUM(bytes)*8/60 AS v FROM orby_flow_minute WHERE source='huawei' AND $__timeFilter(bucket_utc) AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${remoto:sqlstring}='' OR remote_ip=${remoto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY bucket_utc,direction) t"
                       }
                     },
                     "refId": "A",
@@ -1069,7 +1069,7 @@
         "spec": {
           "id": 5,
           "title": "Pico de pacotes/s no filtro (1 min)",
-          "description": "",
+          "description": "Maior minuto de UM sentido (recebido ou originado) que casa com os filtros. Com Sentido = Todos, não soma entrada e saída.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1088,8 +1088,8 @@
                       "spec": {
                         "editorMode": "code",
                         "format": "table",
-                        "rawSql": "/*fast*/ SELECT MAX(value) AS value FROM ((SELECT COALESCE(MAX(v),0) AS value FROM (SELECT SUM(packets)/60 AS v FROM orby_flow_agg_minute WHERE (${ip:sqlstring}='' AND ${remoto:sqlstring}='' AND ${porta:sqlstring}='') AND source='huawei' AND $__timeFilter(bucket_utc) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY bucket_utc) t) UNION ALL (SELECT COALESCE(MAX(v),0) AS value FROM (SELECT SUM(packets)/60 AS v FROM orby_flow_minute WHERE NOT (${ip:sqlstring}='' AND ${remoto:sqlstring}='' AND ${porta:sqlstring}='') AND source='huawei' AND $__timeFilter(bucket_utc) AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${remoto:sqlstring}='' OR remote_ip=${remoto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY bucket_utc) t)) u",
-                        "rawSqlDetalhado": "SELECT COALESCE(MAX(v),0) AS value FROM (SELECT SUM(packets)/60 AS v FROM orby_flow_minute WHERE source='huawei' AND $__timeFilter(bucket_utc) AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${remoto:sqlstring}='' OR remote_ip=${remoto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY bucket_utc) t"
+                        "rawSql": "/*fast*/ SELECT MAX(value) AS value FROM ((SELECT COALESCE(MAX(v),0) AS value FROM (SELECT SUM(packets)/60 AS v FROM orby_flow_agg_minute WHERE (${ip:sqlstring}='' AND ${remoto:sqlstring}='' AND ${porta:sqlstring}='') AND source='huawei' AND $__timeFilter(bucket_utc) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY bucket_utc,direction) t) UNION ALL (SELECT COALESCE(MAX(v),0) AS value FROM (SELECT SUM(packets)/60 AS v FROM orby_flow_minute WHERE NOT (${ip:sqlstring}='' AND ${remoto:sqlstring}='' AND ${porta:sqlstring}='') AND source='huawei' AND $__timeFilter(bucket_utc) AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${remoto:sqlstring}='' OR remote_ip=${remoto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY bucket_utc,direction) t)) u",
+                        "rawSqlDetalhado": "SELECT COALESCE(MAX(v),0) AS value FROM (SELECT SUM(packets)/60 AS v FROM orby_flow_minute WHERE source='huawei' AND $__timeFilter(bucket_utc) AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${remoto:sqlstring}='' OR remote_ip=${remoto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) GROUP BY bucket_utc,direction) t"
                       }
                     },
                     "refId": "A",
@@ -1549,7 +1549,7 @@
                       "spec": {
                         "editorMode": "code",
                         "format": "table",
-                        "rawSql": "SELECT event_time AS 'Hora',rule_name AS 'Regra',severity AS 'Severidade',CASE direction WHEN 'in' THEN 'recebido' ELSE 'originado' END AS 'Sentido',scope AS 'Tipo',pool AS 'Pool',local_ip AS 'IP público/local',subscriber_ip AS 'IP assinante',protocol AS 'Proto',local_port AS 'Porta local',remote_port AS 'Porta remota',pps AS 'Pacotes/s',mbps*1000000 AS 'Taxa',remote_ips AS 'IPs remotos',syn_ratio AS 'SYN',CASE WHEN e.input_if=0 THEN 'sem interface (0)' ELSE COALESCE(im.if_name,CONCAT('ifIndex ',e.input_if,' (sem nome)')) END AS 'Entrou por',CASE WHEN e.output_if=0 THEN 'sem interface (0)' ELSE COALESCE(om.if_name,CONCAT('ifIndex ',e.output_if,' (sem nome)')) END AS 'Saiu por' FROM orby_attack_events AS e LEFT JOIN orby_interface_names AS im ON im.source='huawei' AND im.if_index=e.input_if LEFT JOIN orby_interface_names AS om ON om.source='huawei' AND om.if_index=e.output_if WHERE $__timeFilter(event_time) AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) ORDER BY event_time DESC LIMIT 200"
+                        "rawSql": "SELECT event_time AS 'Hora',CASE e.detection WHEN 'flow' THEN 'NetFlow' WHEN 'filter' THEN 'Alarme por filtro' WHEN 'nat' THEN 'Alerta NAT A10 (portas)' ELSE e.detection END AS 'Origem',rule_name AS 'Regra',severity AS 'Severidade',CASE direction WHEN 'in' THEN 'recebido' ELSE 'originado' END AS 'Sentido',scope AS 'Tipo',pool AS 'Pool',local_ip AS 'IP público/local',subscriber_ip AS 'IP assinante',protocol AS 'Proto',local_port AS 'Porta local',remote_port AS 'Porta remota',pps AS 'Pacotes/s',mbps*1000000 AS 'Taxa',remote_ips AS 'IPs remotos',syn_ratio AS 'SYN',CASE WHEN e.input_if=0 THEN 'sem interface (0)' ELSE COALESCE(im.if_name,CONCAT('ifIndex ',e.input_if,' (sem nome)')) END AS 'Entrou por',CASE WHEN e.output_if=0 THEN 'sem interface (0)' ELSE COALESCE(om.if_name,CONCAT('ifIndex ',e.output_if,' (sem nome)')) END AS 'Saiu por' FROM orby_attack_events AS e LEFT JOIN orby_interface_names AS im ON im.source='huawei' AND im.if_index=e.input_if LEFT JOIN orby_interface_names AS om ON om.source='huawei' AND om.if_index=e.output_if WHERE $__timeFilter(event_time) AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) AND (${direcao:sqlstring}='all' OR direction=${direcao:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) AND (${porta:sqlstring}='' OR local_port=${porta:sqlstring} OR remote_port=${porta:sqlstring}) ORDER BY event_time DESC LIMIT 200"
                       }
                     },
                     "refId": "A",

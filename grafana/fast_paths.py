@@ -25,11 +25,11 @@ FAST = {
     "Pico de taxa no filtro (1 min)": (
         [NO_IP, NO_REM, NO_PORT],
         "SELECT COALESCE(MAX(v),0) AS value FROM (SELECT SUM(bytes)*8/60 AS v FROM orby_flow_agg_minute WHERE "
-        "source='huawei' AND $__timeFilter(bucket_utc) AND %s AND %s GROUP BY bucket_utc) t" % (DIR, PROTO)),
+        "source='huawei' AND $__timeFilter(bucket_utc) AND %s AND %s GROUP BY bucket_utc,direction) t" % (DIR, PROTO)),
     "Pico de pacotes/s no filtro (1 min)": (
         [NO_IP, NO_REM, NO_PORT],
         "SELECT COALESCE(MAX(v),0) AS value FROM (SELECT SUM(packets)/60 AS v FROM orby_flow_agg_minute WHERE "
-        "source='huawei' AND $__timeFilter(bucket_utc) AND %s AND %s GROUP BY bucket_utc) t" % (DIR, PROTO)),
+        "source='huawei' AND $__timeFilter(bucket_utc) AND %s AND %s GROUP BY bucket_utc,direction) t" % (DIR, PROTO)),
     "Taxa por sentido e tipo de IP": (
         [NO_IP, NO_REM, NO_PORT],
         "SELECT $__timeGroupAlias(bucket_utc,'1m'),CONCAT(%s,' / ',scope) AS metric,SUM(bytes)*8/60 AS value FROM "
@@ -59,7 +59,8 @@ FAST = {
         "GROUP BY remote_ip,direction,protocol ORDER BY SUM(bytes) DESC LIMIT 50" % (SENT, REMF, DIR, PROTO)),
     "Protocolos e portas de serviço": (
         [NO_IP, NO_REM],
-        "SELECT %s AS 'Sentido',protocol AS 'Proto',local_port AS 'Porta local',remote_port AS 'Porta remota',"
+        "SELECT %s AS 'Sentido',protocol AS 'Proto',IF(local_port=0,'efêmera ou 0',CAST(local_port AS CHAR)) AS "
+        "'Porta local',IF(remote_port=0,'efêmera ou 0',CAST(remote_port AS CHAR)) AS 'Porta remota',"
         "SUM(bytes) AS 'Volume',SUM(packets)/GREATEST(1,$__unixEpochTo()-$__unixEpochFrom()) AS 'Pacotes/s médio',"
         "SUM(zero_port_packets)/GREATEST(1,SUM(packets)) AS 'Porta 0/frag.' FROM orby_flow_port_5m WHERE "
         "source='huawei' AND $__timeFilter(bucket_utc) AND %s AND %s AND %s GROUP BY direction,protocol,local_port,"
