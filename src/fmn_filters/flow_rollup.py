@@ -20,7 +20,7 @@ import time
 from .a10_nat import LookupFailure, lookup_many
 from .bidir_config import DEFAULT_CONFIG, build_scopes, keep_port_set, read_config
 from .ingest_nfcapd import ROOT, candidates, decode_file
-from .mysql_sink import connection_from_env
+from .mysql_sink import connection_from_env, is_connection_lost, reconnect as reconnect_db
 from .parsers import parse_record
 from .scopes import SCOPE_POOL
 
@@ -329,18 +329,18 @@ def backfill(db, source, until, log=print, step_minutes=15, reconnect=None):
     return done, skipped
 
 
-def prune(db, days):
+def prune(db, days, batch=5000):
     """Retencao do rollup e dos agregados NAT (eventos de ataque sao mantidos)."""
     with db.cursor() as cur:
         if AGGREGATES["enabled"]:
             for table, keep in AGG_RETENTION_DAYS.items():
                 try:
                     cur.execute("DELETE FROM " + table + " WHERE bucket_utc < UTC_TIMESTAMP() - INTERVAL %s DAY "
-                                "LIMIT 50000", (keep,))
+                                "LIMIT %s", (keep, batch))
                 except Exception:
                     pass
         cur.execute("DELETE FROM orby_flow_minute WHERE bucket_utc < "
-                    "UTC_TIMESTAMP() - INTERVAL %s DAY LIMIT 50000", (days,))
+                    "UTC_TIMESTAMP() - INTERVAL %s DAY LIMIT %s", (days, batch))
         cur.execute("DELETE FROM orby_nat_user_minute WHERE bucket_utc < "
                     "UTC_TIMESTAMP() - INTERVAL %s DAY LIMIT 50000", (days,))
         cur.execute("DELETE FROM orby_flow_ingested_files WHERE ingested_at < "
@@ -368,23 +368,37 @@ def run(cfg, *, max_files=40, max_age_hours=2, min_age=45, dry_run=False, folder
         print("fonte=%s elegiveis=%d pendentes=%d lote=%d dry_run=%s" %
               (source, len(eligible), len(pending), len(paths), dry_run), flush=True)
         for path in paths:
-            try:
-                st, records, _ = decode_file(path, time.time())
-                rows, stats = aggregate(records, source, scopes, cfg, resolve)
-                if dry_run:
-                    print("DRY-RUN %s %s linhas=%d" % (path.name, stats, len(rows)), flush=True)
-                else:
-                    ok = save_file(db, source, path, st, rows, stats)
-                    imported += int(ok)
-                    if ok and sink is not None:      # depois do commit no MariaDB; falha vai para o spool
-                        sink.write(sink.token(source, path.name, st.st_size, st.st_mtime_ns), rows)
-                    print("%s %s %s" % ("IMPORTADO" if ok else "JA_IMPORTADO", path.name, stats),
-                          flush=True)
-            except Exception as exc:
-                failed += 1
-                if db:
-                    db.rollback()
-                print("ERRO %s: %s" % (path.name, exc), file=sys.stderr, flush=True)
+            for attempt in (1, 2):
+                try:
+                    st, records, _ = decode_file(path, time.time())
+                    rows, stats = aggregate(records, source, scopes, cfg, resolve)
+                    if dry_run:
+                        print("DRY-RUN %s %s linhas=%d" % (path.name, stats, len(rows)), flush=True)
+                    else:
+                        ok = save_file(db, source, path, st, rows, stats)
+                        imported += int(ok)
+                        if ok and sink is not None:      # depois do commit no MariaDB; falha vai para o spool
+                            sink.write(sink.token(source, path.name, st.st_size, st.st_mtime_ns), rows)
+                        print("%s %s %s" % ("IMPORTADO" if ok else "JA_IMPORTADO", path.name, stats),
+                              flush=True)
+                    break
+                except Exception as exc:
+                    if db:
+                        try:
+                            db.rollback()
+                        except Exception:
+                            pass
+                    if db and attempt == 1 and is_connection_lost(exc):
+                        try:
+                            db = reconnect_db(db)
+                            print("AVISO MariaDB desconectado; conexao refeita e arquivo sera repetido: %s" %
+                                  path.name, file=sys.stderr, flush=True)
+                            continue
+                        except Exception as reconnect_exc:
+                            exc = RuntimeError("%s; reconexao MariaDB falhou: %s" % (exc, reconnect_exc))
+                    failed += 1
+                    print("ERRO %s: %s" % (path.name, exc), file=sys.stderr, flush=True)
+                    break
         if db and not dry_run:
             prune(db, cfg["retention_days"])
     finally:
