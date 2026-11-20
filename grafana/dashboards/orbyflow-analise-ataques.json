@@ -373,7 +373,8 @@
               "mode": "normal",
               "group": "A"
             }
-          }
+          },
+          "noValue": "Nenhum ataque com vetor analisado no período. Aqui só entram detecções por fluxo (NetFlow) e alarmes por filtro com IP; anomalias de portas NAT do A10 aparecem só nas tabelas de baixo."
         },
         "overrides": []
       }
@@ -416,7 +417,8 @@
           "custom": {
             "filterable": true,
             "align": "auto"
-          }
+          },
+          "noValue": "Nenhum ataque com vetor analisado no período. Aqui só entram detecções por fluxo (NetFlow) e alarmes por filtro com IP; anomalias de portas NAT do A10 aparecem só nas tabelas de baixo."
         },
         "overrides": [
           {
@@ -472,7 +474,8 @@
           "custom": {
             "filterable": true,
             "align": "auto"
-          }
+          },
+          "noValue": "Nenhum ataque com vetor analisado no período. Aqui só entram detecções por fluxo (NetFlow) e alarmes por filtro com IP; anomalias de portas NAT do A10 aparecem só nas tabelas de baixo."
         },
         "overrides": []
       }
@@ -601,7 +604,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\ne.event_time AS 'Quando (UTC)',\nCASE e.detection WHEN 'flow' THEN 'NetFlow (estimado)' WHEN 'filter' THEN 'Filtro de trafego'\n WHEN 'nat' THEN 'Contador NAT A10' ELSE e.detection END AS 'Origem',\nIF(e.direction='in','recebido','originado') AS 'Sentido',\nIF(e.subscriber_ip<>'',e.subscriber_ip,e.local_ip) AS 'Alvo / assinante',\ne.local_ip AS 'IP publico/local',e.pool AS 'Pool',\ne.rule_name AS 'Regra',e.severity AS 'Severidade',\nCASE WHEN a.event_id IS NULL AND e.detection='nat' THEN 'Anomalia NAT (nao confirma ataque)'\n WHEN a.event_id IS NULL AND e.detection='filter' THEN 'Filtro disparado (vetor nao analisado)'\n WHEN a.event_id IS NULL THEN 'Analise de vetor pendente'\n ELSE a.vector END AS 'Vetor / evidencia',\nCASE WHEN e.detection='nat' THEN 'Contadores A10; requer correlacao'\n WHEN e.detection='filter' THEN 'Filtro; sem analise automatica de vetor'\n WHEN a.event_id IS NULL THEN 'Sem analise detalhada'\n WHEN a.vector LIKE 'Sem arquivos de fluxo%' THEN 'Sem arquivos NetFlow da janela'\n WHEN a.vector LIKE '%falhou:%' THEN 'Analise com erro'\n ELSE 'Analise complementar disponivel' END AS 'Estado',\ne.protocol AS 'Protocolo',NULLIF(e.local_port,0) AS 'Porta local',\nNULLIF(e.remote_port,0) AS 'Porta remota',\nNULLIF(e.remote_ips,0) AS 'Remotos (amostra)',\nNULLIF(e.pps,0) AS 'Pacotes/s (est.)',\nNULLIF(e.mbps*1000000,0) AS 'Taxa (est.)',\nIF(a.top_asn>0,CONCAT('AS',a.top_asn,' ',a.top_asn_name),'') AS 'ASN (amostra)',\nJSON_VALUE(e.details,'$.minutes') AS 'Janela (min)',\ne.event_id AS 'ID evento'\nFROM orby_attack_events e LEFT JOIN orby_attack_analysis a ON a.event_id=e.event_id\nWHERE $__timeFilter(e.event_time) AND ('${sentido}'='all' OR e.direction='${sentido}')\nORDER BY e.event_time DESC LIMIT 300"
+          "rawSql": "SELECT\ne.event_time AS 'Quando (UTC)',\nCASE e.detection WHEN 'flow' THEN 'NetFlow (estimado)' WHEN 'filter' THEN 'Filtro de trafego'\n WHEN 'nat' THEN 'Contador NAT A10' ELSE e.detection END AS 'Origem',\nIF(e.direction='in','recebido','originado') AS 'Sentido',\nIF(e.subscriber_ip<>'',e.subscriber_ip,e.local_ip) AS 'Alvo / assinante',\ne.local_ip AS 'IP publico/local',e.pool AS 'Pool',\ne.rule_name AS 'Regra',e.severity AS 'Severidade',\nCASE WHEN a.event_id IS NULL AND e.detection='nat' THEN 'Anomalia NAT (nao confirma ataque)'\n WHEN a.event_id IS NULL AND e.detection='filter' AND e.local_ip='' THEN 'Filtro disparado (sem IP para analisar)'\n WHEN a.event_id IS NULL AND e.detection='filter' THEN 'Filtro disparado (analise pendente)'\n WHEN a.event_id IS NULL THEN 'Analise de vetor pendente'\n ELSE a.vector END AS 'Vetor / evidencia',\nCASE WHEN e.detection='nat' THEN 'Contadores A10; requer correlacao'\n WHEN a.event_id IS NULL AND e.detection='filter' AND e.local_ip='' THEN 'Filtro sem IP (relatorio por porta/protocolo)'\n WHEN a.event_id IS NULL THEN 'Sem analise detalhada'\n WHEN a.vector LIKE 'Sem arquivos de fluxo%' THEN 'Sem arquivos NetFlow da janela'\n WHEN a.vector LIKE '%falhou:%' THEN 'Analise com erro'\n ELSE 'Analise complementar disponivel' END AS 'Estado',\ne.protocol AS 'Protocolo',NULLIF(e.local_port,0) AS 'Porta local',\nNULLIF(e.remote_port,0) AS 'Porta remota',\nNULLIF(e.remote_ips,0) AS 'Remotos (amostra)',\nNULLIF(e.pps,0) AS 'Pacotes/s (est.)',\nNULLIF(e.mbps*1000000,0) AS 'Taxa (est.)',\nIF(a.top_asn>0,CONCAT('AS',a.top_asn,' ',a.top_asn_name),'') AS 'ASN (amostra)',\nJSON_VALUE(e.details,'$.minutes') AS 'Janela (min)',\ne.event_id AS 'ID evento'\nFROM orby_attack_events e LEFT JOIN orby_attack_analysis a ON a.event_id=e.event_id\nWHERE $__timeFilter(e.event_time) AND ('${sentido}'='all' OR e.direction='${sentido}')\nORDER BY e.event_time DESC LIMIT 300"
         }
       ],
       "options": {

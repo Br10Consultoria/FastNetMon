@@ -146,3 +146,15 @@ class WeeklyReportTests(unittest.TestCase):
         self.assertNotIn("originados por clientes", text)          # tabela ausente: secao some
         self.assertNotIn("Blacklists", text)
         self.assertIn("28/10 08:00", text)                          # horario local
+
+
+class FilterEventWindowTests(unittest.TestCase):
+    def test_filter_event_window_starts_at_incident_start(self):
+        from datetime import datetime, timedelta
+        t = datetime(2026, 11, 20, 14, 40)
+        start, end = aa.window_of({"event_time": t, "detection": "filter", "details": {"minutes": 3}})
+        self.assertEqual((start, end), (t, t + timedelta(minutes=3)))
+        start, end = aa.window_of({"event_time": t, "detection": "filter", "details": {}})
+        self.assertEqual(end - start, timedelta(minutes=2))
+        start, end = aa.window_of({"event_time": t, "detection": "flow", "details": {"minutes": 2}})
+        self.assertEqual((start, end), (t - timedelta(minutes=1), t + timedelta(minutes=1)))

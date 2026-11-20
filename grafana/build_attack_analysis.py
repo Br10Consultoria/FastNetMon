@@ -35,7 +35,7 @@ def units(panel, mapping):
 
 
 # Todas as ocorrencias usam orby_attack_events como fonte principal: o analisador
-# detalhado trabalha somente com detection='flow'. Nao ocultar filtros nem NAT
+# detalhado trabalha com detection='flow' e 'filter' (com IP). Nao ocultar NAT
 # em telas vazias quando nao ha linhas em orby_attack_analysis.
 EVENTS_SQL = """SELECT
 e.event_time AS 'Quando (UTC)',
@@ -46,11 +46,12 @@ IF(e.subscriber_ip<>'',e.subscriber_ip,e.local_ip) AS 'Alvo / assinante',
 e.local_ip AS 'IP publico/local',e.pool AS 'Pool',
 e.rule_name AS 'Regra',e.severity AS 'Severidade',
 CASE WHEN a.event_id IS NULL AND e.detection='nat' THEN 'Anomalia NAT (nao confirma ataque)'
- WHEN a.event_id IS NULL AND e.detection='filter' THEN 'Filtro disparado (vetor nao analisado)'
+ WHEN a.event_id IS NULL AND e.detection='filter' AND e.local_ip='' THEN 'Filtro disparado (sem IP para analisar)'
+ WHEN a.event_id IS NULL AND e.detection='filter' THEN 'Filtro disparado (analise pendente)'
  WHEN a.event_id IS NULL THEN 'Analise de vetor pendente'
  ELSE a.vector END AS 'Vetor / evidencia',
 CASE WHEN e.detection='nat' THEN 'Contadores A10; requer correlacao'
- WHEN e.detection='filter' THEN 'Filtro; sem analise automatica de vetor'
+ WHEN a.event_id IS NULL AND e.detection='filter' AND e.local_ip='' THEN 'Filtro sem IP (relatorio por porta/protocolo)'
  WHEN a.event_id IS NULL THEN 'Sem analise detalhada'
  WHEN a.vector LIKE 'Sem arquivos de fluxo%' THEN 'Sem arquivos NetFlow da janela'
  WHEN a.vector LIKE '%falhou:%' THEN 'Analise com erro'
@@ -83,6 +84,10 @@ FROM orby_attack_events e WHERE e.detection='nat' AND $__timeFilter(e.event_time
 ORDER BY e.event_time DESC LIMIT 200"""
 
 
+NO_VECTOR = ("Nenhum ataque com vetor analisado no período. Aqui só entram detecções por fluxo (NetFlow) e "
+             "alarmes por filtro com IP; anomalias de portas NAT do A10 aparecem só nas tabelas de baixo.")
+
+
 def build():
     orange = [{"value": None, "color": "green"}, {"value": 1, "color": "orange"}]
     red = [{"value": None, "color": "green"}, {"value": 1, "color": "red"}]
@@ -91,6 +96,7 @@ def build():
                        "orby_attack_analysis a WHERE $__timeFilter(a.event_time) AND " + DIR % "a." +
                        " GROUP BY 1,2 ORDER BY 1", 5, "none",
                        "Vetor identificado nos fluxos brutos de cada detecção (porta real, flags TCP, tamanho do pacote).")
+    by_vector["fieldConfig"]["defaults"]["noValue"] = NO_VECTOR
     by_vector["fieldConfig"]["defaults"]["custom"].update({"drawStyle": "bars", "fillOpacity": 70,
                                                            "stacking": {"mode": "normal", "group": "A"}})
     p = [
@@ -166,6 +172,9 @@ def build():
                        {"text": "Originados", "value": "out", "selected": False}],
            "current": {"text": "Todos", "value": "all"}, "hide": 0, "multi": False, "includeAll": False,
            "skipUrlSync": False}
+    for panel in p:
+        if panel.get("id") in (7, 8):
+            panel["fieldConfig"]["defaults"]["noValue"] = NO_VECTOR
     return {"id": None, "uid": "orbyflow-analise-ataques", "title": "Análise de ataques",
             "description": "Vetores identificados automaticamente em cada ataque, redes de origem, IPs mais atacados "
                            "e clientes suspeitos.",

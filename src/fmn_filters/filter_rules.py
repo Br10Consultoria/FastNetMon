@@ -385,7 +385,8 @@ def attack_event(cur, rule, inc_id, when, sample, top, scopes):
                 (event_id, when, ("Filtro: " + rule["name"])[:100], rule["severity"],
                  "out" if rule["direction"] == "out" else "in", scope[:16], pool[:64], ip[:45],
                  (subs[0] if len(subs) == 1 else "")[:45], sample["pps"], sample["bps"] / 1e6,
-                 json.dumps({"filtro": rule["expr"], "top": top}, ensure_ascii=False)))
+                 json.dumps({"filtro": rule["expr"], "top": top,
+                             "minutes": rule["definition"].get("consecutive", 1)}, ensure_ascii=False)))
 
 
 SAMPLE_SQL = """INSERT INTO orby_filter_rule_samples (rule_id,bucket_utc,bps,pps,flows,bpp,matched,threshold,top_key)

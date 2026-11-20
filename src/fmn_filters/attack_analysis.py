@@ -220,7 +220,12 @@ def top_sources(s, geo=None, n=5):
 
 # ------------------------------------------------------------------ analise de um evento
 def window_of(ev):
-    minutes = max(1, min(MAX_WINDOW_MIN, int((ev.get("details") or {}).get("minutes") or 1)))
+    details = ev.get("details") or {}
+    minutes = max(1, min(MAX_WINDOW_MIN, int(details.get("minutes") or 1)))
+    if ev.get("detection") == "filter":
+        # alarme por filtro: event_time = INICIO do incidente (primeiro dos minutos seguidos)
+        minutes = max(2, minutes)
+        return ev["event_time"], ev["event_time"] + timedelta(minutes=minutes)
     end = ev["event_time"] + timedelta(minutes=1)
     return end - timedelta(minutes=minutes), end
 
@@ -289,7 +294,7 @@ def summary(a):
 
 # ------------------------------------------------------------------ banco
 EVENT_COLS = ("event_id", "event_time", "rule_name", "severity", "direction", "scope", "pool", "local_ip",
-              "subscriber_ip", "mbps", "pps", "details", "notified_at")
+              "subscriber_ip", "mbps", "pps", "details", "detection", "notified_at")
 
 
 def pending(cur, since, limit, event_id=None):
@@ -299,7 +304,8 @@ def pending(cur, since, limit, event_id=None):
     else:
         cur.execute("SELECT " + ",".join("e." + c for c in EVENT_COLS[:-1]) + ",NULL FROM orby_attack_events e "
                     "LEFT JOIN orby_attack_analysis a ON a.event_id=e.event_id WHERE e.event_time>=%s AND "
-                    "e.detection='flow' AND a.event_id IS NULL ORDER BY e.event_time DESC LIMIT %s", (since, limit))
+                    "(e.detection='flow' OR (e.detection='filter' AND e.local_ip<>'')) AND a.event_id IS NULL "
+                    "ORDER BY e.event_time DESC LIMIT %s", (since, limit))
     out = []
     for row in cur.fetchall():
         ev = dict(zip(EVENT_COLS, row))
