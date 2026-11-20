@@ -63,6 +63,8 @@ ALTER TABLE orby_filter_rule_samples ADD COLUMN IF NOT EXISTS threshold DOUBLE N
 ALTER TABLE orby_filter_rule_samples ADD COLUMN IF NOT EXISTS top_key VARCHAR(64) CHARACTER SET ascii NOT NULL DEFAULT '' AFTER threshold;
 
 -- Modelos (desligados: ligue depois de conferir com "Testar" no painel).
+-- NetFlow amostrado 1:2048: 1 pacote amostrado por minuto = 34 pps estimados; abaixo de ~100 pps a medida e ruido.
+-- "Fluxos por minuto" conta registros amostrados (nao conexoes): nao serve para forca bruta/spam, por isso pps.
 INSERT INTO orby_filter_rules (name,enabled,severity,direction,expr,definition,builtin) VALUES
 ('Amplificação DNS recebida',0,'high','in','@dst_rede and proto udp and src port 53',
  '{"logic":"and","conditions":[{"metric":"mbps","op":"gt","value":300}],"consecutive":2,"resolve_after":5,"report":{"agg":"dstip","top":5},"notify":true,"retention_days":7,"per":"dstip"}',1),
@@ -71,9 +73,9 @@ INSERT INTO orby_filter_rules (name,enabled,severity,direction,expr,definition,b
 ('UDP recebido acima do normal',0,'warning','in','@dst_rede and proto udp',
  '{"logic":"and","conditions":[{"metric":"mbps","op":"above_avg","value":200,"window":15},{"metric":"mbps","op":"gt","value":500}],"consecutive":2,"resolve_after":5,"report":{"agg":"dstip","top":5},"notify":true,"retention_days":7,"per":"dstip"}',1),
 ('SSH saindo dos pools (força bruta)',0,'high','out','@src_pools and proto tcp and dst port 22 and flags S and not flags A',
- '{"logic":"and","conditions":[{"metric":"flows","op":"gt","value":300}],"consecutive":3,"resolve_after":10,"report":{"agg":"srcip","top":5},"notify":true,"retention_days":7,"per":"srcip"}',1),
-('Spam saindo da rede (SMTP)',0,'high','out','@src_rede and proto tcp and dst port in [25 465 587]',
- '{"logic":"and","conditions":[{"metric":"flows","op":"above_avg","value":300,"window":30},{"metric":"flows","op":"gt","value":100}],"consecutive":3,"resolve_after":15,"report":{"agg":"srcip","top":5},"notify":true,"retention_days":7,"per":"srcip"}',1),
+ '{"logic":"and","conditions":[{"metric":"pps","op":"gt","value":100}],"consecutive":5,"resolve_after":10,"report":{"agg":"srcip","top":5},"notify":true,"retention_days":7,"per":"srcip"}',1),
+('Spam saindo da rede (SMTP)',0,'high','out','@src_rede and proto tcp and dst port 25',
+ '{"logic":"and","conditions":[{"metric":"pps","op":"gt","value":100}],"consecutive":5,"resolve_after":15,"report":{"agg":"srcip","top":5},"notify":true,"retention_days":7,"per":"srcip"}',1),
 ('Flood originado (UDP para fora)',0,'critical','out','@src_rede and proto udp and not dst port in [53 123 443 3478 4500 500]',
  '{"logic":"and","conditions":[{"metric":"mbps","op":"gt","value":200}],"consecutive":2,"resolve_after":5,"report":{"agg":"srcip","top":5},"notify":true,"retention_days":7,"per":"srcip"}',1),
 ('Amplificação NTP/SSDP/memcached/CLDAP recebida',0,'high','in','@dst_rede and proto udp and src port in [123 1900 11211 389 19 161 3702 10001 37810]',
@@ -91,9 +93,9 @@ INSERT INTO orby_filter_rules (name,enabled,severity,direction,expr,definition,b
 ('Cliente como refletor NTP/SSDP/memcached',0,'high','out','@src_rede and proto udp and src port in [123 1900 11211 389 19 161 3702 10001 37810]',
  '{"logic":"and","conditions":[{"metric":"mbps","op":"gt","value":20}],"consecutive":3,"resolve_after":10,"report":{"agg":"srcip","top":5},"notify":true,"retention_days":7,"per":"srcip"}',1),
 ('Varredura Telnet/IoT saindo (Mirai)',0,'high','out','@src_rede and proto tcp and dst port in [23 2323] and flags S and not flags A',
- '{"logic":"and","conditions":[{"metric":"pps","op":"gt","value":500}],"consecutive":3,"resolve_after":10,"report":{"agg":"srcip","top":5},"notify":true,"retention_days":7,"per":"srcip"}',1),
+ '{"logic":"and","conditions":[{"metric":"pps","op":"gt","value":200}],"consecutive":3,"resolve_after":10,"report":{"agg":"srcip","top":5},"notify":true,"retention_days":7,"per":"srcip"}',1),
 ('Varredura RDP/SMB saindo (worm/força bruta)',0,'high','out','@src_rede and proto tcp and dst port in [3389 445] and flags S and not flags A',
- '{"logic":"and","conditions":[{"metric":"pps","op":"gt","value":500}],"consecutive":3,"resolve_after":10,"report":{"agg":"srcip","top":5},"notify":true,"retention_days":7,"per":"srcip"}',1),
+ '{"logic":"and","conditions":[{"metric":"pps","op":"gt","value":200}],"consecutive":3,"resolve_after":10,"report":{"agg":"srcip","top":5},"notify":true,"retention_days":7,"per":"srcip"}',1),
 ('SYN flood originado',0,'critical','out','@src_rede and proto tcp and flags S and not flags A',
  '{"logic":"and","conditions":[{"metric":"pps","op":"gt","value":20000}],"consecutive":2,"resolve_after":5,"report":{"agg":"srcip","top":5},"notify":true,"retention_days":7,"per":"srcip"}',1),
 ('Fragmentos/porta 0 originados',0,'high','out','@src_rede and proto udp and dst port 0',

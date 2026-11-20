@@ -50,6 +50,11 @@ histórico e nunca dispara sobre média zero. Combine sempre com um piso fixo (E
 `Mbps > 20` **E** `Mbps 300% acima da média de 15 min`, para não alarmar sobre tráfego quase nulo.
 
 Os valores são extrapolados pela amostragem configurada (1:2048 no NE8000), como no restante do sistema.
+Consequências: **1 pacote amostrado por minuto vira 34 pps** (os valores medidos aparecem em múltiplos de 34,1) e
+um pacote de 1500 bytes vira 0,4 Mbps. Limites abaixo de ~100 pps por IP medem ruído. **Fluxos por minuto** contam
+registros amostrados, não conexões: uma força bruta SSH de mil tentativas/min quase não gera fluxo amostrado. Para
+SSH, SMTP e varreduras use pacotes/s; para assinante atrás do CGNAT, a taxa de alocação de portas do A10 (sem
+amostragem) é o sinal mais confiável.
 
 ## Ciclo do incidente
 
