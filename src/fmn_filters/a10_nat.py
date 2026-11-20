@@ -176,6 +176,10 @@ def _diagnose(message: str, reason: str, diag: Counter):
                 diag["interno_fora:" + ".".join(m.group("inside").split(".")[:2]) + ".0.0/16"] += 1
 
 
+def _proto_index(protocol: str) -> int:
+    return 0 if protocol == "tcp" else 1 if protocol == "udp" else 2
+
+
 class NatTable:
     """Mapeamentos ativos e historico fechado por (IP publico, porta publica, protocolo)."""
 
@@ -186,7 +190,13 @@ class NatTable:
         self.closed: dict[tuple, list] = {}
         self._order: deque = deque()
         self.users: dict[str, int] = defaultdict(int)   # inside_ip -> portas ativas (gauge)
-        self.by_user: dict[str, set] = {}                # inside_ip -> chaves ativas
+        # inside_ip -> {IP publico -> chaves ativas}. Agrupado por IP publico para que "o assinante mudou de IP"
+        # custe O(1) por alocacao: antes cada alocacao percorria TODAS as portas do assinante (milhares nos
+        # pesados) e o receptor saturava um nucleo, o A10 descartava logs e metade das liberacoes ficava orfa.
+        self.by_user: dict[str, dict] = {}
+        # contagens incrementais por IP publico (painel de portas): sem varrer milhoes de chaves por minuto
+        self.pub_ports: dict[str, list] = {}             # IP publico -> [tcp, udp, outras]
+        self.pub_subs: dict[str, Counter] = {}           # IP publico -> {inside_ip: portas}
         self.orphan_frees = 0
         self.missed_frees = 0
         self.moved_frees = 0
@@ -204,14 +214,22 @@ class NatTable:
                 self.missed_frees += 1       # liberacao perdida: fecha o anterior agora
                 self._close(key, old, ev.ts)
             mine = self.by_user.get(ev.inside_ip)
-            if self.paired and mine:
-                stale = [k for k in mine if k[0] != ev.public_ip]
-                for k in stale:
-                    self.moved_frees += 1
-                    self._close(k, self.active.pop(k), ev.ts)
+            if self.paired and mine and (len(mine) > 1 or ev.public_ip not in mine):
+                for pub in [p for p in mine if p != ev.public_ip]:
+                    for k in list(mine.get(pub, ())):
+                        self.moved_frees += 1
+                        self._close(k, self.active.pop(k), ev.ts)
             self.active[key] = (ev.inside_ip, ev.inside_port, ev.ts)
             self.users[ev.inside_ip] += 1
-            self.by_user.setdefault(ev.inside_ip, set()).add(key)
+            self.by_user.setdefault(ev.inside_ip, {}).setdefault(ev.public_ip, set()).add(key)
+            counts = self.pub_ports.get(ev.public_ip)
+            if counts is None:
+                counts = self.pub_ports[ev.public_ip] = [0, 0, 0]
+            counts[_proto_index(ev.protocol)] += 1
+            subs = self.pub_subs.get(ev.public_ip)
+            if subs is None:
+                subs = self.pub_subs[ev.public_ip] = Counter()
+            subs[ev.inside_ip] += 1
         else:
             old = self.active.pop(key, None)
             if old is None:
@@ -227,9 +245,25 @@ class NatTable:
             self.users.pop(old[0], None)
         mine = self.by_user.get(old[0])
         if mine is not None:
-            mine.discard(key)
+            keys = mine.get(key[0])
+            if keys is not None:
+                keys.discard(key)
+                if not keys:
+                    mine.pop(key[0], None)
             if not mine:
                 self.by_user.pop(old[0], None)
+        counts = self.pub_ports.get(key[0])
+        if counts is not None:
+            counts[_proto_index(key[2])] -= 1
+            if not any(counts):
+                self.pub_ports.pop(key[0], None)
+        subs = self.pub_subs.get(key[0])
+        if subs is not None:
+            subs[old[0]] -= 1
+            if subs[old[0]] <= 0:
+                del subs[old[0]]
+            if not subs:
+                self.pub_subs.pop(key[0], None)
         self._store(key, old, end)
 
     def _store(self, key, old, end):
@@ -379,6 +413,7 @@ class NatService:
         self.minutes: dict[tuple, list] = {}
         self.pub_allocs: Counter = Counter()        # (minuto, IP publico) -> alocacoes
         self.stats = defaultdict(int)
+        self.lag = [0.0, 0, 0.0]  # atraso recebido - relogio do A10 no minuto: soma, n, maximo
         self.diag = None          # Counter de diagnostico (somente no replay)
         self.span = None          # [primeiro, ultimo] horario do A10 (somente no replay)
 
@@ -392,6 +427,11 @@ class NatService:
                 if self.diag is not None:
                     _diagnose(message, reason, self.diag)
                 continue
+            lag = received - events[0].a10_ts
+            self.lag[0] += lag
+            self.lag[1] += 1
+            if lag > self.lag[2]:
+                self.lag[2] = lag
             for ev in events:
                 self.stats["eventos_" + ev.kind] += 1
                 self.table.apply(ev)
@@ -426,15 +466,16 @@ class NatService:
         capacity = capacity or PORTS_PER_IP
         heavy_min = HEAVY_MIN_PORTS if heavy_min is None else heavy_min
         minute = int(now // 60) - 1
-        ports = defaultdict(lambda: [0, 0, 0])
-        subs = defaultdict(set)
+        table = self.table
+        ports = table.pub_ports                              # contagens incrementais (sem varrer a tabela)
+        subs = table.pub_subs
         per_user = defaultdict(Counter)                      # ip privado -> (ip publico, proto) -> portas
-        for (pub, _port, proto), cur in self.table.active.items():
-            i = 0 if proto == "tcp" else 1 if proto == "udp" else 2
-            ports[pub][i] += 1
-            subs[pub].add(cur[0])
-            if self.table.users.get(cur[0], 0) >= heavy_min:
-                per_user[cur[0]][(pub, i)] += 1
+        for inside, n in table.users.items():
+            if n < heavy_min:
+                continue
+            for pub, keys in table.by_user.get(inside, {}).items():
+                for key in keys:
+                    per_user[inside][(pub, _proto_index(key[2]))] += 1
         for key in [k for k in self.pub_allocs if k[0] < minute]:
             if key[0] < minute - 1:
                 self.pub_allocs.pop(key, None)
@@ -718,8 +759,13 @@ async def serve(service: NatService, host, port, socket_path, *, use_db=True, wa
                     except Exception as exc:
                         service.stats["falhas_portas_publicas"] += 1
                         print("ERRO gravando portas por IP publico: %s" % exc, file=sys.stderr, flush=True)
-                print("NAT estado=%s contadores=%s consistencia=%s" % (service.table.sizes(), dict(service.stats),
-                                                                      service.table.health()), flush=True)
+                s_lag, n_lag, max_lag = service.lag
+                service.lag = [0.0, 0, 0.0]
+                # atraso = recebido - relogio do A10 (inclui o desvio de relogio): estavel = acompanhando;
+                # subindo minuto a minuto = o receptor nao da conta e o A10 acumula/descarta logs.
+                print("NAT estado=%s contadores=%s consistencia=%s atraso_s={'medio': %.1f, 'max': %.1f}" % (
+                    service.table.sizes(), dict(service.stats), service.table.health(),
+                    s_lag / n_lag if n_lag else 0.0, max_lag), flush=True)
     finally:
         tcp.close()
         unix.close()

@@ -447,3 +447,40 @@ class RestoreStateTests(unittest.TestCase):
             restore_state(short, d, now, hours=0.25)                                  # comportamento antigo
             self.assertIsNone(short.lookup("45.238.170.70", 2000, "tcp", now))
             self.assertEqual(table.health()["liberacao_sem_alocacao"], 0)
+
+
+class IncrementalCountersTests(unittest.TestCase):
+    """Contagens por IP publico e indice por assinante mantidos a cada evento == recalculo completo."""
+
+    def test_counters_match_full_recount_after_random_events(self):
+        import random
+        from collections import Counter
+        from fmn_filters.a10_nat import NatEvent, _proto_index
+        rnd = random.Random(3)
+        table = NatTable(900, 120)
+        for i in range(20000):
+            sub = rnd.randrange(40)
+            pub = "45.238.170.%d" % (65 + (sub + (i // 7000)) % 5)        # assinantes mudam de IP de tempos em tempos
+            port = rnd.randrange(1024, 1400)                              # reuso de porta: realocacao sem liberacao
+            proto = rnd.choice(("tcp", "udp", "icmp"))
+            kind = "allocated" if rnd.random() < 0.6 else "freed"
+            inside = "100.64.64.%d" % sub
+            if kind == "freed" and rnd.random() < 0.8:
+                key = rnd.choice(list(table.active)) if table.active else None
+                if key:
+                    inside, _, _ = table.active[key]
+                    pub, port, proto = key
+            table.apply(NatEvent(float(i), float(i), kind, proto, inside, 40000, pub, port))
+        ports, subs, users, by_user = {}, {}, Counter(), {}
+        for (pub, port, proto), (inside, _, _) in table.active.items():
+            ports.setdefault(pub, [0, 0, 0])[_proto_index(proto)] += 1
+            subs.setdefault(pub, Counter())[inside] += 1
+            users[inside] += 1
+            by_user.setdefault(inside, {}).setdefault(pub, set()).add((pub, port, proto))
+        self.assertEqual(table.pub_ports, ports)
+        self.assertEqual({k: dict(v) for k, v in table.pub_subs.items()}, {k: dict(v) for k, v in subs.items()})
+        self.assertEqual(dict(table.users), dict(users))
+        self.assertEqual(table.by_user, by_user)
+        self.assertTrue(table.moved_frees and table.missed_frees and table.orphan_frees)
+        for inside, pubs in table.by_user.items():
+            self.assertEqual(len(pubs), 1)                                # pareamento A10: um IP publico por assinante
