@@ -14,7 +14,7 @@ import time
 
 from .enrichment import Enricher
 from .ingest_nfcapd import ROOT, candidates, decode_file
-from .mysql_sink import connection_from_env
+from .mysql_sink import connection_from_env, is_connection_lost, reconnect as reconnect_db
 from .parsers import parse_record
 
 INSERT_PAIR = """INSERT INTO orby_ip_pairs_minute (
@@ -152,7 +152,7 @@ VALUES (%s,%s,%s,%s,%s)""",
     return True
 
 
-def prune(db, hours, batch=50000):
+def prune(db, hours, batch=5000):
     """Retencao da Fase 2: com NetStream completo a tabela cresce dezenas de milhoes de linhas/dia."""
     with db.cursor() as cur:
         cur.execute("DELETE FROM orby_ip_pairs_minute WHERE bucket_utc < "
@@ -200,24 +200,39 @@ def run(source="huawei",*,max_files=20,max_age_hours=1,min_age=45,
                 print("ORCAMENTO de %ds atingido; restante fica para a proxima execucao" % time_budget,
                       flush=True)
                 break
-            try:
-                st,records,_=decode_file(path,time.time())
-                rows,count=aggregate(records,source,geo)
-                if dry_run:
-                    print("DRY-RUN %s fluxos=%d pares=%d" %
-                          (path.name,count,len(rows)),flush=True)
-                else:
-                    ok=save_file(db,source,path,st,rows,count)
-                    imported+=int(ok)
-                    if ok and sink is not None:   # depois do commit no MariaDB; falha vai para o spool
-                        sink.write_pairs(sink.token(source,path.name,st.st_size,st.st_mtime_ns),rows)
-                    print("%s %s fluxos=%d pares=%d" %
-                          ("IMPORTADO" if ok else "JA_IMPORTADO",
-                           path.name,count,len(rows)),flush=True)
-            except Exception as exc:
-                failed+=1
-                if db: db.rollback()
-                print("ERRO %s: %s" % (path.name,exc),file=sys.stderr,flush=True)
+            for attempt in (1, 2):
+                try:
+                    st,records,_=decode_file(path,time.time())
+                    rows,count=aggregate(records,source,geo)
+                    if dry_run:
+                        print("DRY-RUN %s fluxos=%d pares=%d" %
+                              (path.name,count,len(rows)),flush=True)
+                    else:
+                        ok=save_file(db,source,path,st,rows,count)
+                        imported+=int(ok)
+                        if ok and sink is not None:   # depois do commit no MariaDB; falha vai para o spool
+                            sink.write_pairs(sink.token(source,path.name,st.st_size,st.st_mtime_ns),rows)
+                        print("%s %s fluxos=%d pares=%d" %
+                              ("IMPORTADO" if ok else "JA_IMPORTADO",
+                               path.name,count,len(rows)),flush=True)
+                    break
+                except Exception as exc:
+                    if db:
+                        try:
+                            db.rollback()
+                        except Exception:
+                            pass
+                    if db and attempt == 1 and is_connection_lost(exc):
+                        try:
+                            db = reconnect_db(db)
+                            print("AVISO MariaDB desconectado; conexao refeita e arquivo sera repetido: %s" %
+                                  path.name, file=sys.stderr, flush=True)
+                            continue
+                        except Exception as reconnect_exc:
+                            exc = RuntimeError("%s; reconexao MariaDB falhou: %s" % (exc, reconnect_exc))
+                    failed+=1
+                    print("ERRO %s: %s" % (path.name,exc),file=sys.stderr,flush=True)
+                    break
         if sink is not None and imported:
             try:
                 with db.cursor() as cur:
