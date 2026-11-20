@@ -3,8 +3,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
-from fmn_filters.a10_nat import (LOOKUP_LIMIT, ConfigWatcher, EventLog, NatEvent, NatService, NatTable, StreamSplitter,
+from fmn_filters.a10_nat import (LOOKUP_LIMIT, ConfigWatcher, EventLog, LookupFailure, NatEvent, NatService, NatTable, StreamSplitter,
                                  _parse_time, handle_lookup, handle_stream, lookup_many,
                                  parse_events, parse_message, replay_log, replay_rsyslog_spool)
 import gzip
@@ -25,6 +26,27 @@ def msg(kind="Allocated", proto="TCP", inside="100.64.64.5", ip_port=40000,
 def stream(n=50):
     return "".join(msg(inside="100.64.64.%d" % (n % 200 + 1), ip_port=1000 + n,
                        pub_port=2000 + n) for n in range(n))
+
+
+class LookupClientTests(unittest.TestCase):
+    def test_successful_chunks_are_preserved_when_later_chunk_fails(self):
+        keys = [["45.238.170.70", n, "tcp", 1000.0] for n in range(5)]
+        with mock.patch("fmn_filters.a10_nat._lookup_chunk",
+                        side_effect=[ [["100.64.64.5", 4000], None], OSError("socket timeout") ]) as query:
+            result = lookup_many("/run/orbymon/nat.sock", keys, timeout=0.01, chunk=2, retries=0)
+        self.assertEqual(result[:2], [["100.64.64.5", 4000], None])
+        self.assertEqual(len(result), len(keys))
+        self.assertTrue(all(isinstance(item, LookupFailure) for item in result[2:]))
+        self.assertEqual(query.call_count, 2)
+
+    def test_transient_chunk_failure_is_retried(self):
+        keys = [["45.238.170.70", 20000, "tcp", 1000.0]]
+        with mock.patch("fmn_filters.a10_nat._lookup_chunk",
+                        side_effect=[OSError("temporary"), [["100.64.64.5", 4000]]]) as query, \
+             mock.patch("fmn_filters.a10_nat.time.sleep"):
+            result = lookup_many("/run/orbymon/nat.sock", keys, chunk=1, retries=1)
+        self.assertEqual(result, [["100.64.64.5", 4000]])
+        self.assertEqual(query.call_count, 2)
 
 
 class SplitterTests(unittest.TestCase):

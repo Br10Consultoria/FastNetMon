@@ -45,7 +45,13 @@ IPV4 = re.compile(r"(?:\d{1,3}\.){3}\d{1,3}")
 from .scopes import SCOPE_POOL, SCOPE_PRIVATE, ScopeMap
 
 MAX_TAIL = 65536
-LOOKUP_LIMIT = 64 * 1024 * 1024
+# Consultas menores evitam bloquear o loop TCP do receptor e reduzem o pico de
+# serializacao quando existem milhoes de mapeamentos ativos.
+LOOKUP_LIMIT = 8 * 1024 * 1024
+LOOKUP_MAX_KEYS = 10000
+LOOKUP_CHUNK = 2000
+LOOKUP_TIMEOUT = 15.0
+LOOKUP_RETRIES = 1
 FRACTION = re.compile(r"\.(\d+)")
 
 
@@ -59,6 +65,12 @@ class NatEvent:
     inside_port: int
     public_ip: str
     public_port: int
+
+
+@dataclass(frozen=True)
+class LookupFailure:
+    """Falha de transporte da consulta NAT; diferente de mapeamento inexistente."""
+    reason: str
 
 
 def _parse_time(text: str) -> float:
@@ -521,34 +533,70 @@ async def handle_stream(service: NatService, reader, writer):
 
 async def handle_lookup(service: NatService, reader, writer):
     try:
-        line = await asyncio.wait_for(reader.readline(), timeout=10)
-        keys = json.loads(line)["keys"]
-        if not isinstance(keys, list) or len(keys) > 200000:
-            raise ValueError("keys invalido")
-        writer.write((json.dumps({"results": service.lookup_many(keys)}) + "\n").encode())
-        await writer.drain()
-    except (ValueError, KeyError, TypeError, asyncio.TimeoutError, ConnectionError):
+        line = await asyncio.wait_for(reader.readline(), timeout=LOOKUP_TIMEOUT)
+        request = json.loads(line)
+        keys = request.get("keys")
+        if not isinstance(keys, list) or len(keys) > LOOKUP_MAX_KEYS:
+            raise ValueError("quantidade de chaves NAT invalida")
+        results = service.lookup_many(keys)
+        writer.write((json.dumps({"results": results}, separators=(",", ":")) + "\n").encode())
+        await asyncio.wait_for(writer.drain(), timeout=LOOKUP_TIMEOUT)
+    except (ValueError, KeyError, TypeError, asyncio.TimeoutError, ConnectionError, OSError):
         service.stats["consultas_invalidas"] += 1
     finally:
         writer.close()
 
 
-def lookup_many(path: str, keys, timeout=10.0, chunk=20000):
-    """Cliente sincrono. Retorna lista com [inside_ip, inside_port] ou None por chave."""
+def _lookup_chunk(path: str, keys, timeout: float):
+    payload = (json.dumps({"keys": keys}, separators=(",", ":")) + "\n").encode()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        sock.connect(path)
+        sock.sendall(payload)
+        chunks = []
+        while True:
+            part = sock.recv(1 << 20)
+            if not part:
+                break
+            chunks.append(part)
+            if b"\n" in part:
+                break
+    data = b"".join(chunks)
+    if not data.endswith(b"\n"):
+        raise ValueError("resposta NAT incompleta")
+    response = json.loads(data)
+    results = response.get("results")
+    if not isinstance(results, list) or len(results) != len(keys):
+        raise ValueError("quantidade de resultados NAT diferente da solicitada")
+    return results
+
+
+def lookup_many(path: str, keys, timeout=LOOKUP_TIMEOUT, chunk=LOOKUP_CHUNK, retries=LOOKUP_RETRIES):
+    """Consulta em lotes pequenos; preserva respostas anteriores se um lote falhar.
+
+    Uma falha de socket e marcada como LookupFailure, nunca como None: None
+    significa que a consulta funcionou e o mapeamento nao foi encontrado.
+    """
+    if chunk < 1 or timeout <= 0 or retries < 0:
+        raise ValueError("parametros de consulta NAT invalidos")
     out = []
     for n in range(0, len(keys), chunk):
-        payload = (json.dumps({"keys": keys[n:n + chunk]}) + "\n").encode()
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(timeout)
-            sock.connect(path)
-            sock.sendall(payload)
-            data = b""
-            while not data.endswith(b"\n"):
-                part = sock.recv(1 << 20)
-                if not part:
-                    break
-                data += part
-        out.extend(json.loads(data)["results"])
+        part = keys[n:n + chunk]
+        last_error = None
+        for attempt in range(retries + 1):
+            try:
+                results = _lookup_chunk(path, part, timeout)
+                out.extend(results)
+                break
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                last_error = exc
+                if attempt < retries:
+                    time.sleep(min(0.2 * (attempt + 1), 1.0))
+        else:
+            failure = LookupFailure("%s: %s" % (type(last_error).__name__, str(last_error)[:120]))
+            # Nao tenta abrir milhares de sockets adicionais se o receptor caiu.
+            out.extend([failure] * (len(keys) - len(out)))
+            break
     return out
 
 

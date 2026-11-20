@@ -3,6 +3,7 @@ from pathlib import Path
 import unittest
 
 from fmn_filters.bidir_config import build_scopes, validate_config
+from fmn_filters.a10_nat import LookupFailure
 from fmn_filters.flow_rollup import INSERT_SQL, aggregate
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -69,6 +70,21 @@ class RollupTests(unittest.TestCase):
         self.assertEqual(stats["nat_nao_resolvido"], 1)
         rows, stats = run([flow("45.238.170.71", "8.8.8.8", 33333, 53)])     # sem resolvedor
         self.assertEqual(as_dicts(rows)[0]["subscriber_ip"], "")
+
+    def test_nat_lookup_transport_failure_is_not_counted_as_missing_mapping(self):
+        rows, stats = run(
+            [flow("45.238.170.71", "8.8.8.8", 33333, 53)],
+            resolve=lambda keys: [LookupFailure("socket timeout") for _ in keys])
+        self.assertEqual(as_dicts(rows)[0]["subscriber_ip"], "")
+        self.assertEqual(stats["nat_consulta_falhou"], 1)
+        self.assertEqual(stats.get("nat_nao_resolvido", 0), 0)
+
+    def test_short_nat_lookup_response_marks_only_missing_results_as_failed(self):
+        rows, stats = run(
+            [flow("45.238.170.71", "8.8.8.8", 33333, 53)],
+            resolve=lambda keys: [])
+        self.assertEqual(as_dicts(rows)[0]["subscriber_ip"], "")
+        self.assertEqual(stats["nat_consulta_falhou"], 1)
 
     def test_outbound_pre_nat_and_dedicated(self):
         rows = as_dicts(run([flow("100.64.64.9", "8.8.8.8", 41000, 443, "tcp"),
