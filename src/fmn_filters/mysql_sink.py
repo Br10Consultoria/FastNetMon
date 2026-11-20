@@ -14,7 +14,19 @@ import sys
 from .parsers import parse_record, stream_records
 
 
-def connection_from_env(read_timeout=30):
+def _timeout_value(name, value, default, maximum=3600):
+    raw = value if value is not None else os.environ.get(name, str(default))
+    try:
+        seconds = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("%s precisa ser um inteiro em segundos" % name) from exc
+    if not 1 <= seconds <= maximum:
+        raise ValueError("%s precisa estar entre 1 e %d segundos" % (name, maximum))
+    return seconds
+
+
+def connection_from_env(read_timeout=None, write_timeout=None):
+    """Abre MariaDB com timeouts ajustaveis sem alterar variaveis globais do servidor."""
     try:
         import pymysql
     except ImportError as exc:
@@ -22,14 +34,32 @@ def connection_from_env(read_timeout=30):
     for name in ('ORBYMON_DB_HOST','ORBYMON_DB_NAME','ORBYMON_DB_USER','ORBYMON_DB_PASSWORD'):
         if not os.environ.get(name):
             raise ValueError('Variável ausente: ' + name)
+    connect_timeout = _timeout_value("ORBYMON_DB_CONNECT_TIMEOUT", None, 5, maximum=60)
+    read_timeout = _timeout_value("ORBYMON_DB_READ_TIMEOUT", read_timeout, 60)
+    write_timeout = _timeout_value("ORBYMON_DB_WRITE_TIMEOUT", write_timeout, 60)
     return pymysql.connect(host=os.environ['ORBYMON_DB_HOST'],
                            port=int(os.environ.get('ORBYMON_DB_PORT','3306')),
                            user=os.environ['ORBYMON_DB_USER'],
                            password=os.environ['ORBYMON_DB_PASSWORD'],
                            database=os.environ['ORBYMON_DB_NAME'],
                            charset='utf8mb4', autocommit=False,
-                           connect_timeout=5, read_timeout=read_timeout, write_timeout=30,
+                           connect_timeout=connect_timeout, read_timeout=read_timeout, write_timeout=write_timeout,
                            init_command="SET time_zone = '+00:00'")
+
+
+def is_connection_lost(exc):
+    """Reconhece somente erros PyMySQL tipicos de conexao perdida; SQL errors seguem sem retry."""
+    code = exc.args[0] if getattr(exc, "args", None) else None
+    return code in (2006, 2013, 2014, 2055)
+
+
+def reconnect(db, read_timeout=None):
+    """Fecha uma conexao possivelmente quebrada e abre outra; o chamador deve repetir a transacao."""
+    try:
+        db.close()
+    except Exception:
+        pass
+    return connection_from_env(read_timeout=read_timeout)
 
 
 def alert_to_row(alert: dict) -> tuple:
