@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 from fmn_filters import attack_analysis as aa
 
@@ -20,6 +21,18 @@ def csv_text(rows):
 
 def stats(rows, direction="in"):
     return aa.stats_of(aa.csv_rows(csv_text(rows)), direction)
+
+
+class NfdumpResolutionTests(unittest.TestCase):
+    def test_explicit_nfdump_override_wins(self):
+        self.assertEqual(aa.resolve_nfdump("/opt/nfdump/bin/nfdump"), "/opt/nfdump/bin/nfdump")
+
+    def test_prefers_local_build_when_no_override_is_set(self):
+        def exists(path):
+            return path == "/usr/local/bin/nfdump"
+        with mock.patch("fmn_filters.attack_analysis.os.path.isfile", side_effect=exists), \
+             mock.patch("fmn_filters.attack_analysis.os.access", return_value=True):
+            self.assertEqual(aa.resolve_nfdump(""), "/usr/local/bin/nfdump")
 
 
 class ClassifyTests(unittest.TestCase):
