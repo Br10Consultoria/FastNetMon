@@ -28,16 +28,7 @@ import subprocess
 import sys
 import time
 
-def resolve_nfdump(configured=None):
-    """Usa override explicito; sem override, prefere build local mais novo."""
-    configured = os.environ.get("ORBYMON_NFDUMP") if configured is None else configured
-    if configured:
-        return configured
-    for candidate in ("/usr/local/bin/nfdump", "/usr/bin/nfdump"):
-        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
-    return "/usr/bin/nfdump"
-
+from .flow_query import resolve_nfdump  # noqa: E402  (mesma escolha de binario)
 
 NFDUMP = resolve_nfdump()
 MAX_WINDOW_MIN = 5

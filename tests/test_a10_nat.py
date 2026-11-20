@@ -7,7 +7,8 @@ from unittest import mock
 
 from fmn_filters.a10_nat import (LOOKUP_LIMIT, ConfigWatcher, EventLog, LookupFailure, NatEvent, NatService, NatTable, StreamSplitter,
                                  _parse_time, handle_lookup, handle_stream, lookup_many,
-                                 parse_events, parse_message, replay_log, replay_rsyslog_spool)
+                                 parse_events, parse_message, replay_log, replay_rsyslog_spool,
+                                 restore_state)
 import gzip
 from fmn_filters.bidir_config import build_scopes, validate_config
 
@@ -407,3 +408,42 @@ class HeavyUserTests(unittest.TestCase):
         self.assertEqual((h[4], h[5]), (30, 1))
         self.assertEqual(h[7], 30.0)                         # 30 de 100 portas TCP do IP
         self.assertEqual(svc.public_rows(now=670.0, capacity=100), pub)
+
+
+class RestoreStateTests(unittest.TestCase):
+    """Reinicio do receptor: portas alocadas ha horas e ainda abertas precisam voltar para a tabela."""
+
+    def write(self, directory, rows, gz=False):
+        import gzip
+        from datetime import datetime, timezone
+        by_hour = {}
+        for ts, kind, inside, pub, port in rows:
+            h = datetime.fromtimestamp(ts, timezone.utc).strftime("%Y%m%d%H")
+            by_hour.setdefault(h, []).append("%.3f\t%s\ttcp\t%s\t40000\t%s\t%d\t%.3f\n" % (ts, kind, inside, pub, port, ts))
+        for h, lines in by_hour.items():
+            path = Path(directory) / ("nat-events-%s.tsv" % h)
+            if gz:
+                with gzip.open(str(path) + ".gz", "wt") as fh:
+                    fh.writelines(lines)
+            else:
+                path.write_text("".join(lines))
+
+    def test_long_lived_mapping_survives_restart_and_history_is_pruned(self):
+        import tempfile
+        now = 1_795_000_000.0
+        with tempfile.TemporaryDirectory() as d:
+            old = [(now - 7000, "a", "100.64.64.10", "45.238.170.70", 2000),          # 2 h atras, ainda aberta
+                   (now - 6900, "a", "100.64.64.11", "45.238.170.71", 3000),
+                   (now - 6800, "f", "100.64.64.11", "45.238.170.71", 3000)]          # fechada ha muito tempo
+            self.write(d, old, gz=True)                                               # horas antigas ja em .gz
+            self.write(d, [(now - 60, "a", "100.64.64.12", "45.238.170.72", 4000)])
+            table = NatTable(900, 120)
+            count = restore_state(table, d, now, hours=2.5)
+            self.assertEqual(count, 4)
+            self.assertEqual(table.lookup("45.238.170.70", 2000, "tcp", now), ("100.64.64.10", 40000))
+            self.assertEqual(table.lookup("45.238.170.72", 4000, "tcp", now), ("100.64.64.12", 40000))
+            self.assertEqual(table.sizes(), {"ativos": 2, "historico": 0})            # fechado antigo podado
+            short = NatTable(900, 120)
+            restore_state(short, d, now, hours=0.25)                                  # comportamento antigo
+            self.assertIsNone(short.lookup("45.238.170.70", 2000, "tcp", now))
+            self.assertEqual(table.health()["liberacao_sem_alocacao"], 0)

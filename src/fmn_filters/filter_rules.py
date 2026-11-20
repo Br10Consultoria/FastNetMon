@@ -9,6 +9,13 @@ Regra (orby_filter_rules.definition, JSON):
                           `window` dias anteriores (linha de base do proprio filtro; precisa de historico)
   logic: and|or         consecutive: minutos seguidos para abrir   resolve_after: minutos sem casar para encerrar
   report: {agg: dstip|srcip|dstport|srcport|proto|record, top}   notify: Telegram   retention_days: serie
+  per: total|dstip|srcip  -> "total" mede a soma de TODO o trafego que casa com o filtro (rede inteira);
+                             "dstip"/"srcip" mede o MAIOR destino/origem do minuto (um IP atacado / um IP atacando).
+                             Limites como "IP recebendo 500 Mbps" so fazem sentido com dstip/srcip.
+
+Interfaces de borda: com observation_ifindexes configurado (pagina Rede), regras de sentido "in" so contam fluxos
+que ENTRARAM por um uplink e regras "out" so os que SAIRAM por um uplink -- o mesmo criterio do rollup F4 e do
+detector bidirecional, para nao contar o mesmo pacote duas vezes (antes e depois do A10, BRAS etc.).
 
 Cada minuto avaliado vira uma amostra (grafico/media). Incidente: aberto -> resfriando -> resolvido.
 Uso (timer de 1 min): python -m fmn_filters.filter_rules --config /etc/orbymon/bidir.json
@@ -41,6 +48,9 @@ SEVERITIES = ("warning", "high", "critical")
 DIRECTIONS = ("in", "out", "any")
 CATCH_UP = timedelta(minutes=15)       # se o servico parou, nao reprocessa mais que isso
 SETTLE = 40                            # segundos apos o fim do minuto para o arquivo fechar
+PER = ("total", "dstip", "srcip")
+PER_LABEL = {"total": "soma do filtro", "dstip": "maior destino", "srcip": "maior origem"}
+ORDER_BY = {"mbps": "bytes", "bpp": "bytes", "pps": "packets", "flows": "flows"}
 
 
 class RuleError(ValueError):
@@ -98,7 +108,8 @@ def validate(name, expr, definition, severity="high", direction="in", table=None
            "consecutive": int(d.get("consecutive") or 1), "resolve_after": int(d.get("resolve_after") or 5),
            "report": {"agg": report.get("agg") if report.get("agg") in AGGS else "dstip",
                       "top": int(report.get("top") or 5)},
-           "notify": bool(d.get("notify", True)), "retention_days": int(d.get("retention_days") or 7)}
+           "notify": bool(d.get("notify", True)), "retention_days": int(d.get("retention_days") or 7),
+           "per": d.get("per") if d.get("per") in PER else "total"}
     if not 1 <= out["consecutive"] <= 30:
         raise RuleError("minutos seguidos entre 1 e 30")
     if not 1 <= out["resolve_after"] <= 240:
@@ -123,7 +134,20 @@ def describe(definition):
         else:
             parts.append("%s %s %s" % (unit, OPS[c["op"]], ("%g" % c["value"])))
     joiner = " E " if definition["logic"] == "and" else " OU "
-    return joiner.join(parts) + " · %d min seguido(s)" % definition["consecutive"]
+    per = definition.get("per", "total")
+    prefix = "" if per == "total" else "%s: " % PER_LABEL[per]
+    return prefix + joiner.join(parts) + " · %d min seguido(s)" % definition["consecutive"]
+
+
+def edge_filter(expanded, direction, cfg):
+    """Restringe o filtro as interfaces de borda (observation_ifindexes), como o rollup F4.
+    in: fluxo que ENTROU por um uplink; out: fluxo que SAIU por um uplink; any ou lista vazia: sem restricao."""
+    obs = (cfg or {}).get("observation_ifindexes") or {}
+    ifs = [int(x) for x in obs.get(direction) or ()] if direction in ("in", "out") else []
+    if not ifs:
+        return expanded
+    word = "in if" if direction == "in" else "out if"
+    return "(%s) and (%s)" % (expanded, " or ".join("%s %d" % (word, i) for i in sorted(set(ifs))))
 
 
 # ------------------------------------------------------------------ minutos e medicao
@@ -143,16 +167,53 @@ def minute_files(flow_dir, since: datetime, now: datetime):
     return {m: sorted(f) for m, f in sorted(out.items())}
 
 
-def measure(flow_dir, files, expanded, timeout=20):
-    out = fq._run(["-R", "%s/%s:%s" % (flow_dir, files[0], files[-1]), "-o", "csv", "-s", "proto/bytes",
-                   "-n", "0", expanded], timeout)
-    _, s = fq._csv_blocks(out)
-    b, p, f = fq._num(s, "bytes"), fq._num(s, "packets"), fq._num(s, "flows")
-    return {"bps": b * 8 / 60, "pps": p / 60, "flows": f, "bpp": (b / p) if p else 0.0}
+def measure(flow_dir, files, expanded, timeout=20, per="total", metric="mbps"):
+    """Medida do minuto. per=total: soma do filtro. per=dstip/srcip: o maior IP do minuto, ordenado pela
+    metrica da 1a condicao (bytes para Mbps, pacotes para pps, fluxos para fluxos/min); 'key' = esse IP."""
+    rng = ["-R", "%s/%s:%s" % (flow_dir, files[0], files[-1]), "-o", "csv"]
+    if per in ("dstip", "srcip"):
+        out = fq._run(rng + ["-s", "%s/%s" % (per, ORDER_BY.get(metric, "bytes")), "-n", "1", expanded], timeout)
+        rows, _ = fq._csv_blocks(out)
+        r = rows[0] if rows else {}
+        b, p, f = fq._num(r, "byt", "ibyt"), fq._num(r, "pkt", "ipkt"), fq._num(r, "fl")
+        key = (r.get("val") or "").strip()
+    else:
+        out = fq._run(rng + ["-s", "proto/bytes", "-n", "0", expanded], timeout)
+        _, s = fq._csv_blocks(out)
+        b, p, f = fq._num(s, "bytes"), fq._num(s, "packets"), fq._num(s, "flows")
+        key = ""
+    return {"bps": b * 8 / 60, "pps": p / 60, "flows": f, "bpp": (b / p) if p else 0.0, "key": key}
 
 
 def metric_value(sample, metric):
     return sample["bps"] / 1e6 if metric == "mbps" else sample[metric]
+
+
+def _reference(c, history, usual, minute):
+    """Media de referencia de uma condicao relativa (media recente ou habitual) ou None sem historico suficiente."""
+    if c["op"] in USUAL_OPS:
+        since = (minute - timedelta(days=c["window"]) - USUAL_SPAN) if minute else None
+        past = [metric_value(h, c["metric"]) for h in (usual or []) if since is None or h["t"] >= since]
+        if len(past) < 10 * max(1, (c["window"] + 1) // 2):      # ao menos metade dos dias com dados
+            return None
+    else:
+        past = [metric_value(h, c["metric"]) for h in history[-c["window"]:]]
+        if len(past) < max(2, c["window"] // 2):
+            return None                                           # sem historico suficiente: nao dispara
+    return sum(past) / len(past)
+
+
+def _bound(c, history, usual, minute):
+    """Valor da metrica que a condicao compara (limite fixo ou media x fator); None = nao avalia."""
+    if c["op"] in AVG_OPS or c["op"] in USUAL_OPS:
+        avg = _reference(c, history, usual, minute)
+        if avg is None:
+            return None
+        up = c["op"] in ("above_avg", "above_usual")
+        if up and avg <= 0:                  # media zero: aumento relativo indefinido (use tambem um limite fixo)
+            return None
+        return avg * (1 + c["value"] / 100) if up else avg * (1 - c["value"] / 100)
+    return c["value"]
 
 
 def check(definition, sample, history, usual=None, minute=None):
@@ -161,32 +222,38 @@ def check(definition, sample, history, usual=None, minute=None):
     results = []
     for c in definition["conditions"]:
         cur = metric_value(sample, c["metric"])
-        if c["op"] in USUAL_OPS:
-            since = (minute - timedelta(days=c["window"]) - USUAL_SPAN) if minute else None
-            past = [metric_value(h, c["metric"]) for h in (usual or []) if since is None or h["t"] >= since]
-            if len(past) < 10 * max(1, (c["window"] + 1) // 2):      # ao menos metade dos dias com dados
-                results.append(False)
-                continue
-            avg = sum(past) / len(past)
-            if c["op"] == "above_usual":
-                results.append(avg > 0 and cur > avg * (1 + c["value"] / 100))
-            else:
-                results.append(cur < avg * (1 - c["value"] / 100))
-            continue
-        if c["op"] in AVG_OPS:
-            past = [metric_value(h, c["metric"]) for h in history[-c["window"]:]]
-            if len(past) < max(2, c["window"] // 2):
-                results.append(False)                  # sem historico suficiente: nao dispara
-                continue
-            avg = sum(past) / len(past)
-            if c["op"] == "above_avg":           # media zero: aumento relativo indefinido (use tambem um limite fixo)
-                results.append(avg > 0 and cur > avg * (1 + c["value"] / 100))
-            else:
-                results.append(cur < avg * (1 - c["value"] / 100))
-        else:
-            v = c["value"]
-            results.append({"gt": cur > v, "ge": cur >= v, "lt": cur < v, "le": cur <= v}[c["op"]])
+        bound = _bound(c, history, usual, minute)
+        if bound is None:
+            results.append(False)
+        elif c["op"] in ("gt", "above_avg", "above_usual"):
+            results.append(cur > bound)
+        elif c["op"] == "ge":
+            results.append(cur >= bound)
+        elif c["op"] == "le":
+            results.append(cur <= bound)
+        else:                                # lt, below_avg, below_usual
+            results.append(cur < bound)
     return all(results) if definition["logic"] == "and" else any(results)
+
+
+def threshold(definition, history, usual=None, minute=None):
+    """Limite efetivo do minuto na metrica do grafico (a da 1a condicao), para desenhar a linha 'limite':
+    E -> o maior limite 'acima de' (todas precisam passar); OU -> o menor. None quando nenhuma condicao 'acima de'
+    nessa metrica tem historico suficiente (ex.: 'acima do habitual' sem dias anteriores)."""
+    metric = definition["conditions"][0]["metric"]
+    bounds = [_bound(c, history, usual, minute) for c in definition["conditions"]
+              if c["metric"] == metric and c["op"] in ("gt", "ge", "above_avg", "above_usual")]
+    if definition["logic"] == "and":
+        if not bounds or any(b is None for b in bounds):
+            return None
+        return max(bounds)
+    bounds = [b for b in bounds if b is not None]
+    return min(bounds) if bounds else None
+
+
+def to_unit(value, metric):
+    """Limite na unidade gravada nas amostras (Mbps -> bps)."""
+    return None if value is None else (value * 1e6 if metric == "mbps" else value)
 
 
 def top_report(flow_dir, files, expanded, agg, top, scopes=None, db=None, source="huawei", when=None):
@@ -232,21 +299,24 @@ def usual_days(definition):
     return max([c["window"] for c in definition["conditions"] if c["op"] in USUAL_OPS] or [0])
 
 
-def simulate(flow_dir, expr, definition, table, now, minutes=30, budget=40.0, usual_fn=None):
+def simulate(flow_dir, expr, definition, table, now, minutes=30, budget=40.0, usual_fn=None, direction="any",
+             cfg=None):
     """Mede o filtro nos ultimos `minutes` e mostra em quais minutos a regra dispararia (sem gravar nada).
     usual_fn(minuto, dias): amostras gravadas do mesmo horario (sem ela, o 'habitual' nao dispara)."""
     days = usual_days(definition)
-    expanded = fq.expand(expr, table)
+    expanded = edge_filter(fq.expand(expr, table), direction, cfg)
+    per, metric = definition.get("per", "total"), definition["conditions"][0]["metric"]
     t0 = time.monotonic()
     points, hist, streak = [], [], 0
     for minute, files in minute_files(flow_dir, now - timedelta(minutes=minutes), now).items():
         if time.monotonic() - t0 > budget:
             break
-        sample = measure(flow_dir, files, expanded)
+        sample = measure(flow_dir, files, expanded, per=per, metric=metric)
         usual = usual_fn(minute, days) if (days and usual_fn) else None
         matched = check(definition, sample, hist, usual, minute)
         streak = streak + 1 if matched else 0
-        points.append(dict(sample, t=minute, matched=matched, opens=streak == definition["consecutive"]))
+        points.append(dict(sample, t=minute, matched=matched, opens=streak == definition["consecutive"],
+                           limit=to_unit(threshold(definition, hist, usual, minute), metric)))
         hist.append(sample)
     return points
 
@@ -318,26 +388,50 @@ def attack_event(cur, rule, inc_id, when, sample, top, scopes):
                  json.dumps({"filtro": rule["expr"], "top": top}, ensure_ascii=False)))
 
 
-def evaluate_rule(db, rule, flow_dir, table, now, scopes=None, source="huawei", log=print):
+SAMPLE_SQL = """INSERT INTO orby_filter_rule_samples (rule_id,bucket_utc,bps,pps,flows,bpp,matched,threshold,top_key)
+ VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE bps=VALUES(bps),pps=VALUES(pps),flows=VALUES(flows),
+ bpp=VALUES(bpp),matched=VALUES(matched),threshold=VALUES(threshold),top_key=VALUES(top_key)"""
+SAMPLE_SQL_OLD = """INSERT INTO orby_filter_rule_samples (rule_id,bucket_utc,bps,pps,flows,bpp,matched)
+ VALUES (%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE bps=VALUES(bps),pps=VALUES(pps),flows=VALUES(flows),
+ bpp=VALUES(bpp),matched=VALUES(matched)"""
+SAMPLE_STATE = {"extra": True}         # colunas threshold/top_key (sql/filter_rules.sql); sem elas, grava o basico
+
+
+def save_sample(cur, rule_id, minute, sample, matched, limit):
+    row = (rule_id, minute, sample["bps"], sample["pps"], sample["flows"], sample["bpp"], int(matched))
+    if SAMPLE_STATE["extra"]:
+        try:
+            cur.execute("SAVEPOINT orby_sample")
+            cur.execute(SAMPLE_SQL, row + (limit, (sample.get("key") or "")[:64]))
+            cur.execute("RELEASE SAVEPOINT orby_sample")
+            return
+        except Exception as exc:
+            if "threshold" not in str(exc) and "top_key" not in str(exc):
+                raise
+            cur.execute("ROLLBACK TO SAVEPOINT orby_sample")
+            SAMPLE_STATE["extra"] = False      # rode scripts/setup-filter-rules.sh para criar as colunas
+    cur.execute(SAMPLE_SQL_OLD, row)
+
+
+def evaluate_rule(db, rule, flow_dir, table, now, scopes=None, source="huawei", log=print, cfg=None):
     """Processa os minutos pendentes de uma regra. Retorna lista de acoes (aberto/encerrado)."""
     cur = db.cursor()
     d = rule["definition"]
     state = load_state(cur, rule["id"])
     since = state["last_bucket"] + timedelta(minutes=1) if state["last_bucket"] else now - CATCH_UP
     since = max(since, now - CATCH_UP)
-    expanded = fq.expand(rule["expr"], table)
+    expanded = edge_filter(fq.expand(rule["expr"], table), rule.get("direction", "any"), cfg)
+    per, metric = d.get("per", "total"), d["conditions"][0]["metric"]
     minutes = minute_files(flow_dir, since, now)
     windows = [c["window"] for c in d["conditions"] if c["op"] in AVG_OPS] + [0]
     days = usual_days(d)
     actions = []
     for minute, files in minutes.items():
-        sample = measure(flow_dir, files, expanded)
+        sample = measure(flow_dir, files, expanded, per=per, metric=metric)
         hist = history(cur, rule["id"], minute, max(windows) + 1) if max(windows) else []
-        matched = check(d, sample, hist, usual_samples(cur, rule["id"], minute, days), minute)
-        cur.execute("""INSERT INTO orby_filter_rule_samples (rule_id,bucket_utc,bps,pps,flows,bpp,matched)
- VALUES (%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE bps=VALUES(bps),pps=VALUES(pps),flows=VALUES(flows),
- bpp=VALUES(bpp),matched=VALUES(matched)""", (rule["id"], minute, sample["bps"], sample["pps"], sample["flows"],
-                                                sample["bpp"], int(matched)))
+        usual = usual_samples(cur, rule["id"], minute, days)
+        matched = check(d, sample, hist, usual, minute)
+        save_sample(cur, rule["id"], minute, sample, matched, to_unit(threshold(d, hist, usual, minute), metric))
         state["streak"] = state["streak"] + 1 if matched else 0
         inc = open_incident(cur, rule["id"])
         if matched and inc:
@@ -505,7 +599,7 @@ def run(db, cfg, profile, flow_root, now=None, telegram=None, formatter=None, re
             log("tempo esgotado: regras restantes ficam para o proximo minuto")
             break
         try:
-            actions += evaluate_rule(db, rule, flow_dir, table, now, scopes, cfg["source"], log)
+            actions += evaluate_rule(db, rule, flow_dir, table, now, scopes, cfg["source"], log, cfg)
         except (fq.QueryError, ValueError) as exc:
             db.rollback()
             set_error(db, rule["id"], str(exc))
@@ -527,7 +621,8 @@ def test_all(db, cfg, profile, flow_root, minutes=60, now=None, budget=40.0, log
     for rule in load_rules(db.cursor(), only_enabled=False):
         d = rule["definition"]
         try:
-            pts = simulate(flow_dir, rule["expr"], d, table, now, minutes, budget)
+            pts = simulate(flow_dir, rule["expr"], d, table, now, minutes, budget, direction=rule["direction"],
+                           cfg=cfg)
         except (fq.QueryError, ValueError) as exc:
             out.append({"nome": rule["name"], "ligado": bool(rule["enabled"]), "erro": str(exc)[:160]})
             continue

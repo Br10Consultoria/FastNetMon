@@ -252,3 +252,17 @@ de serviço, pps, Mbps, IPs remotos, razão SYN, interfaces e detalhes (top remo
   contra um MariaDB real**; rode primeiro em homologação.
 - Não implementado (etapa 2 e seguintes): portal de consulta ao cliente, verificação em listas de reputação
   (blocklists), mitigação (RTBH/FlowSpec), painel Grafana F4.
+
+
+## Reinício do receptor NAT
+
+Ao iniciar, o receptor relê as últimas `ORBYMON_NAT_RESTORE_HOURS` horas (padrão 2) do log compacto
+`/var/log/orbymon/a10nat/nat-events-*.tsv[.gz]` para reconstruir as portas **ativas**. Antes só os últimos 15 min
+eram relidos e toda porta alocada antes disso e ainda aberta sumia da tabela: os fluxos dela ficavam sem assinante
+até o A10 liberar a porta. A releitura acontece depois de abrir a porta TCP (o A10 espera em vez de ser recusado) e
+leva ~1 min a cada 7–8 milhões de eventos. O reset de histórico apaga esses logs; aí a tabela recomeça vazia.
+
+A linha de minuto do journal mostra `consistencia={...}`: `liberacao_sem_alocacao` alto logo após reiniciar é
+normal; `realocacao_sem_liberacao` ou `assinante_mudou_de_ip` crescendo depois de horas no ar indicam eventos
+`PortFreed` perdidos — nesse caso `ativos` fica maior que o real. Compare `ativos` com o total de portas em uso
+do `show cgnv6 nat pool statistics` no A10 no mesmo instante.

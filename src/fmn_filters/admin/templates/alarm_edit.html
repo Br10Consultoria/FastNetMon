@@ -10,7 +10,9 @@
     <label>Nome <input name="name" value="{{ rule.name }}" maxlength="80" required></label>
     <label>Severidade <select name="severity">{% for s, l in (('warning','aviso'),('high','alta'),('critical','crítica')) %}<option value="{{ s }}" {{ 'selected' if rule.severity==s }}>{{ l }}</option>{% endfor %}</select></label>
     <label>Sentido <select name="direction">{% for s, l in (('in','recebido'),('out','originado'),('any','ambos')) %}<option value="{{ s }}" {{ 'selected' if rule.direction==s }}>{{ l }}</option>{% endfor %}</select>
-      <small>Só classifica o alarme; quem define o tráfego é o filtro.</small></label>
+      <small>Recebido conta só o que entrou por um uplink; originado, só o que saiu por um uplink (interfaces de borda da página Rede). Ambos: sem restrição.</small></label>
+    <label>Medir <select name="per">{% for k, l in (('dstip','o maior IP de destino (IP atacado)'),('srcip','o maior IP de origem (IP atacando)'),('total','a soma de todo o tráfego do filtro')) %}<option value="{{ k }}" {{ 'selected' if d.get('per', 'total')==k }}>{{ l }}</option>{% endfor %}</select>
+      <small>Limites por IP ("um IP recebendo 500 Mbps") só fazem sentido medindo o maior IP; a soma mede a rede inteira.</small></label>
   </div>
   <label>Filtro (sintaxe nfdump, com @rede, @src_pools…)
     <textarea name="expr" rows="2" class="mono">{{ rule.expr }}</textarea></label>

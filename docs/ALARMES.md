@@ -25,6 +25,25 @@ arquivos reais do nfcapd, sem gravar nada), ajuste os valores até casar só o q
 | Minutos seguidos | Quantos minutos casando antes de abrir o incidente (evita picos isolados). |
 | Encerrar após | Minutos sem casar até encerrar. Entre o último minuto que casou e o encerramento o incidente fica **resfriando**. |
 | Relatório | Top destinos, origens, portas, protocolos ou fluxos completos no momento da abertura. |
+| Medir | **o maior IP de destino** (IP atacado), **o maior IP de origem** (IP atacando) ou **a soma** de todo o tráfego do filtro. |
+| Sentido | Recebido conta só fluxos que **entraram** por um uplink; originado, só os que **saíram** por um uplink (interfaces de borda da página Rede, `observation_ifindexes`). Ambos: sem restrição. |
+
+### Soma do filtro × maior IP
+
+Até a versão anterior todo alarme media **a soma** do filtro. Com `@dst_rede and proto udp` isso é o UDP que
+entra na rede inteira (vários Gbps de QUIC, jogos, DNS...), então um limite de 500 Mbps ficava sempre ultrapassado e
+“IP recebendo acima do habitual” comparava o tráfego total da rede, não um IP. Agora o alarme pode medir o **maior
+destino** ou a **maior origem** do minuto (`nfdump -s dstip|srcip -n 1`, ordenado pela métrica da 1ª condição) e o
+limite vale por IP. Os modelos passam a medir o IP do próprio relatório (destino nos recebidos, origem nos
+originados); um alarme criado por você continua medindo a soma até você trocar.
+
+Ao trocar a medida, a média e o habitual recomeçam: os minutos gravados antes eram da soma.
+
+### Linha de limite no Grafana
+
+Cada minuto grava o **limite efetivo** (`orby_filter_rule_samples.threshold`) e o IP medido (`top_key`). Com
+condições relativas, o limite é a média (ou o habitual) × fator, e com E vale o maior entre ele e o piso fixo. Sem
+linha = ainda não há histórico para a média/habitual, e o alarme não dispara nesse minuto.
 
 “Acima da média” em **%**: 200 = três vezes a média. A média só vale com pelo menos metade da janela de
 histórico e nunca dispara sobre média zero. Combine sempre com um piso fixo (E), por exemplo

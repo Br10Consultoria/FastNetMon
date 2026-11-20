@@ -829,7 +829,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
             definition = {"logic": f.get("logic"), "conditions": conds, "consecutive": f.get("consecutive") or 1,
                           "resolve_after": f.get("resolve_after") or 5,
                           "report": {"agg": f.get("agg"), "top": f.get("top") or 5}, "notify": f.get("notify") == "1",
-                          "retention_days": f.get("retention_days") or 7}
+                          "retention_days": f.get("retention_days") or 7, "per": f.get("per") or "total"}
             form_rule = {"id": rid, "name": f.get("name", ""), "enabled": f.get("enabled") == "1",
                          "severity": f.get("severity", "high"), "direction": f.get("direction", "in"),
                          "expr": f.get("expr", ""), "definition": definition, "builtin": rule["builtin"] if rule else 0}
@@ -839,7 +839,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                                  "definition": {"logic": "and", "conditions": [{"metric": "mbps", "op": "gt", "value": 100}],
                                                 "consecutive": 2, "resolve_after": 5,
                                                 "report": {"agg": "dstip", "top": 5}, "notify": True,
-                                                "retention_days": 7}, "builtin": 0}
+                                                "retention_days": 7, "per": "dstip"}, "builtin": 0}
         action = f.get("action", "")
         simulation, chart, error = None, "", None
         if request.method == "POST":
@@ -869,7 +869,8 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                         minutes = min(120, max(5, int(f.get("test_minutes") or 30)))
                         usual_fn = (lambda m, days: store.filter_rule_usual(rid, m, days)) if rid else None
                         simulation = fr.simulate(config.p.flow_root / cfg["source"], expr, definition, table, now,
-                                                 minutes, usual_fn=usual_fn)
+                                                 minutes, usual_fn=usual_fn, direction=form_rule["direction"],
+                                                 cfg=cfg)
                         key = {"mbps": "bps"}.get(definition["conditions"][0]["metric"],
                                                   definition["conditions"][0]["metric"])
                         chart = fq.svg_series(simulation, key, marks=[p["matched"] for p in simulation])

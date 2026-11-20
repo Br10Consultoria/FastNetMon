@@ -29,6 +29,13 @@ COND = ("CONCAT(" + METRIC + ",' ',CASE " + C0 % "op" + " WHEN 'gt' THEN '>' WHE
 C1 = "JSON_VALUE(r.definition,'$.conditions[1].%s')"
 LIMIT = ("COALESCE(IF(%s IN ('gt','ge'),%s,NULL),IF(%s IN ('gt','ge') AND %s=%s,%s,NULL))"
          % (C0 % "op", C0 % "value", C1 % "op", C1 % "metric", C0 % "metric", C1 % "value"))
+# limite efetivo gravado pelo avaliador a cada minuto (fixo, media x fator ou habitual x fator); amostras antigas
+# (sem a coluna preenchida) so mostram o limite fixo quando o alarme nao tem condicao relativa.
+RELATIVE = "JSON_SEARCH(r.definition,'one','above_%%',NULL,'$.conditions[*].op') IS NOT NULL"
+EFFECTIVE = ("COALESCE(CASE " + C0 % "metric" + " WHEN 'mbps' THEN x.threshold/1000000 ELSE x.threshold END,"
+             "IF(" + RELATIVE + ",NULL," + LIMIT + "))")
+PER = ("CASE JSON_VALUE(r.definition,'$.per') WHEN 'dstip' THEN 'maior destino' WHEN 'srcip' THEN 'maior origem' "
+       "ELSE 'soma do filtro' END")
 # medida na unidade do proprio alarme (a da 1a condicao)
 MEASURE = ("CASE " + C0 % "metric" + " WHEN 'pps' THEN x.pps WHEN 'flows' THEN x.flows WHEN 'bpp' THEN x.bpp "
            "ELSE x.bps/1000000 END")
@@ -54,7 +61,9 @@ def build():
                   "CASE WHEN NOT r.enabled THEN '—' WHEN s.status='open' THEN 'INCIDENTE' WHEN s.status='cooling' "
                   "THEN 'resfriando' WHEN s.last_bucket IS NULL THEN 'aguardando' ELSE 'normal' END AS 'Situação',"
                   "CASE r.direction WHEN 'in' THEN 'recebido' WHEN 'out' THEN 'originado' ELSE 'ambos' END AS 'Sentido',"
-                  "r.severity AS 'Severidade',CONCAT(" + COND + ",' · ',JSON_VALUE(r.definition,'$.consecutive'),' min') AS 'Dispara quando',(SELECT MAX(i.started_at) FROM orby_filter_incidents i WHERE "
+                  "r.severity AS 'Severidade'," + PER + " AS 'Mede',(SELECT x.top_key FROM orby_filter_rule_samples x "
+                  "WHERE x.rule_id=r.id ORDER BY x.bucket_utc DESC LIMIT 1) AS 'IP medido (último minuto)',"
+                  "CONCAT(" + COND + ",' · ',JSON_VALUE(r.definition,'$.consecutive'),' min') AS 'Dispara quando',(SELECT MAX(i.started_at) FROM orby_filter_incidents i WHERE "
                   "i.rule_id=r.id) AS 'Último incidente (UTC)',s.last_bucket AS 'Último minuto (UTC)',"
                   "s.last_bps AS 'Taxa',"
                   "s.last_pps AS 'Pacotes/s',s.last_flows AS 'Fluxos/min',NULLIF(s.last_error,'') AS 'Erro',"
@@ -83,15 +92,17 @@ def build():
     unit_override(incidents, "Pico taxa", "bps")
     unit_override(incidents, "Pico pacotes/s", "pps")
     per_alarm = series(7, "${alarme:text}",
-                       "SELECT * FROM (SELECT $__timeGroupAlias(x.bucket_utc,'1m'),CONCAT('medido ('," + METRIC + ",')') "
+                       "SELECT * FROM (SELECT $__timeGroupAlias(x.bucket_utc,'1m'),CONCAT(" + PER + ",' ('," + METRIC + ",')') "
                        "AS metric," + MEASURE + " AS value FROM orby_filter_rule_samples x JOIN orby_filter_rules r ON "
                        "r.id=x.rule_id WHERE x.rule_id=${alarme} AND $__timeFilter(x.bucket_utc) UNION ALL SELECT "
-                       "$__timeGroupAlias(x.bucket_utc,'1m'),'limite',CAST(" + LIMIT + " AS DOUBLE) FROM "
+                       "$__timeGroupAlias(x.bucket_utc,'1m'),'limite',CAST(" + EFFECTIVE + " AS DOUBLE) FROM "
                        "orby_filter_rule_samples x JOIN orby_filter_rules r ON r.id=x.rule_id WHERE x.rule_id=${alarme} "
-                       "AND " + LIMIT + " IS NOT NULL AND $__timeFilter(x.bucket_utc)) u ORDER BY 1", 24, "short",
-                       "Um gráfico por alarme: o que ele mediu minuto a minuto (tráfego que casa com o filtro, normal ou "
-                       "não) e a linha do limite. Só vira incidente quando o medido passa do limite pelos minutos "
-                       "seguidos. Escolha os alarmes no filtro do topo.")
+                       "AND " + EFFECTIVE + " IS NOT NULL AND $__timeFilter(x.bucket_utc)) u ORDER BY 1", 24, "short",
+                       "Um gráfico por alarme: o que ele mediu minuto a minuto (o maior IP de destino/origem ou a soma do "
+                       "filtro, conforme 'Mede') e a linha do limite EFETIVO daquele minuto: o fixo, ou a média/habitual "
+                       "x fator quando o alarme é relativo (o maior dos dois quando as condições são E). Sem linha = "
+                       "ainda sem histórico para a média/habitual: o alarme não dispara nesses minutos. Só vira "
+                       "incidente quando o medido passa do limite pelos minutos seguidos.")
     per_alarm.update({"repeat": "alarme", "repeatDirection": "h", "maxPerRow": 3})
     per_alarm["gridPos"].update({"w": 8, "h": 7})
     per_alarm["options"]["legend"].update({"displayMode": "list", "placement": "bottom", "calcs": []})

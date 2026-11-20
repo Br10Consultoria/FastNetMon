@@ -24,7 +24,19 @@ import re
 import subprocess
 import time
 
-NFDUMP = os.environ.get("ORBYMON_NFDUMP", "/usr/bin/nfdump")
+def resolve_nfdump(configured=None):
+    """ORBYMON_NFDUMP explicito; sem ele, o build local corrigido (/usr/local/bin) antes do pacote da distro.
+    Alarmes, analise automatica e ingestao (PATH do systemd) passam a ler os arquivos com o mesmo binario."""
+    configured = os.environ.get("ORBYMON_NFDUMP") if configured is None else configured
+    if configured:
+        return configured
+    for candidate in ("/usr/local/bin/nfdump", "/usr/bin/nfdump"):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return "/usr/bin/nfdump"
+
+
+NFDUMP = resolve_nfdump()
 MAX_EXPR = 4000
 MAX_WINDOW = timedelta(hours=24)
 MAX_WINDOW_FLOWS = timedelta(hours=6)
@@ -320,9 +332,14 @@ def annotate(res, scopes=None, ifnames=None, geo=None, nat=None):
         except Exception:
             found = None
             res.notes.append("Assinante do CGNAT indisponível (receptor NAT do A10 não respondeu).")
+        failed = False
         for (row, col, *_), hit in zip(pending, found or []):
-            if hit:
+            if isinstance(hit, (list, tuple)) and hit:
                 row["_tags"][col] = row["_tags"].get(col, "") + " → assinante " + str(hit[0])
+            elif hit:                  # LookupFailure: falha de consulta, nao "sem assinante"
+                failed = True
+        if failed:
+            res.notes.append("Assinante do CGNAT parcial: parte da consulta ao receptor NAT do A10 falhou.")
     return res
 
 

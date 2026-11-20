@@ -260,6 +260,16 @@ class NatTable:
     def sizes(self):
         return {"ativos": len(self.active), "historico": sum(map(len, self.closed.values()))}
 
+    def health(self):
+        """Contadores de consistencia do log do A10 (desde o inicio):
+        liberacao_sem_alocacao: PortFreed de porta que a tabela nao conhecia (normal logo apos reiniciar; depois
+            de horas no ar, liberacoes perdidas/nao reconhecidas);
+        realocacao_sem_liberacao: PortAllocated numa porta que ainda estava ativa (o PortFreed anterior se perdeu);
+        assinante_mudou_de_ip: mapeamentos fechados porque o assinante passou a alocar em outro IP publico.
+        Os dois ultimos crescendo = eventos do A10 perdidos; 'ativos' fica maior que a realidade."""
+        return {"liberacao_sem_alocacao": self.orphan_frees, "realocacao_sem_liberacao": self.missed_frees,
+                "assinante_mudou_de_ip": self.moved_frees}
+
 
 class EventLog:
     """Log compacto em TSV por hora: ts, kind, proto, inside, in_port, public, pub_port, a10_ts."""
@@ -294,18 +304,21 @@ class EventLog:
 
 
 def replay_log(path, table: NatTable, since: float, max_bytes=512 * 1024 * 1024) -> int:
-    """Reconstroi o estado em memoria a partir do log compacto (cauda limitada)."""
+    """Reconstroi o estado em memoria a partir do log compacto (cauda limitada; .gz lido inteiro).
+    O historico de fechados e podado durante a leitura (memoria limitada a `retention` segundos de historico)."""
     path = Path(path)
     if not path.exists():
         return 0
     count = 0
-    with path.open("rb") as stream:
-        size = stream.seek(0, 2)
-        if size > max_bytes:
-            stream.seek(size - max_bytes)
-            stream.readline()
-        else:
-            stream.seek(0)
+    gz = path.suffix == ".gz"
+    with (gzip.open(path, "rb") if gz else path.open("rb")) as stream:
+        if not gz:
+            size = stream.seek(0, 2)
+            if size > max_bytes:
+                stream.seek(size - max_bytes)
+                stream.readline()
+            else:
+                stream.seek(0)
         for raw in stream:
             parts = raw.decode("utf-8", "replace").rstrip("\n").split("\t")
             if len(parts) != 8:
@@ -319,9 +332,38 @@ def replay_log(path, table: NatTable, since: float, max_bytes=512 * 1024 * 1024)
                                      protocol=parts[2], inside_ip=parts[3], inside_port=int(parts[4]),
                                      public_ip=parts[5], public_port=int(parts[6])))
                 count += 1
+                if count % 200000 == 0:
+                    table.prune(ts)
             except ValueError:
                 continue
     return count
+
+
+# ~8 us por evento: no volume do A10 do piloto (~63 mil eventos/min) 2 h de log levam ~1 min para reler.
+RESTORE_HOURS = float(os.environ.get("ORBYMON_NAT_RESTORE_HOURS", "2"))
+
+
+def restore_state(table: NatTable, log_dir, now: float, hours: float = RESTORE_HOURS) -> int:
+    """Reconstroi os mapeamentos ATIVOS a partir das ultimas `hours` horas de log (.tsv ou .tsv.gz).
+
+    Antes so os ultimos `retention` segundos (15 min) eram lidos: depois de um reinicio, toda porta alocada ha mais
+    de 15 min e ainda aberta (TCP longo, apps de mensagem, jogos) sumia da tabela, e os fluxos dela ficavam sem
+    assinante ate o A10 liberar e realocar a porta. Uma porta alocada antes da janela continua desconhecida."""
+    if not log_dir:
+        return 0
+    start = now - max(hours * 3600, table.retention)
+    restored = 0
+    hour = int(start // 3600) * 3600
+    while hour <= now:
+        stem = "nat-events-%s.tsv" % datetime.fromtimestamp(hour, timezone.utc).strftime("%Y%m%d%H")
+        for name in (stem, stem + ".gz"):
+            path = Path(log_dir) / name
+            if path.exists():
+                restored += replay_log(path, table, start)
+                break
+        hour += 3600
+    table.prune(now)
+    return restored
 
 
 class NatService:
@@ -635,7 +677,7 @@ class ConfigWatcher:
         return True
 
 
-async def serve(service: NatService, host, port, socket_path, *, use_db=True, watcher=None):
+async def serve(service: NatService, host, port, socket_path, *, use_db=True, watcher=None, restore=None):
     tcp = await asyncio.start_server(lambda r, w: handle_stream(service, r, w), host, port)
     Path(socket_path).parent.mkdir(parents=True, exist_ok=True)
     if os.path.exists(socket_path):
@@ -646,6 +688,10 @@ async def serve(service: NatService, host, port, socket_path, *, use_db=True, wa
     os.chmod(socket_path, 0o660)
     print("receptor NAT A10 em %s:%d, consulta em %s, fonte de tempo=%s" %
           (host, port, socket_path, service.time_source), flush=True)
+    if restore is not None:
+        # Depois de abrir a porta: o A10 conecta e espera (backlog TCP) em vez de ter a conexao recusada; os eventos
+        # novos so sao lidos depois do replay, na ordem certa (mais antigos primeiro).
+        restore()
     loop = asyncio.get_running_loop()
     last = time.time()
     try:
@@ -672,7 +718,8 @@ async def serve(service: NatService, host, port, socket_path, *, use_db=True, wa
                     except Exception as exc:
                         service.stats["falhas_portas_publicas"] += 1
                         print("ERRO gravando portas por IP publico: %s" % exc, file=sys.stderr, flush=True)
-                print("NAT estado=%s contadores=%s" % (service.table.sizes(), dict(service.stats)), flush=True)
+                print("NAT estado=%s contadores=%s consistencia=%s" % (service.table.sizes(), dict(service.stats),
+                                                                      service.table.health()), flush=True)
     finally:
         tcp.close()
         unix.close()
@@ -757,6 +804,9 @@ def main(argv=None):
                     help="use 'a10' somente depois de NTP confirmado no A10")
     ap.add_argument("--retention-seconds", type=int, default=900,
                     help="historico de mapeamentos fechados em memoria (~450 B cada)")
+    ap.add_argument("--restore-hours", type=float, default=RESTORE_HOURS,
+                    help="horas de log NAT relidas no inicio para reconstruir as portas ativas (padrao 2; "
+                         "ORBYMON_NAT_RESTORE_HOURS)")
     ap.add_argument("--no-db", action="store_true")
     ap.add_argument("--replay-rsyslog", type=Path,
                     help="reprocessa o spool NDJSON do rsyslog (ou .gz rotacionado) e imprime so contagens")
@@ -772,19 +822,17 @@ def main(argv=None):
         service = NatService(scopes, allowed_sources=cfg["a10_sources"] or args.allow or ["10.100.10.10"],
                              time_source=args.time_source, log_dir=args.log_dir,
                              retention_seconds=args.retention_seconds)
-        now = time.time()
-        restored = 0
-        for hour in (now - 3600, now):                    # hora anterior e hora atual
-            name = "nat-events-%s.tsv" % datetime.fromtimestamp(hour, timezone.utc).strftime("%Y%m%d%H")
-            restored += replay_log(Path(args.log_dir) / name, service.table,
-                                   now - args.retention_seconds)
-        print("estado restaurado do log: %d eventos" % restored, flush=True)
+        def restore():
+            t0 = time.time()
+            restored = restore_state(service.table, args.log_dir, t0, args.restore_hours)
+            print("estado restaurado do log: %d eventos das ultimas %g h em %.0f s, %s" %
+                  (restored, args.restore_hours, time.time() - t0, service.table.sizes()), flush=True)
         def reload():
             new_cfg = read_config(args.config)
             return build_scopes(new_cfg), new_cfg["a10_sources"]
         watcher = ConfigWatcher([args.config, cfg["cgnat_profile_path"]], reload)
         asyncio.run(serve(service, args.listen, args.port, cfg["nat_socket"], use_db=not args.no_db,
-                          watcher=watcher))
+                          watcher=watcher, restore=restore))
         return 0
     except KeyboardInterrupt:
         return 0

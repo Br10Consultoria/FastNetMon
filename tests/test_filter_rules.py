@@ -193,6 +193,20 @@ class LifecycleTests(unittest.TestCase):
         cur.execute("SELECT status FROM orby_filter_rule_state WHERE rule_id=%s", (rid,))
         self.assertEqual(cur.fetchone()[0], "cooling")
 
+    def test_per_ip_rule_saves_effective_limit_and_ip(self):
+        rid = self.rule("Maior destino", "@dst_rede", {"conditions": [{"metric": "mbps", "op": "gt", "value": 5}],
+                                                      "consecutive": 1, "report": {"agg": "dstip", "top": 3},
+                                                      "per": "dstip"})
+        self.minute(self.now - timedelta(minutes=3), FIXTURE)
+        actions, _ = self.run_at(self.now)
+        self.assertEqual([a[0] for a in actions], ["aberto"])
+        cur = self.db.cursor()
+        cur.execute("SELECT bps,threshold,top_key FROM orby_filter_rule_samples WHERE rule_id=%s", (rid,))
+        bps, limit, key = cur.fetchone()
+        self.assertEqual(key, "45.238.170.70")
+        self.assertEqual(limit, 5e6)
+        self.assertAlmostEqual(bps, 2 * 29400000 * 8 / 60)   # 2 arquivos de 30 s com o mesmo conteudo
+
     def test_disabled_rules_and_bad_filter(self):
         self.rule("Desligada", "@dst_rede", {"conditions": [{"metric": "mbps", "op": "gt", "value": 0}]}, enabled=0)
         bad = self.rule("Filtro ruim", "@dst_rede", {"conditions": [{"metric": "mbps", "op": "gt", "value": 0}]})
@@ -204,6 +218,77 @@ class LifecycleTests(unittest.TestCase):
         cur = self.db.cursor()
         cur.execute("SELECT last_error FROM orby_filter_rule_state WHERE rule_id=%s", (bad,))
         self.assertIn("incomplete IP", cur.fetchone()[0])
+
+
+class PerIpAndThresholdTests(unittest.TestCase):
+    def s(self, mbps=0, pps=0):
+        return {"bps": mbps * 1e6, "pps": pps, "flows": 0, "bpp": 0}
+
+    def test_per_defaults_and_description(self):
+        self.assertEqual(d()["per"], "total")
+        x = d(per="dstip")
+        self.assertEqual(x["per"], "dstip")
+        self.assertTrue(fr.describe(x).startswith("maior destino: Mbps > 5"))
+        self.assertEqual(d(per="qualquer")["per"], "total")
+
+    def test_threshold_is_what_check_compares(self):
+        fixed = d(conditions=[{"metric": "mbps", "op": "gt", "value": 500}])
+        self.assertEqual(fr.threshold(fixed, []), 500)
+        both = d(conditions=[{"metric": "mbps", "op": "above_avg", "value": 200, "window": 4},
+                             {"metric": "mbps", "op": "gt", "value": 500}])
+        hist = [self.s(mbps=1000)] * 4
+        self.assertEqual(fr.threshold(both, hist), 3000)                # E: o maior (3x a media de 1000)
+        self.assertTrue(fr.check(both, self.s(mbps=3001), hist))
+        self.assertFalse(fr.check(both, self.s(mbps=2999), hist))
+        self.assertIsNone(fr.threshold(both, []))                       # sem historico: nao dispara, sem linha
+        self.assertFalse(fr.check(both, self.s(mbps=99999), []))
+        either = dict(both, logic="or")
+        self.assertEqual(fr.threshold(either, hist), 500)               # OU: o menor
+        self.assertEqual(fr.threshold(either, []), 500)
+        usual = d(conditions=[{"metric": "mbps", "op": "above_usual", "value": 300, "window": 7},
+                              {"metric": "mbps", "op": "gt", "value": 500}])
+        self.assertIsNone(fr.threshold(usual, [], [], datetime(2026, 11, 20, 12)))
+        self.assertEqual(fr.to_unit(500, "mbps"), 500e6)
+        self.assertEqual(fr.to_unit(500, "pps"), 500)
+
+    def test_edge_filter_matches_f4(self):
+        self.assertEqual(fr.edge_filter("x", "in", CFG), "(x) and (in if 85 or in if 86 or in if 334 or in if 336 or "
+                                                          "in if 348 or in if 368 or in if 369)")
+        self.assertTrue(fr.edge_filter("x", "out", CFG).startswith("(x) and (out if 85 or"))
+        self.assertEqual(fr.edge_filter("x", "any", CFG), "x")
+        self.assertEqual(fr.edge_filter("x", "in", dict(CFG, observation_ifindexes={"in": [], "out": []})), "x")
+
+
+@unittest.skipUnless(os.path.exists(fq.NFDUMP), "nfdump nao instalado")
+class MeasureTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        shutil.copy(FIXTURE, self.dir / FIXTURE.name)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def test_total_vs_biggest_ip(self):
+        files = [FIXTURE.name]
+        total = fr.measure(self.dir, files, "proto udp")
+        top = fr.measure(self.dir, files, "proto udp", per="dstip", metric="mbps")
+        self.assertEqual(total["key"], "")
+        self.assertAlmostEqual(total["bps"], 29418000 * 8 / 60)
+        self.assertEqual(top["key"], "45.238.170.70")
+        self.assertAlmostEqual(top["bps"], 29400000 * 8 / 60)
+        by_pps = fr.measure(self.dir, files, "proto udp", per="dstip", metric="pps")
+        self.assertEqual(by_pps["key"], "45.238.170.70")
+        none = fr.measure(self.dir, files, "proto 250", per="srcip")
+        self.assertEqual((none["bps"], none["key"]), (0, ""))
+
+    def test_edge_filter_runs_in_nfdump(self):
+        files = [FIXTURE.name]
+        inbound = fr.measure(self.dir, files, fr.edge_filter("any", "in", CFG))
+        outbound = fr.measure(self.dir, files, fr.edge_filter("any", "out", CFG))
+        everything = fr.measure(self.dir, files, "any")
+        self.assertGreater(inbound["bps"], 0)
+        self.assertGreater(outbound["bps"], 0)
+        self.assertAlmostEqual(inbound["bps"] + outbound["bps"], everything["bps"])
 
 
 @unittest.skipUnless(os.path.exists(fq.NFDUMP), "nfdump nao instalado")
