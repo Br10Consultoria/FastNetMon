@@ -28,7 +28,18 @@ import subprocess
 import sys
 import time
 
-NFDUMP = os.environ.get("ORBYMON_NFDUMP", "/usr/bin/nfdump")
+def resolve_nfdump(configured=None):
+    """Usa override explicito; sem override, prefere build local mais novo."""
+    configured = os.environ.get("ORBYMON_NFDUMP") if configured is None else configured
+    if configured:
+        return configured
+    for candidate in ("/usr/local/bin/nfdump", "/usr/bin/nfdump"):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return "/usr/bin/nfdump"
+
+
+NFDUMP = resolve_nfdump()
 MAX_WINDOW_MIN = 5
 MAX_FLOWS = 400000
 TIMEOUT = 60
