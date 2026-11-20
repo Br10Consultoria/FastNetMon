@@ -17,7 +17,7 @@ from ipaddress import ip_address
 import sys
 import time
 
-from .a10_nat import lookup_many
+from .a10_nat import LookupFailure, lookup_many
 from .bidir_config import DEFAULT_CONFIG, build_scopes, keep_port_set, read_config
 from .ingest_nfcapd import ROOT, candidates, decode_file
 from .mysql_sink import connection_from_env
@@ -87,7 +87,11 @@ def _public(ip):
 
 
 def aggregate(records, source, scopes, cfg, resolve=None):
-    """Retorna (linhas, estatisticas). ``resolve(keys)`` -> lista de [ip_interno, porta]|None."""
+    """Retorna (linhas, estatisticas).
+
+    O resolvedor retorna [ip_interno, porta], None (consulta OK sem mapeamento)
+    ou LookupFailure (consulta indisponivel/incompleta).
+    """
     keep = keep_port_set(cfg)
     mult = float(cfg["counter_multiplier"])
     obs = cfg["observation_ifindexes"]
@@ -137,14 +141,24 @@ def aggregate(records, source, scopes, cfg, resolve=None):
         pending.append((event, direction, local_ip, scope, pool, local_port, remote, resolve_key))
     if wanted and resolve is not None:
         keys = [list(k) for k in wanted]
-        for key, found in zip(wanted, resolve(keys)):
-            wanted[key] = found[0] if found else None
+        try:
+            results = resolve(keys)
+        except (OSError, ValueError) as exc:
+            results = [LookupFailure("%s: %s" % (type(exc).__name__, str(exc)[:120]))] * len(keys)
+        for index, key in enumerate(wanted):
+            found = results[index] if index < len(results) else LookupFailure("resposta NAT incompleta")
+            wanted[key] = found if isinstance(found, LookupFailure) else (found[0] if found else None)
     groups = {}
     for event, direction, local_ip, scope, pool, local_port, remote, resolve_key in pending:
         if scope == SCOPE_POOL:
-            subscriber = wanted.get(resolve_key) if resolve_key else None
-            stats["nat_resolvido" if subscriber else "nat_nao_resolvido"] += 1
-            subscriber = subscriber or ""
+            resolved = wanted.get(resolve_key) if resolve_key else None
+            if isinstance(resolved, LookupFailure):
+                # Falha de transporte nao pode ser contabilizada como "mapeamento inexistente".
+                stats["nat_consulta_falhou"] += 1
+                subscriber = ""
+            else:
+                subscriber = resolved or ""
+                stats["nat_resolvido" if subscriber else "nat_nao_resolvido"] += 1
         else:
             subscriber = local_ip
         bucket = datetime.fromtimestamp(event.end, timezone.utc).replace(
@@ -171,13 +185,16 @@ def make_resolver(cfg):
 
     def resolve(keys):
         try:
-            return lookup_many(cfg["nat_socket"], keys)
+            results = lookup_many(cfg["nat_socket"], keys)
         except (OSError, ValueError) as exc:
-            if not state["warned"]:
-                print("AVISO: consulta NAT indisponivel (%s); IPs de pool ficam nao resolvidos" % exc,
-                      file=sys.stderr, flush=True)
-                state["warned"] = True
-            return [None] * len(keys)
+            results = [LookupFailure("%s: %s" % (type(exc).__name__, str(exc)[:120]))] * len(keys)
+        failure = next((item for item in results if isinstance(item, LookupFailure)), None)
+        if failure is not None and not state["warned"]:
+            print("AVISO: consulta NAT indisponivel/incompleta (%s); lote preservado como falha de consulta, "
+                  "nao como ausencia de mapeamento" % failure.reason,
+                  file=sys.stderr, flush=True)
+            state["warned"] = True
+        return results
     return resolve
 
 
@@ -211,7 +228,7 @@ def save_file(db, source, path, st, rows, stats):
 (source,file_name,file_size,file_mtime_ns,flow_count,nat_resolved,nat_unresolved)
 VALUES (%s,%s,%s,%s,%s,%s,%s)""", (source, path.name, st.st_size, st.st_mtime_ns,
                                    stats.get("fluxos", 0), stats.get("nat_resolvido", 0),
-                                   stats.get("nat_nao_resolvido", 0)))
+                                   stats.get("nat_nao_resolvido", 0) + stats.get("nat_consulta_falhou", 0)))
         if not cur.rowcount:
             db.rollback()
             return False
