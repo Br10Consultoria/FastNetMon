@@ -337,14 +337,16 @@ def prune(db, days, batch=5000):
                 try:
                     cur.execute("DELETE FROM " + table + " WHERE bucket_utc < UTC_TIMESTAMP() - INTERVAL %s DAY "
                                 "LIMIT %s", (keep, batch))
-                except Exception:
+                except Exception as exc:
+                    if is_connection_lost(exc):
+                        raise
                     pass
         cur.execute("DELETE FROM orby_flow_minute WHERE bucket_utc < "
                     "UTC_TIMESTAMP() - INTERVAL %s DAY LIMIT %s", (days, batch))
         cur.execute("DELETE FROM orby_nat_user_minute WHERE bucket_utc < "
-                    "UTC_TIMESTAMP() - INTERVAL %s DAY LIMIT 50000", (days,))
+                    "UTC_TIMESTAMP() - INTERVAL %s DAY LIMIT %s", (days, batch))
         cur.execute("DELETE FROM orby_flow_ingested_files WHERE ingested_at < "
-                    "UTC_TIMESTAMP() - INTERVAL %s DAY LIMIT 50000", (days,))
+                    "UTC_TIMESTAMP() - INTERVAL %s DAY LIMIT %s", (days, batch))
     db.commit()
 
 
