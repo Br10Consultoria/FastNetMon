@@ -23,7 +23,7 @@ CONFIG_KEYS = frozenset({
     "settle_minutes", "cooldown_minutes", "max_query_rows", "retention_days",
     "rules", "nat_rules"})
 OPTIONAL_CONFIG_KEYS = frozenset({"ipv6_protected_cidrs", "provider_name", "asns", "a10_sources",
-                                  "dynamic_thresholds"})
+                                  "dynamic_thresholds", "strict_edge_direction"})
 RULE_KEYS = frozenset({"name", "enabled", "severity", "direction", "protocols",
                        "local_ports", "remote_ports", "split_by",
                        "consecutive_minutes", "limits"})
@@ -153,6 +153,12 @@ def validate_config(obj):
         raise ValueError("observation_ifindexes precisa de in e out")
     _int_list(obs["in"], "observation_ifindexes.in")
     _int_list(obs["out"], "observation_ifindexes.out")
+    obj.setdefault("strict_edge_direction", False)
+    if type(obj["strict_edge_direction"]) is not bool:
+        raise ValueError("strict_edge_direction precisa ser booleano")
+    if obj["strict_edge_direction"] and (obj["source"] != "huawei"
+            or not obs["in"] or not obs["out"] or 0 in obs["in"] or 0 in obs["out"]):
+        raise ValueError("strict_edge_direction exige Huawei e ifIndexes positivos nos dois sentidos")
     ports = obj["keep_ports"]
     if not isinstance(ports, dict) or set(ports) != {"below", "extra"}:
         raise ValueError("keep_ports precisa de below e extra")

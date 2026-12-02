@@ -15,6 +15,7 @@ from fmn_filters import clickhouse as ch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "grafana"))
 import clickhouse_sql as cs  # noqa: E402
+import build_asn_groups as ag  # noqa: E402
 
 try:
     from chdb import session as chs
@@ -52,6 +53,23 @@ class ConvertTests(unittest.TestCase):
         self.assertIn("arrayExists(r -> IPv4StringToNumOrDefault(src_ip)", out)
         with self.assertRaises(ValueError):
             cs.convert_sql("SELECT DATE_FORMAT(x) FROM t WHERE INET_ATON(a.b + 1)")
+
+    def test_asn_generated_files_match(self):
+        for ch_enabled, folder in ((False, "dashboards"), (True, "dashboards-clickhouse")):
+            generated = json.loads((ROOT / "grafana" / folder / "orbyflow-grupos-asn.json").read_text())
+            self.assertEqual(ag.build(ch_enabled), generated)
+            cfg = {"source": "huawei", "observation_ifindexes": {"in": [10], "out": [20]},
+                   "strict_edge_direction": True, "ipv6_protected_cidrs": ["2804:4fa8::/32"]}
+            scoped = ag.build(ch_enabled, cfg)
+            sql = scoped["panels"][0]["targets"][0]["rawSql"]
+            self.assertIn("p.input_if IN (10)", sql)
+            self.assertIn("p.output_if IN (20)", sql)
+            self.assertIn("p.netflow_direction=0", sql)
+            self.assertIn("p.netflow_direction=1", sql)
+            self.assertIn("*8/60", sql)
+            self.assertNotIn("$__interval_s", sql)
+            self.assertIn("CASE WHEN '${lado}'='src' THEN p.dst_ip ELSE p.src_ip END", sql)
+            self.assertIn("isIPAddressInRange" if ch_enabled else "INET6_ATON", sql)
 
     def test_generated_files_match(self):
         for name in cs.DASHBOARDS:
@@ -134,6 +152,15 @@ class RunTests(unittest.TestCase):
         others = {int(r["ASN"]) for r in out["Maiores ASNs fora dos grupos ('Outros')"]}
         self.assertNotIn(262687, others)                            # o nosso lado nunca e "remoto"
         self.assertNotIn(15169, others)
+
+    def test_asn_scoped_queries_run_with_ipv6_and_strict_edge(self):
+        cfg = {"source": "huawei", "observation_ifindexes": {"in": [10], "out": [10]},
+               "strict_edge_direction": True, "ipv6_protected_cidrs": ["2804:4fa8::/32"]}
+        for side in ("src", "dst"):
+            for p in ag.build(True, cfg)["panels"]:
+                sql = expand(p["targets"][0]["rawSql"].replace("${lado}", side))
+                res = json.loads(str(self.s.query(sql + " SETTINGS join_use_nulls=1 FORMAT JSON")))
+                self.assertIn("data", res)
 
     def test_pool_and_interface_names_resolved(self):
         dash = json.loads((ROOT / "grafana" / "dashboards-clickhouse" / "orbyflow-cgnat.json").read_text())
