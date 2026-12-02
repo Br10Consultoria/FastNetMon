@@ -33,8 +33,10 @@ class CSVCompatibilityTests(unittest.TestCase):
         raw = ("ts,te,td,pr,val,fl,flP,pkt,pktP,byt,bytP,pps,bps,bpp\n"
                "2026-11-01 13:54:29,2026-11-01 13:54:32,3.000,UDP,17,57,63.3,21150,99.5,29418000,100.0,7050,78448000,1390\n"
                "2026-11-01 13:54:29,2026-11-01 13:54:32,3.000,TCP,6,33,36.7,99,0.5,5940,0.0,33,15840,60\n")
-        self.assertEqual(fq.protocol_summary(raw), {"flows": "90", "bytes": "29423940", "packets": "21249"})
-        self.assertEqual(fq.protocol_summary(raw.splitlines()[0]), {"flows": "0", "bytes": "0", "packets": "0"})
+        self.assertEqual(fq.protocol_summary(raw), {"flows": "90", "bytes": "29423940", "packets": "21249",
+                                                     "avg_bps": "78463840", "avg_pps": "7083", "avg_bpp": "1384"})
+        self.assertEqual(fq.protocol_summary(raw.splitlines()[0]), {"flows": "0", "bytes": "0", "packets": "0",
+                                                                    "avg_bps": "0", "avg_pps": "0", "avg_bpp": "0"})
         with self.assertRaises(fq.QueryError):
             fq.protocol_summary("unexpected,format\n1,2\n")
 

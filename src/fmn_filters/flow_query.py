@@ -228,6 +228,17 @@ def protocol_summary(text):
         header = text.strip().splitlines()
         if header and header[0].strip() != "No matching flows" and not {"fl", "byt", "pkt"}.issubset(header[0].split(",")):
             raise QueryError("formato de resumo CSV do nfdump desconhecido")
+    # O CSV de estatisticas mostra ts/te com resolucao de segundos. A taxa
+    # media segue a janela observada (aproximada), nao a soma de taxas por proto.
+    try:
+        duration = (max(datetime.fromisoformat(r["te"]) for r in rows) -
+                    min(datetime.fromisoformat(r["ts"]) for r in rows)).total_seconds() if rows else 0
+        duration = max(duration, max((_num(r, "td") for r in rows), default=0))
+    except (KeyError, ValueError, TypeError) as exc:
+        raise QueryError("intervalo do resumo CSV do nfdump inválido") from exc
+    totals["avg_bps"] = int(totals["bytes"] * 8 / duration) if duration > 0 else 0
+    totals["avg_pps"] = int(totals["packets"] / duration) if duration > 0 else 0
+    totals["avg_bpp"] = totals["bytes"] // totals["packets"] if totals["packets"] else 0
     return {key: str(value) for key, value in totals.items()}
 
 
