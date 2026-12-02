@@ -28,6 +28,31 @@ def flow_dir(tmp):
     return d
 
 
+class CSVCompatibilityTests(unittest.TestCase):
+    def test_new_protocol_summary(self):
+        raw = ("ts,te,td,pr,val,fl,flP,pkt,pktP,byt,bytP,pps,bps,bpp\n"
+               "2026-11-01 13:54:29,2026-11-01 13:54:32,3.000,UDP,17,57,63.3,21150,99.5,29418000,100.0,7050,78448000,1390\n"
+               "2026-11-01 13:54:29,2026-11-01 13:54:32,3.000,TCP,6,33,36.7,99,0.5,5940,0.0,33,15840,60\n")
+        self.assertEqual(fq.protocol_summary(raw), {"flows": "90", "bytes": "29423940", "packets": "21249"})
+        self.assertEqual(fq.protocol_summary(raw.splitlines()[0]), {"flows": "0", "bytes": "0", "packets": "0"})
+        with self.assertRaises(fq.QueryError):
+            fq.protocol_summary("unexpected,format\n1,2\n")
+
+    def test_legacy_summary(self):
+        raw = "Summary\nflows,bytes,packets,avg_bps,avg_pps,avg_bpp\n90,29423940,21249,78463840,7083,1384\n"
+        self.assertEqual(fq.protocol_summary(raw)["bytes"], "29423940")
+
+    def test_new_record_fields(self):
+        raw = ("firstSeen,lastSeen,duration,srcAddr,dstAddr,srcPort,dstPort,proto,flags,srcTos,inPackets,inBytes,input,output,srcAS,dstAS\n"
+               "2026-11-01 13:54:29.000,2026-11-01 13:54:30.000,1.000,203.0.113.159,45.238.170.70,11089,0,17,........,0,500,700000,334,0,64512,15169\n")
+        rows, summary = fq._csv_blocks(raw)
+        self.assertEqual(rows[0]["in"], "334")
+        self.assertEqual(rows[0]["ibyt"], "700000")
+        self.assertEqual(rows[0]["sa"], "203.0.113.159")
+        self.assertEqual(fq.proto_name(rows[0]["pr"]), "udp")
+        self.assertFalse(summary)
+
+
 class ExpandTests(unittest.TestCase):
     def setUp(self):
         self.t = fq.macros(CFG, PROFILE)

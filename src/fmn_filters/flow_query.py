@@ -16,6 +16,7 @@ import csv
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import fcntl
+from functools import lru_cache
 import io
 from ipaddress import ip_address
 import os
@@ -23,6 +24,8 @@ from pathlib import Path
 import re
 import subprocess
 import time
+
+from .protocols import proto_name
 
 def resolve_nfdump(configured=None):
     """ORBYMON_NFDUMP explicito; sem ele, o build local corrigido (/usr/local/bin) antes do pacote da distro.
@@ -161,6 +164,32 @@ def _run(args, timeout):
     return cp.stdout
 
 
+# nfdump >= 1.7.5: CSV configuravel, sem rodape Summary. Solicitar todos
+# os campos necessarios (o CSV padrao novo omite interfaces, flags e ASNs).
+_RECORD_CSV = "csv:%ts,%te,%td,%sa,%da,%sp,%dp,%pr,%flg,%stos,%ipkt,%ibyt,%in,%out,%sas,%das"
+_RECORD_ALIASES = {
+    "firstSeen": "ts", "lastSeen": "te", "duration": "td",
+    "srcAddr": "sa", "dstAddr": "da", "srcPort": "sp", "dstPort": "dp",
+    "proto": "pr", "flags": "flg", "srcTos": "stos", "tos": "stos",
+    "packets": "ipkt", "inPackets": "ipkt", "bytes": "ibyt", "inBytes": "ibyt",
+    "input": "in", "output": "out", "srcAS": "sas", "dstAS": "das",
+}
+
+
+@lru_cache(maxsize=8)
+def _modern_csv(binary):
+    # Cache por binario: nao executar -V a cada regra/minuto.
+    version = _run(["-V"], 5)
+    m = re.search(r"Version:\s*(\d+)\.(\d+)\.(\d+)", version)
+    if not m:
+        raise QueryError("não foi possível identificar a versão do nfdump")
+    return tuple(map(int, m.groups())) >= (1, 7, 5)
+
+
+def record_output():
+    return _RECORD_CSV if _modern_csv(NFDUMP) else "csv"
+
+
 def _csv_blocks(text):
     """Separa a saida CSV do nfdump em (linhas_de_dados, resumo)."""
     data, summary = [], {}
@@ -173,7 +202,37 @@ def _csv_blocks(text):
         lines = lines[:i]
     if lines:
         data = list(csv.DictReader(io.StringIO("\n".join(lines))))
+        if "firstSeen" in lines[0].split(","):
+            data = [{_RECORD_ALIASES.get(k, k): v for k, v in row.items()} for row in data]
     return data, summary
+
+
+def protocol_summary(text):
+    """Total exato de uma consulta -s proto/bytes -n 0 (todos os protocolos).
+    Nunca somar um top N de IPs: o total seria parcial ou duplicado.
+    """
+    rows, summary = _csv_blocks(text)
+    if summary:
+        return summary
+    totals = {"flows": 0, "bytes": 0, "packets": 0}
+    for row in rows:
+        try:
+            for key, column in (("flows", "fl"), ("bytes", "byt"), ("packets", "pkt")):
+                value = int(row[column])
+                if value < 0:
+                    raise ValueError("contador negativo")
+                totals[key] += value
+        except (KeyError, TypeError, ValueError) as exc:
+            raise QueryError("resumo CSV do nfdump inválido") from exc
+    if not rows:
+        header = text.strip().splitlines()
+        if header and header[0].strip() != "No matching flows" and not {"fl", "byt", "pkt"}.issubset(header[0].split(",")):
+            raise QueryError("formato de resumo CSV do nfdump desconhecido")
+    return {key: str(value) for key, value in totals.items()}
+
+
+def total_summary(rng, expanded, timeout):
+    return protocol_summary(_run(rng + ["-o", "csv", "-s", "proto/bytes", "-n", "0", expanded], timeout))
 
 
 def _num(row, *keys):
@@ -223,7 +282,7 @@ def run(expr, start, end, mode, order, limit, flow_dir, table, lock_path=None, b
             # top N por -s record (com -A no modo pares). Nao usar -c: no nfdump ele limita os fluxos LIDOS,
             # nao os mostrados (o resultado seria "os primeiros N", nao "os maiores N").
             agg = ["-A", "srcip,dstip"] if mode == "pair" else []
-            out = _run(rng + agg + ["-o", "csv", "-s", "record/%s" % order, "-n", str(limit), expanded], left())
+            out = _run(rng + agg + ["-o", record_output(), "-s", "record/%s" % order, "-n", str(limit), expanded], left())
             rows, res.summary = _csv_blocks(out)
             if mode == "pair":
                 res.columns = ["Origem", "Destino", "Pacotes", "Bytes", "bytes/pacote", "Início", "Fim"]
@@ -235,7 +294,7 @@ def run(expr, start, end, mode, order, limit, flow_dir, table, lock_path=None, b
                 pk, by = _num(r, "ipkt"), _num(r, "ibyt")
                 row = {"Início": r.get("ts", "").split(".")[0], "Fim": r.get("te", "").split(".")[0],
                        "Duração (s)": _num(r, "td"), "Origem": r.get("sa", ""), "Porta orig.": r.get("sp", ""),
-                       "Destino": r.get("da", ""), "Porta dest.": r.get("dp", ""), "Proto": r.get("pr", "").lower(),
+                       "Destino": r.get("da", ""), "Porta dest.": r.get("dp", ""), "Proto": proto_name(r.get("pr", "")),
                        "Flags": r.get("flg", "").replace(".", ""), "ToS": r.get("stos", ""), "Pacotes": pk,
                        "Bytes": by, "bytes/pacote": round(by / pk) if pk else 0, "Entrada": r.get("in", ""),
                        "Saída": r.get("out", ""), "AS orig.": r.get("sas", ""), "AS dest.": r.get("das", "")}
@@ -252,6 +311,8 @@ def run(expr, start, end, mode, order, limit, flow_dir, table, lock_path=None, b
                                  "% pacotes": _num(r, "pktP", "ipktP"), "Bytes": _num(r, "byt", "ibyt"),
                                  "% bytes": _num(r, "bytP", "ibytP"), "pps": _num(r, "pps", "ipps"),
                                  "bps": _num(r, "bps", "ibps"), "bytes/pacote": _num(r, "bpp", "ibpp")})
+        if not res.summary:
+            res.summary = total_summary(rng, expanded, left())
         # serie temporal: total do filtro em ate SERIES_POINTS fatias
         for part in chunks(files, SERIES_POINTS):
             if left() < 3:
@@ -259,7 +320,7 @@ def run(expr, start, end, mode, order, limit, flow_dir, table, lock_path=None, b
                 break
             out = _run(["-R", "%s/%s:%s" % (flow_dir, part[0], part[-1]), "-o", "csv", "-s", "proto/bytes",
                         "-n", "0", expanded], left())
-            _, summ = _csv_blocks(out)
+            summ = protocol_summary(out)
             p0 = (flow_dir / part[0]).stat().st_mtime - 30
             p1 = (flow_dir / part[-1]).stat().st_mtime
             secs = max(30.0, p1 - p0)

@@ -179,7 +179,7 @@ def measure(flow_dir, files, expanded, timeout=20, per="total", metric="mbps"):
         key = (r.get("val") or "").strip()
     else:
         out = fq._run(rng + ["-s", "proto/bytes", "-n", "0", expanded], timeout)
-        _, s = fq._csv_blocks(out)
+        s = fq.protocol_summary(out)
         b, p, f = fq._num(s, "bytes"), fq._num(s, "packets"), fq._num(s, "flows")
         key = ""
     return {"bps": b * 8 / 60, "pps": p / 60, "flows": f, "bpp": (b / p) if p else 0.0, "key": key}
@@ -258,14 +258,15 @@ def to_unit(value, metric):
 
 def top_report(flow_dir, files, expanded, agg, top, scopes=None, db=None, source="huawei", when=None):
     stat = fq.MODES[agg][1]
-    out = fq._run(["-R", "%s/%s:%s" % (flow_dir, files[0], files[-1]), "-o", "csv", "-s", "%s/bytes" % stat,
+    output = fq.record_output() if agg == "record" else "csv"
+    out = fq._run(["-R", "%s/%s:%s" % (flow_dir, files[0], files[-1]), "-o", output, "-s", "%s/bytes" % stat,
                    "-n", str(top), expanded], 20)
     rows, _ = fq._csv_blocks(out)
     items = []
     for r in rows[:top]:
         if agg == "record":
             label = "%s:%s → %s:%s %s" % (r.get("sa", ""), r.get("sp", ""), r.get("da", ""), r.get("dp", ""),
-                                         r.get("pr", "").lower())
+                                         fq.proto_name(r.get("pr", "")))
             ip = r.get("da", "")
             b = fq._num(r, "ibyt")
             p = fq._num(r, "ipkt")
