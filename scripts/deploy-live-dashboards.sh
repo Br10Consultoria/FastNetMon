@@ -57,8 +57,18 @@ PY
 fi
 # com o ClickHouse configurado (setup-clickhouse.sh), os dashboards de trafego leem dele
 CH_DS=/etc/grafana/provisioning/datasources/orbyflow-clickhouse.yaml
+# Renderiza o escopo local do dashboard ASN/CDN sem alterar os JSONs do repositorio.
+TMP_DASH=$(mktemp -d)
+trap 'rm -rf "$TMP_DASH"' EXIT
+if [[ -s /etc/orbymon/bidir.json ]]; then
+  CH_ARGS=()
+  [[ ! -f "$CH_DS" ]] || CH_ARGS+=(--clickhouse)
+  python3 "$BASE/grafana/build_asn_groups.py" --config /etc/orbymon/bidir.json \
+    --output "$TMP_DASH/orbyflow-grupos-asn.json" "${CH_ARGS[@]}"
+fi
 src_of() {
-  if [[ -f "$CH_DS" && -f "$BASE/grafana/dashboards-clickhouse/$1" ]]; then echo "$BASE/grafana/dashboards-clickhouse/$1"
+  if [[ "$1" == orbyflow-grupos-asn.json && -f "$TMP_DASH/$1" ]]; then echo "$TMP_DASH/$1"
+  elif [[ -f "$CH_DS" && -f "$BASE/grafana/dashboards-clickhouse/$1" ]]; then echo "$BASE/grafana/dashboards-clickhouse/$1"
   else echo "$BASE/grafana/dashboards/$1"; fi
 }
 for name in $DASHBOARDS; do

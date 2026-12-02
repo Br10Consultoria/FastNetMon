@@ -84,7 +84,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "orbyflow-clickhouse"
       },
-      "description": "Taxa de cada grupo ao longo do tempo (só os grupos cadastrados; o resto fica em 'Outros' na tabela). Recebido = download dos clientes.",
+      "description": "Taxa estimada por minuto (só grupos cadastrados; demais em Outros). Somente conversas entre redes locais cadastradas e remotas. Usa os ifIndexes configurados no F4.",
       "gridPos": {
         "x": 0,
         "y": 0,
@@ -99,7 +99,7 @@
             "uid": "orbyflow-clickhouse"
           },
           "editorType": "sql",
-          "rawSql": "SELECT toStartOfInterval(p.bucket_utc, INTERVAL $__interval_s second) AS time,coalesce(nullIf(arrayFirst(r -> IPv4StringToNumOrDefault(p.${lado}_ip) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end, name)) FROM orby_net_prefixes WHERE kind='group')).3, ''), nullIf(g.name, ''), 'Outros') AS metric,SUM(p.total_bytes)*8/$__interval_s AS value FROM orby_ip_pairs_minute p LEFT JOIN orby_asn_group_members g ON g.asn = p.${lado}_asn WHERE p.source='huawei' AND $__timeFilter(p.bucket_utc) AND NOT arrayExists(r -> IPv4StringToNumOrDefault(p.${lado}_ip) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end)) FROM orby_net_prefixes WHERE kind IN ('protected','private','infra'))) GROUP BY 1,2 HAVING metric<>'Outros' ORDER BY 1",
+          "rawSql": "SELECT toStartOfMinute(p.bucket_utc) AS time,coalesce(nullIf(arrayFirst(r -> IPv4StringToNumOrDefault(p.${lado}_ip) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end, name)) FROM orby_net_prefixes WHERE kind='group')).3, ''), nullIf(g.name, ''), 'Outros') AS metric,SUM(p.total_bytes)*8/60 AS value FROM orby_ip_pairs_minute p LEFT JOIN orby_asn_group_members g ON g.asn = p.${lado}_asn WHERE p.source='huawei' AND $__timeFilter(p.bucket_utc) AND NOT (arrayExists(r -> IPv4StringToNumOrDefault(p.${lado}_ip) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end)) FROM orby_net_prefixes WHERE kind IN ('protected','private','infra')))) AND (arrayExists(r -> IPv4StringToNumOrDefault(CASE WHEN '${lado}'='src' THEN p.dst_ip ELSE p.src_ip END) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end)) FROM orby_net_prefixes WHERE kind IN ('protected','private','infra')))) AND (('${lado}'='src') OR ('${lado}'='dst')) GROUP BY 1,2 HAVING metric<>'Outros' ORDER BY 1",
           "queryType": "timeseries",
           "format": 0
         }
@@ -160,7 +160,7 @@
             "uid": "orbyflow-clickhouse"
           },
           "editorType": "sql",
-          "rawSql": "SELECT coalesce(nullIf(arrayFirst(r -> IPv4StringToNumOrDefault(p.${lado}_ip) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end, name)) FROM orby_net_prefixes WHERE kind='group')).3, ''), nullIf(g.name, ''), 'Outros') AS grupo,SUM(p.total_bytes) AS volume FROM orby_ip_pairs_minute p LEFT JOIN orby_asn_group_members g ON g.asn = p.${lado}_asn WHERE p.source='huawei' AND $__timeFilter(p.bucket_utc) AND NOT arrayExists(r -> IPv4StringToNumOrDefault(p.${lado}_ip) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end)) FROM orby_net_prefixes WHERE kind IN ('protected','private','infra'))) GROUP BY 1 ORDER BY 2 DESC",
+          "rawSql": "SELECT coalesce(nullIf(arrayFirst(r -> IPv4StringToNumOrDefault(p.${lado}_ip) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end, name)) FROM orby_net_prefixes WHERE kind='group')).3, ''), nullIf(g.name, ''), 'Outros') AS grupo,SUM(p.total_bytes) AS volume FROM orby_ip_pairs_minute p LEFT JOIN orby_asn_group_members g ON g.asn = p.${lado}_asn WHERE p.source='huawei' AND $__timeFilter(p.bucket_utc) AND NOT (arrayExists(r -> IPv4StringToNumOrDefault(p.${lado}_ip) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end)) FROM orby_net_prefixes WHERE kind IN ('protected','private','infra')))) AND (arrayExists(r -> IPv4StringToNumOrDefault(CASE WHEN '${lado}'='src' THEN p.dst_ip ELSE p.src_ip END) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end)) FROM orby_net_prefixes WHERE kind IN ('protected','private','infra')))) AND (('${lado}'='src') OR ('${lado}'='dst')) GROUP BY 1 ORDER BY 2 DESC",
           "queryType": "table",
           "format": 1
         }
@@ -213,7 +213,7 @@
             "uid": "orbyflow-clickhouse"
           },
           "editorType": "sql",
-          "rawSql": "SELECT coalesce(nullIf(arrayFirst(r -> IPv4StringToNumOrDefault(p.${lado}_ip) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end, name)) FROM orby_net_prefixes WHERE kind='group')).3, ''), nullIf(g.name, ''), 'Outros') AS \"Grupo\",SUM(p.total_bytes) AS \"Volume\",SUM(p.total_bytes)*8/greatest(1, dateDiff('second', $__fromTime, $__toTime)) AS \"Taxa média\",round(100 * sum(p.total_bytes) / greatest(1, sum(sum(p.total_bytes)) OVER ()), 1) AS \"% do total\",uniqExact(p.${lado}_ip) AS \"IPs remotos\" FROM orby_ip_pairs_minute p LEFT JOIN orby_asn_group_members g ON g.asn = p.${lado}_asn WHERE p.source='huawei' AND $__timeFilter(p.bucket_utc) AND NOT arrayExists(r -> IPv4StringToNumOrDefault(p.${lado}_ip) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end)) FROM orby_net_prefixes WHERE kind IN ('protected','private','infra'))) GROUP BY 1 ORDER BY 2 DESC LIMIT 50",
+          "rawSql": "SELECT coalesce(nullIf(arrayFirst(r -> IPv4StringToNumOrDefault(p.${lado}_ip) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end, name)) FROM orby_net_prefixes WHERE kind='group')).3, ''), nullIf(g.name, ''), 'Outros') AS \"Grupo\",SUM(p.total_bytes) AS \"Volume\",SUM(p.total_bytes)*8/greatest(1, dateDiff('second', $__fromTime, $__toTime)) AS \"Taxa média\",round(100 * sum(p.total_bytes) / greatest(1, sum(sum(p.total_bytes)) OVER ()), 1) AS \"% do total\",uniqExact(p.${lado}_ip) AS \"IPs remotos\" FROM orby_ip_pairs_minute p LEFT JOIN orby_asn_group_members g ON g.asn = p.${lado}_asn WHERE p.source='huawei' AND $__timeFilter(p.bucket_utc) AND NOT (arrayExists(r -> IPv4StringToNumOrDefault(p.${lado}_ip) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end)) FROM orby_net_prefixes WHERE kind IN ('protected','private','infra')))) AND (arrayExists(r -> IPv4StringToNumOrDefault(CASE WHEN '${lado}'='src' THEN p.dst_ip ELSE p.src_ip END) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end)) FROM orby_net_prefixes WHERE kind IN ('protected','private','infra')))) AND (('${lado}'='src') OR ('${lado}'='dst')) GROUP BY 1 ORDER BY 2 DESC LIMIT 50",
           "queryType": "table",
           "format": 1
         }
@@ -277,7 +277,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "orbyflow-clickhouse"
       },
-      "description": "Candidatos a virar grupo: cadastre no painel web (Monitoramento > Grupos de ASN). Caches de CDN dentro do transito entram por bloco IP.",
+      "description": "ASN 0 = origem ASN desconhecida (verifique exportacao e GeoLite2). Cadastre grupos em Monitoramento > Grupos de ASN; blocos IP tem prioridade.",
       "gridPos": {
         "x": 0,
         "y": 19,
@@ -292,7 +292,7 @@
             "uid": "orbyflow-clickhouse"
           },
           "editorType": "sql",
-          "rawSql": "SELECT p.${lado}_asn AS \"ASN\",anyIf(p.${lado}_asn_name, p.${lado}_asn_name != '') AS \"Nome\",SUM(p.total_bytes) AS \"Volume\",SUM(p.total_bytes)*8/greatest(1, dateDiff('second', $__fromTime, $__toTime)) AS \"Taxa média\",uniqExact(p.${lado}_ip) AS \"IPs remotos\" FROM orby_ip_pairs_minute p LEFT JOIN orby_asn_group_members g ON g.asn = p.${lado}_asn WHERE p.source='huawei' AND $__timeFilter(p.bucket_utc) AND NOT arrayExists(r -> IPv4StringToNumOrDefault(p.${lado}_ip) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end)) FROM orby_net_prefixes WHERE kind IN ('protected','private','infra'))) AND coalesce(nullIf(arrayFirst(r -> IPv4StringToNumOrDefault(p.${lado}_ip) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end, name)) FROM orby_net_prefixes WHERE kind='group')).3, ''), nullIf(g.name, ''), 'Outros')='Outros' GROUP BY 1 ORDER BY 3 DESC LIMIT 30",
+          "rawSql": "SELECT p.${lado}_asn AS \"ASN\",anyIf(p.${lado}_asn_name, p.${lado}_asn_name != '') AS \"Nome\",SUM(p.total_bytes) AS \"Volume\",SUM(p.total_bytes)*8/greatest(1, dateDiff('second', $__fromTime, $__toTime)) AS \"Taxa média\",uniqExact(p.${lado}_ip) AS \"IPs remotos\" FROM orby_ip_pairs_minute p LEFT JOIN orby_asn_group_members g ON g.asn = p.${lado}_asn WHERE p.source='huawei' AND $__timeFilter(p.bucket_utc) AND NOT (arrayExists(r -> IPv4StringToNumOrDefault(p.${lado}_ip) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end)) FROM orby_net_prefixes WHERE kind IN ('protected','private','infra')))) AND (arrayExists(r -> IPv4StringToNumOrDefault(CASE WHEN '${lado}'='src' THEN p.dst_ip ELSE p.src_ip END) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end)) FROM orby_net_prefixes WHERE kind IN ('protected','private','infra')))) AND (('${lado}'='src') OR ('${lado}'='dst')) AND coalesce(nullIf(arrayFirst(r -> IPv4StringToNumOrDefault(p.${lado}_ip) BETWEEN r.1 AND r.2, (SELECT groupArray((v_start, v_end, name)) FROM orby_net_prefixes WHERE kind='group')).3, ''), nullIf(g.name, ''), 'Outros')='Outros' GROUP BY 1 ORDER BY 3 DESC LIMIT 30",
           "queryType": "table",
           "format": 1
         }
@@ -346,6 +346,68 @@
             ]
           }
         ]
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Banda por uplink (todos os fluxos)",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "orbyflow-clickhouse"
+      },
+      "description": "Estimativa por minuto, apenas registros na direcao de coleta correspondente. Usa os ifIndexes configurados no F4; sem lista, mostra todas as interfaces observadas. Inclui transito de terceiros. Compare com SNMP.",
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "orbyflow-clickhouse"
+          },
+          "editorType": "sql",
+          "rawSql": "SELECT toStartOfMinute(p.bucket_utc) AS time,CONCAT(COALESCE(NULLIF(im.if_name,''),'ifIndex'), ' (', toString(CASE WHEN '${lado}'='src' THEN p.input_if ELSE p.output_if END), ')') AS metric,SUM(p.total_bytes)*8/60 AS value FROM orby_ip_pairs_minute p LEFT JOIN orby_interface_names im ON im.source=p.source AND im.if_index=(CASE WHEN '${lado}'='src' THEN p.input_if ELSE p.output_if END) WHERE p.source='huawei' AND $__timeFilter(p.bucket_utc) AND (('${lado}'='src' AND p.netflow_direction=0 AND p.input_if>0) OR ('${lado}'='dst' AND p.netflow_direction=1 AND p.output_if>0)) GROUP BY 1,2 ORDER BY 1",
+          "queryType": "timeseries",
+          "format": 0
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 25,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "showPoints": "never"
+          },
+          "displayName": "${__field.labels.metric}"
+        },
+        "overrides": []
       }
     }
   ]

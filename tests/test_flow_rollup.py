@@ -122,6 +122,20 @@ class RollupTests(unittest.TestCase):
         self.assertEqual(sorted(r["direction"] for r in as_dicts(rows)), ["in", "out"])
         self.assertEqual(stats["filtrado_por_ifindex"], 2)
 
+    def test_strict_edge_direction_drops_opposite_observation_and_unknown(self):
+        cfg = config(observation_ifindexes={"in": [86], "out": [86]}, strict_edge_direction=True)
+        inbound = flow("8.8.8.8", "45.238.170.10", 53, 40000, in_if=86, out_if=16)
+        outbound = flow("45.238.170.10", "8.8.8.8", 40000, 53, in_if=16, out_if=86)
+        rows, stats = run([dict(inbound, direction=0), dict(inbound, direction=1),
+                           dict(outbound, direction=0), dict(outbound, direction=1), inbound], cfg)
+        self.assertEqual(sorted(r["direction"] for r in as_dicts(rows)), ["in", "out"])
+        self.assertEqual(stats["filtrado_por_direcao"], 3)
+        self.assertEqual(sum(r["bytes"] for r in as_dicts(rows)), 2_000_000)
+
+    def test_strict_requires_positive_indexes_in_both_directions(self):
+        with self.assertRaises(ValueError):
+            config(strict_edge_direction=True)
+
     def test_real_edge_interfaces_of_ne8000(self):
         cfg = real_config()
         self.assertEqual(set(cfg["observation_ifindexes"]["in"]), {334, 336, 369, 368, 348, 86, 85})

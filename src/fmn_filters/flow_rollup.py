@@ -133,6 +133,16 @@ def aggregate(records, source, scopes, cfg, resolve=None):
         if obs[direction] and edge_if not in obs[direction]:
             stats["filtrado_por_ifindex"] += 1
             continue
+        # Opcional: em Huawei com coleta ingress/egress, rejeita a copia do lado oposto.
+        # Sem opt-in, preserva o comportamento de exportadores antigos sem flowDirection.
+        if source == "huawei" and cfg.get("strict_edge_direction", False):
+            try:
+                observed = int(raw.get("direction", -1))
+            except (ValueError, TypeError):
+                observed = -1
+            if observed != (0 if direction == "in" else 1):
+                stats["filtrado_por_direcao"] += 1
+                continue
         local_ip, scope, pool, local_port = local
         resolve_key = None
         if scope == SCOPE_POOL and event.protocol in ("tcp", "udp") and local_port > 0:
