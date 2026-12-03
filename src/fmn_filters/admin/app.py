@@ -614,13 +614,24 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
 
     @app.route("/redes-bgp", methods=["GET", "POST"])
     def transit_networks():
-        from ..transit_customers import parse_customers, own_prefixes, validate_customers, report_query
+        from ..transit_customers import (parse_customers, own_prefixes, validate_customers, report_query,
+                                         parse_own_asns, validate_own_asns)
         from .db import utcnow
         from datetime import timezone
         cfg = config.bidir()
         profile = config.profile(cfg)
         own = own_prefixes(cfg, profile)
         if request.method == "POST":
+            if request.form.get("action") == "own_asns":
+                def apply_own():
+                    new = parse_own_asns(request.form.get("own_asn_prefixes", ""))
+                    validate_own_asns(new, own)
+                    before = cfg.get("own_asn_prefixes", [])
+                    cfg["own_asn_prefixes"] = new
+                    config.save_bidir(cfg)
+                    return {"antes": before, "depois": new}
+                safe("asn_proprio_associado", apply_own, "Associação de ASNs salva. Mitigação e CGNAT inalterados.")
+                return redirect(url_for("transit_networks"))
             def apply():
                 new = parse_customers(request.form.get("customers", ""))
                 validate_customers(new, own)
@@ -652,6 +663,8 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                                requested=requested, begin=begin, end=end,
                                begin_local=local_label(begin), end_local=local_label(end),
                                own_asns=cfg.get("asns", []),
+                               own_asn_text="\n".join("%s | %s" % (a["asn"], " ".join(a["cidrs"]))
+                                                       for a in cfg.get("own_asn_prefixes", [])),
                                customer_text="\n".join("%s | %s | %s" % (c["name"], c["asn"], " ".join(c["cidrs"]))
                                                        for c in customers))
 

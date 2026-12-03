@@ -180,9 +180,30 @@ class RunTests(unittest.TestCase):
                     if family == "6" and group == "0":
                         self.assertEqual(rows, [])
                     if family == "all" and group == "all" and p["title"] == "Download por rede":
-                        self.assertEqual({r["metric"] for r in rows}, {"Rede própria", "Cliente: Cliente (AS262687)"})
+                        self.assertEqual({r["metric"] for r in rows}, {"Rede própria", "Cliente (AS262687)"})
                     if family == "all" and group == "all" and p["title"] == "Upload por rede":
-                        self.assertEqual({r["metric"] for r in rows}, {"Cliente: Cliente (AS262687)"})
+                        self.assertEqual({r["metric"] for r in rows}, {"Cliente (AS262687)"})
+
+    def test_consolidated_asn_queries(self):
+        cfg = {"source": "huawei", "observation_ifindexes": {"in": [10], "out": [10]},
+               "own_asn_prefixes": [{"asn": 262687, "cidrs": ["187.87.201.0/24"]}],
+               "transit_customers": [{"name": "Cliente", "asn": 262687,
+                                      "cidrs": ["45.238.170.0/23", "2804:4fa8::/32"]}]}
+        profile = {"protected_cidrs": ["187.87.201.0/24"]}
+        for family in ("all", "4", "6"):
+            for direction in ("Download", "Upload"):
+                totals = []
+                for by_asn in (False, True):
+                    dash = tr.build(True, cfg, profile, by_asn=by_asn)
+                    p = next(p for p in dash["panels"] if p["type"] == "table" and p["title"].startswith(direction))
+                    sql = expand(p["targets"][0]["rawSql"].replace("${familia:sqlstring}", "'" + family + "'")
+                                 .replace("${rede:sqlstring}", "'all'")
+                                 .replace("now('UTC')", "toDateTime(%d)" % (TO + 3600)))
+                    rows = json.loads(str(self.s.query(sql + " FORMAT JSON")))["data"]
+                    totals.append(sum(float(r["Volume"]) for r in rows))
+                    if by_asn:
+                        self.assertTrue(all(r["Rede"] == "AS262687" for r in rows))
+                self.assertEqual(totals[0], totals[1])
 
     def test_pool_and_interface_names_resolved(self):
         dash = json.loads((ROOT / "grafana" / "dashboards-clickhouse" / "orbyflow-cgnat.json").read_text())

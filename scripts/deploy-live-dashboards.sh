@@ -67,7 +67,9 @@ if [[ -s /etc/orbymon/bidir.json ]]; then
     --output "$TMP_DASH/orbyflow-grupos-asn.json" "${CH_ARGS[@]}"
   PYTHONPATH="$BASE/src" "$BASE/.venv/bin/python" "$BASE/grafana/build_transit_networks.py" \
     --config /etc/orbymon/bidir.json --output "$TMP_DASH/orbyflow-redes-bgp.json" "${CH_ARGS[@]}"
-  DASHBOARDS+=" orbyflow-redes-bgp.json"
+  PYTHONPATH="$BASE/src" "$BASE/.venv/bin/python" "$BASE/grafana/build_transit_networks.py" \
+    --config /etc/orbymon/bidir.json --output "$TMP_DASH/orbyflow-asns-monitorados.json" --by-asn "${CH_ARGS[@]}"
+  DASHBOARDS+=" orbyflow-redes-bgp.json orbyflow-asns-monitorados.json"
 fi
 src_of() {
   if [[ -f "$TMP_DASH/$1" ]]; then echo "$TMP_DASH/$1"

@@ -27,4 +27,13 @@
   <textarea name="customers" rows="8" placeholder="Cliente A | 64500 | 177.10.0.0/24 2804:abcd::/32">{{ customer_text }}</textarea>
   <button>Salvar cadastro</button>
 </form>
+<form method="post" class="card">
+  {% include "_csrf.html" %}
+  <input type="hidden" name="action" value="own_asns">
+  <h2>Associação dos prefixos próprios aos ASNs</h2>
+  <p>Uma linha por ASN: ASN | prefixos separados por espaço. Use os blocos exatos do menu Rede. Não altera a lista de ASNs do detector, CGNAT ou mitigação.</p>
+  <p class="muted">O dashboard ASNs monitorados reúne os prefixos próprios e de clientes do mesmo ASN. Prefixos próprios sem associação ficam separados. Para remover um prefixo do menu Rede, remova antes sua associação. Reprovisione os dashboards após salvar.</p>
+  <textarea name="own_asn_prefixes" rows="5" placeholder="64500 | 177.10.0.0/24 2804:abcd::/32">{{ own_asn_text }}</textarea>
+  <button>Salvar associação de ASNs</button>
+</form>
 {% endblock %}

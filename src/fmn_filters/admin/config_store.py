@@ -13,6 +13,7 @@ import tempfile
 
 from ..bidir_config import build_scopes, validate_config
 from ..cgnat_baseline import validate_config as validate_profile
+from ..transit_customers import validate_own_asns, own_prefixes
 
 ENV_VALUE = re.compile(r"^[^'\\\r\n\x00]*$")   # sem aspas simples, barra invertida ou quebra de linha
 
@@ -141,12 +142,15 @@ class ConfigStore:
         cfg = validate_config(copy.deepcopy(cfg))
         profile = validate_profile(copy.deepcopy(profile))
         build_scopes(cfg, profile)
+        validate_own_asns(cfg.get("own_asn_prefixes", []), own_prefixes(cfg, profile))
         self._write(Path(cfg["cgnat_profile_path"]), json.dumps(profile, ensure_ascii=False, indent=2) + "\n")
         self._write(self.p.config, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
 
     def save_bidir(self, cfg: dict):
         cfg = validate_config(copy.deepcopy(cfg))
-        build_scopes(cfg, self.profile(cfg))
+        profile = self.profile(cfg)
+        build_scopes(cfg, profile)
+        validate_own_asns(cfg.get("own_asn_prefixes", []), own_prefixes(cfg, profile))
         self._write(self.p.config, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
 
     def save_telegram(self, values: dict):
