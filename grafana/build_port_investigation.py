@@ -13,7 +13,7 @@ def build(ch,cfg,profile):
     series=next(p for p in d["panels"] if p["type"]=="timeseries")
     table=next(p for p in d["panels"] if p["title"]=="Top portas TCP/UDP")
     d.update(uid="orbyflow-portas-scans",title="Portas, scans e investigação",description="Tráfego observado nas bordas Huawei. Cadastro atual de prefixos; não são ataques confirmados.",version=1,refresh="1m",time={"from":"now-1h","to":"now"},panels=[])
-    d["templating"]={"list":[variable("sentido","Sentido",[("Saída","out"),("Entrada","in")]),variable("rede","Rede",[("Todas monitoradas","all")]+[(n,str(i)) for i,(n,_) in enumerate(groups)]),variable("proto","Protocolo",[("TCP + UDP","all"),("TCP","tcp"),("UDP","udp")]),variable("porta","Porta destino",[("Todas","all")]+[(str(p),str(p)) for p in (21,22,23,25,53,80,123,135,139,143,443,445,465,587,993,995,1433,1900,3306,3389,5060,5432,5900,6379,8291,9200,11211,27017)])]}
+    d["templating"]={"list":[variable("sentido","Sentido",[("Saída","out"),("Entrada","in")]),variable("rede","Rede",[("Todas monitoradas","all")]+[(n,str(i)) for i,(n,_) in enumerate(groups)]),variable("proto","Protocolo",[("TCP + UDP","all"),("TCP","tcp"),("UDP","udp")]),{"type":"textbox","name":"porta","label":"Porta destino (all ou número)","query":"all","current":{"text":"all","value":"all"},"hide":0,"skipUrlSync":False}]}
     pred=[]
     for direction,col,face,iface in (("in","dst_ip",0,"input_if"),("out","src_ip",1,"output_if")):
         ids=cfg["observation_ifindexes"].get(direction,[])
@@ -26,16 +26,29 @@ def build(ch,cfg,profile):
     proto="CASE WHEN protocol IN ('tcp','6') THEN 'tcp' ELSE 'udp' END"
     cast="toString(dst_port)" if ch else "CAST(dst_port AS CHAR)"
     where=(" FROM orby_ip_pairs_minute WHERE source='huawei' AND $__timeFilter(bucket_utc) AND dst_port>0 AND protocol IN ('tcp','6','udp','17') AND ("+(" OR ".join(pred) or "1=0")+") AND (${proto:sqlstring}='all' OR "+proto+"=${proto:sqlstring}) AND (${porta:sqlstring}='all' OR "+cast+"=${porta:sqlstring})")
+    cutoff="toStartOfMinute(now('UTC') - INTERVAL 3 MINUTE)" if ch else "DATE_FORMAT(UTC_TIMESTAMP() - INTERVAL 3 MINUTE,'%Y-%m-%d %H:%i:00')"
+    where+=" AND bucket_utc < "+cutoff
     bucket="toStartOfMinute(bucket_utc) AS time" if ch else "$__timeGroupAlias(bucket_utc,'1m')"
-    span="greatest(1,dateDiff('second',$__fromTime,$__toTime))" if ch else "GREATEST(1,$__unixEpochTo()-$__unixEpochFrom())"
+    span="greatest(1,dateDiff('second',$__fromTime,least($__toTime,"+cutoff+")))" if ch else "GREATEST(1,LEAST($__unixEpochTo(),UNIX_TIMESTAMP("+cutoff+"))-$__unixEpochFrom())"
     def add(title,sql,graph=False,unit=None,source=ds):
         p=copy.deepcopy(series if graph else table)
         idx=len(d["panels"])
-        p.update(id=idx+1,title=title,description="Dados observados; amostragem e retenção limitam a cobertura.",gridPos={"x":0,"y":idx*8,"w":24,"h":8},datasource=source,targets=target(source,sql,graph))
+        p.update(id=idx+1,title=title,description="Dados observados; amostragem e retenção limitam a cobertura.",gridPos={"x":0,"y":sum(x["gridPos"]["h"] for x in d["panels"]),"w":24,"h":9 if graph else 14},datasource=source,targets=target(source,sql,graph))
         p["fieldConfig"]["overrides"]=[]
         if unit: p["fieldConfig"]["defaults"]["unit"]=unit
         elif not graph: p["fieldConfig"]["defaults"].pop("unit",None)
-        if not graph: p["options"]["enablePagination"]=True
+        defaults=p["fieldConfig"]["defaults"]
+        defaults["color"]={"mode":"palette-classic"}
+        if graph:
+            defaults["custom"].update(fillOpacity=8,gradientMode="none",lineInterpolation="linear")
+            p["options"]["legend"]["calcs"]=["mean","max"]
+            for name,col in (("tcp","#5794F2"),("udp","#FF9830")):
+                p["fieldConfig"]["overrides"].append({"matcher":{"id":"byRegexp","options":"/(^| )"+name+"$/"},"properties":[{"id":"color","value":{"mode":"fixed","fixedColor":col}}]})
+        else:
+            defaults["custom"]["cellOptions"]={"type":"auto"}
+            p["options"].update(enablePagination=True,cellHeight="sm",zebraStriping=True)
+            for name,width in (("Nome_entrada",310),("Nome_saida",310),("Nome",260),("IP",180),("Fim (UTC)",190)):
+                p["fieldConfig"]["overrides"].append({"matcher":{"id":"byName","options":name},"properties":[{"id":"custom.width","value":width}]})
         d["panels"].append(p)
     add("Taxa por protocolo — bps","SELECT "+bucket+","+proto+" AS metric,SUM(total_bytes)*8/60 AS value"+where+" GROUP BY 1,2 ORDER BY 1",True,"bps")
     add("Pacotes por segundo — protocolo","SELECT "+bucket+","+proto+" AS metric,SUM(total_packets)/60 AS value"+where+" GROUP BY 1,2 ORDER BY 1",True,"pps")
@@ -46,8 +59,8 @@ def build(ch,cfg,profile):
         add("Ranking de IPs de "+label,"SELECT "+side+"_ip AS IP,"+side+"_asn AS ASN,"+name+" AS Nome,"+country+" AS Pais,SUM(total_bytes)*8/"+span+"/1e6 AS Mbps,SUM(flow_records) AS Registros,COUNT(DISTINCT "+("dst" if side=="src" else "src")+"_ip) AS Pares"+where+" GROUP BY 1,2 ORDER BY Mbps DESC LIMIT 100")
     # Join only after aggregating interface pairs; catalog is derived and repaired by F2.
     add("Interfaces — entrada e saída","SELECT t.input_if AS Entrada,COALESCE(NULLIF(i.if_name,''),'Não identificado') AS Nome_entrada,t.output_if AS Saida,COALESCE(NULLIF(o.if_name,''),'Não identificado') AS Nome_saida,t.Mbps,t.Registros FROM (SELECT input_if,output_if,SUM(total_bytes)*8/"+span+"/1e6 AS Mbps,SUM(flow_records) AS Registros"+where+" GROUP BY input_if,output_if ORDER BY Mbps DESC LIMIT 50) t LEFT JOIN orby_interface_names i ON i.source='huawei' AND i.if_index=t.input_if LEFT JOIN orby_interface_names o ON o.source='huawei' AND o.if_index=t.output_if ORDER BY t.Mbps DESC")
-    add("Achados TCP globais por janela — não filtrados","SELECT $__timeGroupAlias(bucket_end,'10m'),CONCAT(direction,'/',kind) AS metric,COUNT(*) AS value FROM orby_scan_findings WHERE $__timeFilter(bucket_end) GROUP BY 1,2 ORDER BY 1",True,"short",MY)
-    add("Achados TCP globais recentes — não filtrados","SELECT bucket_end AS Fim_UTC,direction AS Sentido,kind AS Tipo,src_ip AS Origem,target_key AS Alvo,destinations AS Destinos,ports AS Portas,records AS Registros FROM orby_scan_findings WHERE $__timeFilter(bucket_end) ORDER BY bucket_end DESC LIMIT 100",source=MY)
+    add("Achados TCP globais por janela — não filtrados","SELECT $__timeGroupAlias(bucket_end,'10m'),CONCAT(CASE direction WHEN 'in' THEN 'Recebido' ELSE 'Originado' END,' / ',CASE kind WHEN 'horizontal' THEN 'Possível scan horizontal' WHEN 'vertical' THEN 'Possível scan vertical' WHEN 'smtp25' THEN 'SMTP TCP/25' WHEN 'firewall' THEN 'Auditoria de firewall' ELSE kind END) AS metric,COUNT(*) AS value FROM orby_scan_findings WHERE $__timeFilter(bucket_end) GROUP BY 1,2 ORDER BY 1",True,"short",MY)
+    add("Achados TCP globais recentes — não filtrados","SELECT CAST(bucket_end AS CHAR) AS `Fim (UTC)`,CASE direction WHEN 'in' THEN 'Recebido' ELSE 'Originado' END AS Sentido,CASE kind WHEN 'horizontal' THEN 'Possível scan horizontal' WHEN 'vertical' THEN 'Possível scan vertical' WHEN 'smtp25' THEN 'SMTP TCP/25 observado' WHEN 'firewall' THEN 'Auditoria de firewall' ELSE kind END AS Tipo,src_ip AS Origem,target_key AS Alvo,destinations AS Destinos,ports AS Portas,records AS Registros FROM orby_scan_findings WHERE $__timeFilter(bucket_end) ORDER BY bucket_end DESC LIMIT 100",source=MY)
     return d
 
 def main():

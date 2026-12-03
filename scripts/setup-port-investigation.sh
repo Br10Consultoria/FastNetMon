@@ -14,6 +14,9 @@ if [[ -d "$D" ]] && id grafana >/dev/null 2>&1; then
     install -o grafana -g grafana -m 0644 "$TMP" "$D/orbyflow-portas-scans.json"
     echo "[OK] Dashboard Portas, scans e investigação"
 fi
+if [[ -d "$D" ]]; then
+    bash "$BASE/scripts/setup-dashboard-catalog.sh" "$@"
+fi
 systemctl restart orbymon-admin.service
 systemctl is-active orbymon-admin.service
 echo "Somente investigação; nenhuma alteração em mitigação, roteador ou coleta."
