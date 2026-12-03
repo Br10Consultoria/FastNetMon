@@ -119,5 +119,23 @@ def bound_names(root=ROOT):
         return {}
     return {int(idx): (r.get("name") or r.get("descr"), r.get("alias", "")) for idx,r in cache.get("rows", {}).items()}
 
+def sync_grafana(root=ROOT, store=None):
+    """Exporta mapeamento confirmado ao catalogo usado pelos dashboards."""
+    names = bound_names(root)
+    if not names:
+        print("SNMP: sem associação válida; catálogo Grafana não alterado", flush=True)
+        return 0
+    if store is None:
+        from .db import Store
+        store = Store()
+    from ..interface_names import validated
+    for idx, (name, alias) in sorted(names.items()):
+        label = (alias + " — " + name if alias else name)[:128]
+        idx, label = validated(idx, label)
+        store.upsert_interface(idx, label)
+    print("SNMP: %d interfaces sincronizadas no MariaDB" % len(names), flush=True)
+    return len(names)
+
 if __name__ == "__main__":
     refresh()
+    sync_grafana()

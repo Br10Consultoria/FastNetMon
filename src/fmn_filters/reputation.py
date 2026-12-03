@@ -264,6 +264,9 @@ def store(db, listings, ok_sources, status, scopes, source_name, run_at, mark_no
     for l in listings:
         scope, pool, _ = scopes.classify(l.entry) if "/" not in l.entry else ("bloco", "", 0)
         detail = dict(l.extra)
+        if detail.get("bgp_only"):
+            scope = "customer_bgp"
+            pool = ", ".join("AS%d" % c["asn"] for c in detail["bgp_customers"])[:64]
         if scope in ("cgnat_pool", "dedicated") and "/" not in l.entry and l.entry.count(".") == 3:
             detail.update(suspects(cur, source_name, l.entry, l.ports, scope))
         notified = run_at if mark_notified else None    # nova ou que voltou a lista: avisar
@@ -322,11 +325,11 @@ def pending_notifications(cur):
 
 
 SCOPE_PT = {"cgnat_pool": "pool CGNAT", "dedicated": "IP dedicado", "infra": "infraestrutura",
-            "bloco": "bloco inteiro", "external": "fora dos blocos"}
+            "bloco": "bloco inteiro", "external": "fora dos blocos", "customer_bgp": "cliente BGP"}
 
 
 def format_listing(item, header, link=""):
-    lines = [header("🚫", "IP do provedor em lista de bloqueio")]
+    lines = [header("🚫", "IP monitorado em lista de bloqueio")]
     where = SCOPE_PT.get(item["scope"], item["scope"])
     if item["pool"]:
         where += " " + html.escape(item["pool"])
@@ -404,6 +407,10 @@ def run(cfg, profile, settings, db=None, opener=urllib.request.urlopen, resolver
     scopes = build_scopes(cfg, profile)
     blocks = [ip_network(c) for c in profile["protected_cidrs"]] + \
              [ip_network(c, strict=False) for c in cfg.get("ipv6_protected_cidrs", [])]
+    from .transit_customers import validate_customers
+    customers = validate_customers(cfg.get("transit_customers", []), blocks)
+    customer_nets = [(ip_network(cidr), c["asn"], c["name"]) for c in customers for cidr in c["cidrs"]]
+    public_blocks = blocks + [n for n, _, _ in customer_nets]
     ipv4_blocks = [b for b in blocks if b.version == 4]
     run_at = now or utcnow()
     disabled = settings["disabled"]
@@ -415,8 +422,15 @@ def run(cfg, profile, settings, db=None, opener=urllib.request.urlopen, resolver
             entries = parse_entries(fetch(src.url, opener=opener), src.fmt)
             if len(entries) == 0 and src.name not in ("blocklist_de_ftp",):
                 raise ValueError("lista vazia")
-            found = match(entries, blocks)
+            found = match(entries, public_blocks)
             for entry, extra in found.items():
+                net = ip_network(entry, strict=False)
+                owners = sorted({(asn, name) for n, asn, name in customer_nets
+                                 if n.version == net.version and n.overlaps(net)})
+                extra = dict(extra)
+                if owners:
+                    extra["bgp_customers"] = [{"asn": a, "name": n} for a,n in owners]
+                    extra["bgp_only"] = not any(b.version == net.version and b.overlaps(net) for b in blocks)
                 category = src.category
                 if src.fmt == "ipsum" and extra.get("listas"):
                     category = "presente em %d listas de ameaças" % extra["listas"]

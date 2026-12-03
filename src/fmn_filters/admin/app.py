@@ -763,6 +763,26 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                                history_error=history_error, error=error, form=form, tz_choices=TZ_CHOICES,
                                requested=request.method == "POST", kinds=sw.KINDS)
 
+    @app.route("/seguranca-bgp")
+    def bgp_security_page():
+        checks, signals, listings, sources = [], [], [], []
+        error = None
+        try:
+            checks = store._q("SELECT bucket_end,observed,signals,checked_at FROM orby_bgp_watch_checks ORDER BY bucket_end DESC LIMIT 10")
+            signals = store._q("SELECT bucket_end,asn,customer,dst_ip,protocol,input_if,pps,mbps,remote_ips,records FROM orby_bgp_watch ORDER BY bucket_end DESC,mbps DESC LIMIT 100")
+            listings = [(e,s,c,first,last,json.loads(d).get("bgp_customers",[])) for e,s,c,first,last,d in store._q(
+                "SELECT entry,source_label,category,first_seen,last_seen,detail FROM orby_reputation_listings WHERE removed_at IS NULL AND JSON_EXTRACT(detail,'$.bgp_customers') IS NOT NULL ORDER BY last_seen DESC LIMIT 500")]
+            sources = store._q("SELECT source,last_ok,status FROM orby_reputation_sources ORDER BY source")
+        except Exception:
+            app.logger.exception("Segurança BGP indisponível")
+            error = "Confira instalação e serviços; ausência de dados não significa ausência de ameaças."
+        from . import snmp_inventory as si
+        try:
+            names = si.bound_names(config.p.backups.parent)
+        except (OSError, ValueError):
+            names = {}
+        return render_template("bgp_security.html", checks=checks, signals=signals, listings=listings, sources=sources, names=names, error=error)
+
     @app.route("/redes-bgp", methods=["GET", "POST"])
     def transit_networks():
         from ..transit_customers import (parse_customers, own_prefixes, validate_customers, report_query,

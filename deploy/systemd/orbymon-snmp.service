@@ -7,6 +7,7 @@ User=orbymon-admin
 Group=orbymon-admin
 WorkingDirectory=/opt/orbymon
 Environment=PYTHONPATH=/opt/orbymon/src
+EnvironmentFile=/etc/orbymon/admin.env
 ExecStart=/opt/orbymon/.venv/bin/python -m fmn_filters.admin.snmp_inventory
 UMask=0077
 TimeoutStartSec=900
