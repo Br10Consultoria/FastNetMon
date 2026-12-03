@@ -8,7 +8,7 @@ class Tests(unittest.TestCase):
         profile={"protected_cidrs":[]}
         for ch in (False,True):
             d=build(ch,cfg,profile)
-            self.assertEqual(len(d["panels"]),8)
+            self.assertEqual(len(d["panels"]),10)
             self.assertEqual(d["panels"][0]["datasource"]["uid"],"orbyflow-clickhouse" if ch else "orbyflow-mysql")
             self.assertEqual(d["panels"][-1]["datasource"]["uid"],"orbyflow-mysql")
             self.assertIn("netflow_direction=1",d["panels"][0]["targets"][0]["rawSql"])

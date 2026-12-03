@@ -729,6 +729,24 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
             except (ValueError,OSError): p=sp.validate({})
         return render_template("scan_policy.html",policy=p,error=error)
 
+    @app.route("/varreduras-udp")
+    def udp_watch_page():
+        from .. import udp_watch as uw
+        from ..scan_watch import closed_end
+        windows,events,missing,error=[],[],[],None
+        try:
+            end=closed_end()
+            first=end-timedelta(hours=24)+timedelta(minutes=10)
+            windows=store._q("SELECT bucket_end,observed_in,observed_out,signals,checked_at FROM orby_udp_windows WHERE bucket_end>=%s AND bucket_end<=%s ORDER BY bucket_end DESC",(first,end))
+            seen={r[0] for r in windows}
+            missing=[first+timedelta(minutes=10*i) for i in range(144) if first+timedelta(minutes=10*i) not in seen]
+            raw=store._q("SELECT bucket_end,detail FROM orby_udp_findings WHERE bucket_end>=%s AND bucket_end<=%s ORDER BY bucket_end DESC,records DESC LIMIT 100",(first,end))
+            events=[(t,json.loads(d)) for t,d in raw]
+        except Exception:
+            app.logger.exception("Detector UDP indisponível")
+            error="Histórico UDP indisponível; confira instalação e serviço."
+        return render_template("udp_watch.html",windows=windows,events=events,missing=missing,error=error,ports=uw.PORTS,hmin=uw.HORIZONTAL_MIN,vmin=uw.VERTICAL_MIN,timedelta=timedelta)
+
     @app.route("/varreduras", methods=["GET", "POST"])
     def scan_watch_page():
         from datetime import timezone

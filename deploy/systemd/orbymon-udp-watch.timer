@@ -1,0 +1,11 @@
+[Unit]
+Description=OrbyFlow - verifica a ultima janela fechada de varreduras UDP
+
+[Timer]
+OnCalendar=*-*-* *:06/10:10
+Persistent=true
+AccuracySec=10s
+Unit=orbymon-udp-watch.service
+
+[Install]
+WantedBy=timers.target
