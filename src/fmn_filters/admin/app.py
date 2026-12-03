@@ -616,6 +616,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
     def transit_networks():
         from ..transit_customers import parse_customers, own_prefixes, validate_customers, report_query
         from .db import utcnow
+        from datetime import timezone
         cfg = config.bidir()
         profile = config.profile(cfg)
         own = own_prefixes(cfg, profile)
@@ -643,8 +644,14 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
             except Exception:
                 app.logger.exception("Consulta de redes BGP falhou")
                 error = "Consulta indisponível: verifique as bordas Huawei, a coleta F2 e o log do painel."
-        return render_template("transit_networks.html", groups=groups, data=data, error=error,
-                               requested=requested, begin=end-timedelta(minutes=5), end=end,
+        begin = end - timedelta(minutes=5)
+        # A F2 usa UTC sem tzinfo. Converter apenas para exibição no fuso do servidor.
+        def local_label(dt):
+            return dt.replace(tzinfo=timezone.utc).astimezone().strftime("%d/%m/%Y %H:%M %Z (%z)")
+        return render_template("transit_networks.html", network_rows=groups, data=data, error=error,
+                               requested=requested, begin=begin, end=end,
+                               begin_local=local_label(begin), end_local=local_label(end),
+                               own_asns=cfg.get("asns", []),
                                customer_text="\n".join("%s | %s | %s" % (c["name"], c["asn"], " ".join(c["cidrs"]))
                                                        for c in customers))
 
