@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $EUID -eq 0 ]]
+BASE="$(cd "$(dirname "$0")/.." && pwd)"
+[[ "$BASE" == /opt/orbymon ]]
+D=/var/lib/grafana/dashboards/orbymon
+if [[ -d "$D" ]] && id grafana >/dev/null 2>&1; then
+    TMP=$(mktemp)
+    trap 'rm -f "$TMP"' EXIT
+    CH=()
+    [[ ! -f /etc/grafana/provisioning/datasources/orbyflow-clickhouse.yaml ]] || CH+=(--clickhouse)
+    PYTHONPATH="$BASE/src" "$BASE/.venv/bin/python" "$BASE/grafana/build_port_investigation.py" --config /etc/orbymon/bidir.json --output "$TMP" "${CH[@]}"
+    python3 -m json.tool "$TMP" >/dev/null
+    install -o grafana -g grafana -m 0644 "$TMP" "$D/orbyflow-portas-scans.json"
+    echo "[OK] Dashboard Portas, scans e investigação"
+fi
+systemctl restart orbymon-admin.service
+systemctl is-active orbymon-admin.service
+echo "Somente investigação; nenhuma alteração em mitigação, roteador ou coleta."

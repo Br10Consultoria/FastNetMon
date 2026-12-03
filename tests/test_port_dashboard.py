@@ -1,0 +1,14 @@
+import sys,unittest
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"grafana"))
+from build_port_investigation import build
+class Tests(unittest.TestCase):
+    def test_dialects(self):
+        cfg={"source":"huawei","observation_ifindexes":{"in":[175],"out":[175]},"transit_customers":[{"name":"Cliente","asn":268341,"cidrs":["45.238.170.0/23"]}]}
+        profile={"protected_cidrs":[]}
+        for ch in (False,True):
+            d=build(ch,cfg,profile)
+            self.assertEqual(len(d["panels"]),8)
+            self.assertEqual(d["panels"][0]["datasource"]["uid"],"orbyflow-clickhouse" if ch else "orbyflow-mysql")
+            self.assertEqual(d["panels"][-1]["datasource"]["uid"],"orbyflow-mysql")
+            self.assertIn("netflow_direction=1",d["panels"][0]["targets"][0]["rawSql"])
