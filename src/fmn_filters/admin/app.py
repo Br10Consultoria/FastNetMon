@@ -646,11 +646,11 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                         idx = int(request.form.get("index", "1"))
                         if not 1 <= idx < 4294967296:
                             raise ValueError("ifIndex inválido")
-                        # Teste usa o cache periódico para manter requisições curtas.
-                        names = si.read(root / "snmp-cache.json", {}).get(key, {})
-                        if names.get("error") or names.get("identity") != [device["address"], device["version"]] or not names.get("at"):
-                            raise ValueError("Sem coleta válida; confira o timer SNMP")
-                        flash("Última coleta: %s; ifIndex %d: %s" % (names["at"], idx, names.get("rows", {}).get(str(idx), {}).get("name", "não encontrado")))
+                        try:
+                            result = si.walk(device, probe_index=idx)
+                            flash("SNMP OK; ifIndex %d: %s" % (idx, result[str(idx)]["name"]))
+                        except (OSError, RuntimeError, KeyError, subprocess.TimeoutExpired):
+                            flash("Consulta SNMP falhou ou índice não existe. Confira IP, credenciais, contexto e ACL.")
                         return redirect(url_for("snmp_page"))
                     else:
                         raise ValueError("Ação inválida")
@@ -705,7 +705,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
         form = {k: request.form.get(k, "") for k in
                 ("source_ip", "target_ip", "port", "start", "end", "tz")}
         form["tz"] = form["tz"] if form["tz"] in TZ_CHOICES else "UTC"
-        windows, findings, smtp_findings, rows, error, history_error = [], [], [], [], None, None
+        windows, findings, smtp_findings, firewall_findings, rows, error, history_error = [], [], [], [], [], None, None
         try:
             windows = store._q("SELECT bucket_end,observed,signals,checked_at FROM orby_scan_windows "
                                "ORDER BY bucket_end DESC LIMIT 12")
@@ -714,9 +714,13 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                            "ORDER BY bucket_end DESC,records DESC LIMIT 100")
             findings = [(t, json.loads(d)) for t, d in raw]
             smtp_raw = store._q("SELECT bucket_end,detail FROM orby_scan_findings "
-                                "WHERE bucket_end>=UTC_TIMESTAMP()-INTERVAL 24 HOUR AND kind IN ('smtp25','firewall') "
+                                "WHERE bucket_end>=UTC_TIMESTAMP()-INTERVAL 24 HOUR AND kind='smtp25' "
                                 "ORDER BY bucket_end DESC, direction DESC, records DESC LIMIT 100")
             smtp_findings = [(t, json.loads(d)) for t, d in smtp_raw]
+            firewall_raw = store._q("SELECT bucket_end,detail FROM orby_scan_findings "
+                                    "WHERE bucket_end>=UTC_TIMESTAMP()-INTERVAL 24 HOUR AND kind='firewall' "
+                                    "ORDER BY bucket_end DESC,records DESC LIMIT 100")
+            firewall_findings = [(t, json.loads(d)) for t, d in firewall_raw]
         except Exception:
             app.logger.exception("Histórico de varreduras indisponível")
             history_error = "Histórico indisponível: confira instalação e serviço scan-watch."
@@ -755,7 +759,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
             interface_names = si.bound_names(config.p.backups.parent)
         except (OSError, ValueError):
             interface_names = {}
-        return render_template("scan_watch.html", interface_names=interface_names, windows=windows, findings=findings, smtp_findings=smtp_findings, rows=rows,
+        return render_template("scan_watch.html", interface_names=interface_names, windows=windows, findings=findings, smtp_findings=smtp_findings, firewall_findings=firewall_findings, rows=rows,
                                history_error=history_error, error=error, form=form, tz_choices=TZ_CHOICES,
                                requested=request.method == "POST", kinds=sw.KINDS)
 

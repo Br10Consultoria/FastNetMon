@@ -20,6 +20,14 @@ class Tests(unittest.TestCase):
         self.assertEqual(d["community"],"test")
         with self.assertRaises(ValueError):
             si.validate(dict(name="H",address="192.0.2.1",version="2c",community="x\nconfig"))
+    def test_probe(self):
+        from unittest.mock import patch
+        import subprocess
+        d=si.validate(dict(name="H",address="192.0.2.1",version="2c",community="testsecret"))
+        with patch.object(si.subprocess,"run",return_value=subprocess.CompletedProcess([],0,si.OIDS["name"]+'.175 = STRING: "Eth-Trunk2"\n',"")) as run:
+            self.assertEqual(si.walk(d,probe_index=175)["175"]["name"],"Eth-Trunk2")
+            self.assertNotIn("testsecret",run.call_args.args[0])
+            self.assertEqual(run.call_args.args[0][0],"/usr/bin/snmpget")
     def test_binding(self):
         with TemporaryDirectory() as tmp:
             root=Path(tmp)

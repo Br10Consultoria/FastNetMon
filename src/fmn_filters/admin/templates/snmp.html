@@ -5,7 +5,7 @@
 {% set c=cache.get(key,{}) %}<p>Última coleta: {{ c.get('at','não realizada') }} · {{ c.get('error','') }}</p>
 <form method="post">{% include "_csrf.html" %}<input type="hidden" name="key" value="{{ key }}"><button name="action" value="bind">Associar à fonte Huawei</button> <button name="action" value="delete">Excluir</button></form>
 <details><summary>Editar equipamento</summary>{% set editing=true %}{% include "_snmp_form.html" %}</details>
-<form method="post">{% include "_csrf.html" %}<input type="hidden" name="key" value="{{ key }}"><label>ifIndex <input type="number" name="index" min="1" value="175"></label><button name="action" value="test">Consultar última coleta</button></form>
+<form method="post">{% include "_csrf.html" %}<input type="hidden" name="key" value="{{ key }}"><label>ifIndex <input type="number" name="index" min="1" value="175"></label><button name="action" value="test">Testar SNMP (ifIndex)</button></form>
 <details><summary>Interfaces descobertas ({{ c.get('rows',{})|length }})</summary><table><tr><th>ifIndex</th><th>Nome</th><th>Descrição</th><th>Estado (1=up)</th></tr>{% for idx,r in c.get('rows',{}).items() %}<tr><td>{{ idx }}</td><td>{{ r.get('name',r.get('descr','')) }}</td><td>{{ r.get('alias','') }}</td><td>{{ r.get('status','') }}</td></tr>{% endfor %}</table></details></section>
 {% endfor %}
 <form method="post">{% include "_csrf.html" %}<button name="action" value="bind">Desassociar fonte Huawei</button></form>

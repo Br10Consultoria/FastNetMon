@@ -49,7 +49,7 @@ def validate(form, old=None):
         d[key] = value
     return d
 
-def walk(device):
+def walk(device, probe_index=None):
     address = ipaddress.ip_address(device["address"])
     target = "udp6:[" + str(address) + "]:161" if address.version == 6 else "udp:" + str(address) + ":161"
     with tempfile.TemporaryDirectory(prefix="orbymon-snmp-") as tmp:
@@ -64,9 +64,12 @@ def walk(device):
         config.chmod(0o600)
         env = {**os.environ, "SNMPCONFPATH": tmp, "HOME": tmp, "LC_ALL": "C"}
         rows = {}
-        for key, oid in OIDS.items():
-            p = subprocess.run(["/usr/bin/snmpbulkwalk", "-v" + device["version"], "-On", "-Oe", "-t", "2", "-r", "0", target, oid],
-                               env=env, capture_output=True, text=True, timeout=25)
+        selected = OIDS if probe_index is None else {"name": OIDS["name"]}
+        for key, oid in selected.items():
+            command = "/usr/bin/snmpbulkwalk" if probe_index is None else "/usr/bin/snmpget"
+            target_oid = oid if probe_index is None else oid + "." + str(probe_index)
+            p = subprocess.run([command, "-v" + device["version"], "-On", "-Oe", "-t", "2", "-r", "0", target, target_oid],
+                               env=env, capture_output=True, text=True, timeout=25 if probe_index is None else 5)
             if p.returncode:
                 raise RuntimeError("Consulta SNMP falhou")
             for line in p.stdout.splitlines():
