@@ -35,6 +35,20 @@ class TransitDashboardTests(unittest.TestCase):
                     self.assertIn("*8/60", sql)
                     self.assertNotIn("$__interval_s", sql)
 
+    def test_asn_dashboard_and_colors(self):
+        self.cfg["own_asn_prefixes"] = [{"asn": 61793, "cidrs": ["201.130.30.0/23", "2804:1968:8000::/33"]}]
+        for ch in (False, True):
+            dash = tr.build(ch, self.cfg, self.profile, by_asn=True)
+            self.assertEqual(dash["uid"], "orbyflow-asns-monitorados")
+            self.assertEqual(len(dash["panels"]), 4)
+            self.assertEqual(tr.consolidated_asns(self.cfg, self.profile),
+                             [("AS61793", ["201.130.28.0/22", "2804:1968::/32"])])
+            series = [p for p in dash["panels"] if p["type"] == "timeseries"]
+            self.assertEqual(series[0]["fieldConfig"]["overrides"], series[1]["fieldConfig"]["overrides"])
+            self.assertEqual(series[0]["fieldConfig"]["overrides"][0]["matcher"]["options"], "AS61793")
+        self.cfg["transit_customers"][0]["name"] = "Cliente AS61793"
+        self.assertEqual(tr.groups_for(self.cfg, self.profile)[1][0], "Cliente AS61793")
+
     def test_unconfigured_no_queries(self):
         self.cfg["observation_ifindexes"]["in"] = []
         dash = tr.build(True, self.cfg, self.profile)

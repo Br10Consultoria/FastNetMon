@@ -3,7 +3,7 @@
 Relatorio somente leitura da F2: estimativa por borda Huawei, uma face por
 sentido. Nao infere estado BGP a partir de ausencia de fluxos.
 """
-from ipaddress import ip_network
+from ipaddress import ip_network, collapse_addresses
 from datetime import timedelta
 
 MAX_CUSTOMERS = 64
@@ -92,3 +92,65 @@ def report_query(groups, cfg, end, minutes=5):
     if not parts:
         raise ValueError("nenhum prefixo cadastrado")
     return "SET STATEMENT max_statement_time=10 FOR " + " UNION ALL ".join(parts), tuple(params)
+
+
+def validate_own_asns(mapping, own=None):
+    """Associacao de monitoramento, sem autorizar mitigacao."""
+    if not isinstance(mapping, list) or len(mapping) > MAX_CUSTOMERS:
+        raise ValueError("associacao ASN: lista de ate 64 ASNs")
+    synthetic, seen = [], set()
+    for item in mapping:
+        if not isinstance(item, dict) or set(item) != {"asn", "cidrs"}:
+            raise ValueError("associacao ASN: informe ASN e prefixos")
+        asn = item["asn"]
+        if type(asn) is not int or not 1 <= asn <= 4294967295 or asn in seen:
+            raise ValueError("ASN proprio invalido ou duplicado")
+        seen.add(asn)
+        synthetic.append({"name": "AS%d" % asn, **item})
+    validate_customers(synthetic)
+    if own is not None:
+        allowed = {ip_network(c) for c in own}
+        mapped = {ip_network(c) for item in mapping for c in item["cidrs"]}
+        if not mapped <= allowed:
+            raise ValueError("use os prefixos exatos cadastrados na rede propria")
+        if any(a.version == b.version and a.overlaps(b) for a in mapped for b in allowed - mapped):
+            raise ValueError("prefixos proprios sobrepostos: ajuste a associacao ASN")
+    return mapping
+
+
+def parse_own_asns(text):
+    rows = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        fields = line.split("|")
+        if len(fields) != 2:
+            raise ValueError("use ASN | prefixos separados por espaco")
+        asn, prefixes = (x.strip() for x in fields)
+        rows.append({"asn": int(asn.upper().removeprefix("AS")),
+                     "cidrs": [str(ip_network(p, strict=True)) for p in prefixes.replace(",", " ").split()]})
+    return validate_own_asns(rows)
+
+
+def consolidated_asns(cfg, profile):
+    """Uniao exata dos prefixos proprios e clientes por ASN cadastrado."""
+    own = own_prefixes(cfg, profile)
+    customers = validate_customers(cfg.get("transit_customers", []), own)
+    mapping = validate_own_asns(cfg.get("own_asn_prefixes", []), own)
+    by_asn, mapped = {}, set()
+    for item in mapping:
+        nets = {ip_network(c) for c in item["cidrs"]}
+        mapped.update(nets)
+        by_asn.setdefault(item["asn"], set()).update(nets)
+    for item in customers:
+        by_asn.setdefault(item["asn"], set()).update(ip_network(c) for c in item["cidrs"])
+
+    def collapse(nets):
+        return [str(n) for v in (4, 6)
+                for n in collapse_addresses(n for n in nets if n.version == v)]
+
+    groups = [("AS%d" % asn, collapse(nets)) for asn, nets in sorted(by_asn.items())]
+    missing = {ip_network(c) for c in own} - mapped
+    if missing:
+        groups.append(("Rede própria — ASN não associado", collapse(missing)))
+    return groups

@@ -784,6 +784,24 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(cfg.bidir(), before)
         self.assertEqual(self.c.post("/redes-bgp", data={"customers": ""}).status_code, 400)
 
+    def test_own_asn_association(self):
+        self.login()
+        cfg = ConfigStore(Paths(self.env))
+        before = cfg.bidir()
+        profile = cfg.profile()
+        prefix = profile["protected_cidrs"][0]
+        self.post("/redes-bgp", action="own_asns", own_asn_prefixes="61793 | " + prefix)
+        after = cfg.bidir()
+        self.assertEqual(after["own_asn_prefixes"], [{"asn": 61793, "cidrs": [prefix]}])
+        self.assertEqual({k: v for k, v in after.items() if k != "own_asn_prefixes"},
+                         {k: v for k, v in before.items() if k != "own_asn_prefixes"})
+        self.assertEqual(cfg.profile(), profile)
+        self.assertIn(("61793 | " + prefix).encode(), self.c.get("/redes-bgp").data)
+        self.post("/redes-bgp", action="own_asns", own_asn_prefixes="61793 | 8.8.8.0/24")
+        self.assertEqual(cfg.bidir(), after)
+        self.post("/redes-bgp", customers="Cliente | 61793 | 201.130.28.0/23")
+        self.assertEqual(cfg.bidir()["own_asn_prefixes"], after["own_asn_prefixes"])
+
     def test_asn_groups_page(self):
         self.login()
         page = self.c.get("/grupos-asn")

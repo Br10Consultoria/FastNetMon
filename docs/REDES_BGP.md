@@ -32,3 +32,20 @@ O ASN no nome do cliente é informativo. A rede própria ainda não tem
 mapeamento ASN por prefixo; a consolidação exata de um ASN compartilhado
 entre rede própria e cliente fica para etapa posterior. Não há coleta de
 rotas, alertas por cliente ou alteração de mitigação nesta etapa.
+
+## Consolidação por ASN (etapa 3)
+
+No painel Redes e clientes BGP, associe os blocos próprios aos ASNs no
+formulário separado (ASN | prefixos). Use os prefixos exatos cadastrados
+na rede própria. O campo opcional own_asn_prefixes não altera asns,
+escopos do detector, CGNAT ou mitigação. Remova a associação antes de
+remover um prefixo do cadastro próprio. A lista de clientes é preservada.
+
+Reprovisione com `bash scripts/deploy-live-dashboards.sh`. O dashboard
+**ASNs monitorados** (UID `orbyflow-asns-monitorados`) agrega prefixos
+próprios e de clientes do mesmo ASN, colapsando somente redes adjacentes
+da mesma família. Prefixos próprios sem associação aparecem separados.
+A visão operacional Redes e clientes BGP permanece independente.
+O total por ASN deve conservar o volume observado na visão por rede,
+para a mesma janela, família e sentido. Não mede o ASN globalmente
+fora das bordas observadas, nem comprova anúncio ou retirada de rotas.

@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from ipaddress import ip_network
 from pathlib import Path
 
 from build_asn_groups import MY, CH, target
 from fmn_filters.bidir_config import read_config, load_profile
-from fmn_filters.transit_customers import own_prefixes, validate_customers
+from fmn_filters.transit_customers import own_prefixes, validate_customers, consolidated_asns
 
 NAME = "orbyflow-redes-bgp.json"
 
@@ -49,7 +50,13 @@ def groups_for(cfg, profile):
     if own:
         groups.append(("Rede própria", own))
     for c in customers:
-        groups.append(("Cliente: %s (AS%d)" % (c["name"], c["asn"]), c["cidrs"]))
+        asn = "AS%d" % c["asn"]
+        name = c["name"]
+        if not re.search(r"(?<!\w)" + asn + r"(?!\w)", name, re.IGNORECASE):
+            name += " (" + asn + ")"
+        while any(name == label for label, _ in groups):
+            name += " [cliente %d]" % len(groups)
+        groups.append((name, c["cidrs"]))
     return groups
 
 
@@ -83,15 +90,25 @@ def queries(ch, cfg, groups, direction):
     return series, table
 
 
-def build(ch, cfg, profile):
-    groups = groups_for(cfg, profile)
+def build(ch, cfg, profile, by_asn=False):
+    groups = consolidated_asns(cfg, profile) if by_asn else groups_for(cfg, profile)
+    scope = "ASN" if by_asn else "rede"
+    palette = ("#5794F2", "#73BF69", "#FADE2A", "#FF9830", "#B877D9",
+               "#F2495C", "#56A8B9", "#8AB8FF", "#E0B400", "#C8A0FF")
+    colors = [{"matcher": {"id": "byName", "options": name},
+               "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": palette[i % len(palette)]}}]}
+              for i, (name, _) in enumerate(groups)]
     ds = CH if ch else MY
-    dashboard = {"id": None, "uid": "orbyflow-redes-bgp", "title": "Redes e clientes BGP",
+    dashboard = {"id": None, "uid": "orbyflow-asns-monitorados" if by_asn else "orbyflow-redes-bgp",
+                 "title": "ASNs monitorados" if by_asn else "Redes e clientes BGP",
                  "description": "Banda por prefixo nas bordas Huawei. Cadastro atual aplicado ao histórico; "
                                 "sem inferência de estado BGP. Reprovisione após editar o cadastro.",
                  "tags": ["orbyflow", "bgp", "trafego"], "editable": True, "schemaVersion": 41,
                  "version": 1, "timezone": "browser", "time": {"from": "now-15m", "to": "now"},
                  "refresh": "5m", "graphTooltip": 1, "panels": [], "templating": {"list": []}}
+    if by_asn:
+        dashboard["description"] = ("Consolidação dos prefixos cadastrados por ASN, incluindo rede própria e clientes. "
+                                    "Não comprova anúncios BGP nem cobre caminhos fora das bordas.")
     obs = cfg.get("observation_ifindexes", {})
     if cfg.get("source") != "huawei" or not groups or not all(obs.get(d) for d in ("in", "out")):
         dashboard["panels"] = [{"id": 1, "type": "text", "title": "Configuração necessária",
@@ -99,12 +116,12 @@ def build(ch, cfg, profile):
                                 "options": {"mode": "markdown", "content": "Cadastre redes públicas e as bordas Huawei no painel administrativo. Depois execute scripts/deploy-live-dashboards.sh."}}]
         return dashboard
     dashboard["templating"]["list"] = [
-        variable("rede", "Rede / cliente", [("Todas as redes", "all")] + [(name, str(i)) for i, (name, _) in enumerate(groups)]),
+        variable("rede", "ASN" if by_asn else "Rede / cliente", [("Todos os ASNs" if by_asn else "Todas as redes", "all")] + [(name, str(i)) for i, (name, _) in enumerate(groups)]),
         variable("familia", "Família IP", [("IPv4 e IPv6", "all"), ("IPv4", "4"), ("IPv6", "6")])]
     for i, (direction, title) in enumerate((("in", "Download"), ("out", "Upload"))):
         series, table = queries(ch, cfg, groups, direction)
         dashboard["panels"].append(
-            {"id": i+1, "type": "timeseries", "title": title + " por rede", "datasource": dict(ds),
+            {"id": i+1, "type": "timeseries", "title": title + " por " + scope, "datasource": dict(ds),
              "description": "Estimativa NetStream por minuto, somente face correspondente na borda. "
                             "Últimos três minutos excluídos. Lacuna não significa zero ou rota retirada.",
              "gridPos": {"x": 0, "y": i*9, "w": 24, "h": 9}, "targets": target(ds, series, True),
@@ -112,7 +129,7 @@ def build(ch, cfg, profile):
                          "tooltip": {"mode": "multi", "sort": "desc"}},
              "fieldConfig": {"defaults": {"unit": "bps", "custom": {"lineWidth": 1, "fillOpacity": 10,
                              "showPoints": "never", "spanNulls": False, "stacking": {"mode": "none"}},
-                             **({"displayName": "${__field.labels.metric}"} if ch else {})}, "overrides": []}})
+                             **({"displayName": "${__field.labels.metric}"} if ch else {})}, "overrides": colors}})
         dashboard["panels"].append(
             {"id": i+3, "type": "table", "title": title + " — volume e pacotes observados",
              "description": "Volume e pacotes no período selecionado; Minutos = buckets com fluxos. "
@@ -130,7 +147,8 @@ if __name__ == "__main__":
     ap.add_argument("--config", required=True, type=Path)
     ap.add_argument("--output", required=True, type=Path)
     ap.add_argument("--clickhouse", action="store_true")
+    ap.add_argument("--by-asn", action="store_true")
     args = ap.parse_args()
     cfg = read_config(args.config)
-    args.output.write_text(json.dumps(build(args.clickhouse, cfg, load_profile(cfg)), ensure_ascii=False, indent=2) + "\n",
+    args.output.write_text(json.dumps(build(args.clickhouse, cfg, load_profile(cfg), by_asn=args.by_asn), ensure_ascii=False, indent=2) + "\n",
                            encoding="utf-8")

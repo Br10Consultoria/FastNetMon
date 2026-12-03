@@ -9,7 +9,7 @@ from pathlib import Path
 from .cgnat_baseline import validate_config as validate_profile
 from .scopes import ScopeMap
 from .protocols import NAMES
-from .transit_customers import validate_customers, own_prefixes
+from .transit_customers import validate_customers, own_prefixes, validate_own_asns
 
 DEFAULT_CONFIG = "/etc/orbymon/bidir.json"
 LIMIT_SCOPES = ("dedicated", "cgnat_pool", "cgnat_private", "cgnat_subscriber")
@@ -24,7 +24,7 @@ CONFIG_KEYS = frozenset({
     "settle_minutes", "cooldown_minutes", "max_query_rows", "retention_days",
     "rules", "nat_rules"})
 OPTIONAL_CONFIG_KEYS = frozenset({"ipv6_protected_cidrs", "provider_name", "asns", "a10_sources",
-                                  "dynamic_thresholds", "strict_edge_direction", "transit_customers"})
+                                  "dynamic_thresholds", "strict_edge_direction", "transit_customers", "own_asn_prefixes"})
 RULE_KEYS = frozenset({"name", "enabled", "severity", "direction", "protocols",
                        "local_ports", "remote_ports", "split_by",
                        "consecutive_minutes", "limits"})
@@ -130,6 +130,8 @@ def validate_config(obj):
         obj["dynamic_thresholds"] = validate_settings(obj["dynamic_thresholds"])
     obj.setdefault("transit_customers", [])
     validate_customers(obj["transit_customers"])
+    obj.setdefault("own_asn_prefixes", [])
+    validate_own_asns(obj["own_asn_prefixes"])
     obj.setdefault("ipv6_protected_cidrs", [])
     v6 = obj["ipv6_protected_cidrs"]
     if not isinstance(v6, list):
