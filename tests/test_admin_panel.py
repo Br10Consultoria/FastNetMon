@@ -766,7 +766,19 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(cfg.bidir()["transit_customers"][0]["asn"], 61793)
         self.assertEqual(cfg.profile(), old_profile)
         self.assertEqual(cfg.bidir()["enabled"], old_enabled)
-        self.assertIn(b"Cliente A", self.c.get("/redes-bgp").data)
+        page = self.c.get("/redes-bgp").data.decode()
+        # O nome no textarea não comprova que a tabela foi renderizada.
+        self.assertIn("<td>Rede própria</td>", page)
+        self.assertIn("<td>Cliente A</td><td>61793</td><td>201.130.28.0/23, 2804:1968::/33</td>", page)
+        self.assertEqual(page.count("<tr>"), 3)  # cabeçalho + própria + cliente
+        self.assertIn("horário do servidor", page)
+        self.assertIn("UTC:", page)
+        with mock.patch("fmn_filters.transit_customers.report_query", return_value=("SELECT 1", ())), \
+                mock.patch.object(self.db, "_q", create=True, return_value=[(1, "in", 37500000, 30000, 5)]):
+            traffic = self.c.get("/redes-bgp?traffic=1").data.decode()
+        self.assertIn("<td>Cliente A</td><td>61793</td><td>201.130.28.0/23, 2804:1968::/33</td>", traffic)
+        self.assertIn("1.00 / 100", traffic)
+        self.assertEqual(traffic.count("<tr>"), 3)
         before = cfg.bidir()
         self.post("/redes-bgp", customers="A | 61793 | 201.130.28.0/23\nB | 61793 | 201.130.28.0/24")
         self.assertEqual(cfg.bidir(), before)
