@@ -65,9 +65,12 @@ if [[ -s /etc/orbymon/bidir.json ]]; then
   [[ ! -f "$CH_DS" ]] || CH_ARGS+=(--clickhouse)
   python3 "$BASE/grafana/build_asn_groups.py" --config /etc/orbymon/bidir.json \
     --output "$TMP_DASH/orbyflow-grupos-asn.json" "${CH_ARGS[@]}"
+  PYTHONPATH="$BASE/src" "$BASE/.venv/bin/python" "$BASE/grafana/build_transit_networks.py" \
+    --config /etc/orbymon/bidir.json --output "$TMP_DASH/orbyflow-redes-bgp.json" "${CH_ARGS[@]}"
+  DASHBOARDS+=" orbyflow-redes-bgp.json"
 fi
 src_of() {
-  if [[ "$1" == orbyflow-grupos-asn.json && -f "$TMP_DASH/$1" ]]; then echo "$TMP_DASH/$1"
+  if [[ -f "$TMP_DASH/$1" ]]; then echo "$TMP_DASH/$1"
   elif [[ -f "$CH_DS" && -f "$BASE/grafana/dashboards-clickhouse/$1" ]]; then echo "$BASE/grafana/dashboards-clickhouse/$1"
   else echo "$BASE/grafana/dashboards/$1"; fi
 }

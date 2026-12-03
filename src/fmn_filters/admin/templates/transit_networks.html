@@ -23,6 +23,7 @@
   {% include "_csrf.html" %}
   <h2>Cadastro de clientes de trânsito</h2>
   <p>Uma rede por linha: Nome | ASN | prefixos separados por espaço. A rede própria é gerenciada no menu Rede. Salvar substitui a lista de clientes.</p>
+  <p class="muted">Para atualizar os filtros do dashboard Grafana após alterar redes, clientes ou bordas, execute como administrador <code>bash scripts/deploy-live-dashboards.sh</code> no servidor.</p>
   <textarea name="customers" rows="8" placeholder="Cliente A | 64500 | 177.10.0.0/24 2804:abcd::/32">{{ customer_text }}</textarea>
   <button>Salvar cadastro</button>
 </form>

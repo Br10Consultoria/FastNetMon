@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "grafana"))
 import clickhouse_sql as cs  # noqa: E402
 import build_asn_groups as ag  # noqa: E402
+import build_transit_networks as tr  # noqa: E402
 
 try:
     from chdb import session as chs
@@ -161,6 +162,27 @@ class RunTests(unittest.TestCase):
                 sql = expand(p["targets"][0]["rawSql"].replace("${lado}", side))
                 res = json.loads(str(self.s.query(sql + " SETTINGS join_use_nulls=1 FORMAT JSON")))
                 self.assertIn("data", res)
+
+    def test_transit_dashboard_queries(self):
+        cfg = {"source": "huawei", "observation_ifindexes": {"in": [10], "out": [10]},
+               "transit_customers": [{"name": "Cliente", "asn": 262687,
+                                      "cidrs": ["45.238.170.0/23", "2804:4fa8::/32"]}]}
+        dash = tr.build(True, cfg, {"protected_cidrs": ["187.87.201.0/24"]})
+        for family in ("all", "4", "6"):
+            for group in ("all", "0", "1"):
+                for p in dash["panels"]:
+                    sql = expand(p["targets"][0]["rawSql"].replace("${familia:sqlstring}", "'" + family + "'")
+                                 .replace("${rede:sqlstring}", "'" + group + "'")
+                                 .replace("now('UTC')", "toDateTime(%d)" % (TO + 3600)))
+                    rows = json.loads(str(self.s.query(sql + " FORMAT JSON")))["data"]
+                    if group == "0":
+                        self.assertTrue(all(r.get("metric", r.get("Rede")) == "Rede própria" for r in rows))
+                    if family == "6" and group == "0":
+                        self.assertEqual(rows, [])
+                    if family == "all" and group == "all" and p["title"] == "Download por rede":
+                        self.assertEqual({r["metric"] for r in rows}, {"Rede própria", "Cliente: Cliente (AS262687)"})
+                    if family == "all" and group == "all" and p["title"] == "Upload por rede":
+                        self.assertEqual({r["metric"] for r in rows}, {"Cliente: Cliente (AS262687)"})
 
     def test_pool_and_interface_names_resolved(self):
         dash = json.loads((ROOT / "grafana" / "dashboards-clickhouse" / "orbyflow-cgnat.json").read_text())

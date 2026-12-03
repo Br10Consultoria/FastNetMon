@@ -15,3 +15,20 @@ tráfego interno nem identificação de anúncios BGP neste recurso.
 Esta etapa não altera o detector F4, CGNAT, mitigação, coleta, alertas
 ou dashboards Grafana. A detecção por cliente e coleta de rotas BGP são
 etapas posteriores. Valide a consulta com os contadores do equipamento.
+
+## Dashboard Grafana (etapa 2)
+
+Execute `bash scripts/deploy-live-dashboards.sh` após salvar redes,
+clientes ou ifIndexes. O dashboard **Redes e clientes BGP** (UID
+`orbyflow-redes-bgp`) é gerado com o cadastro local, sem segredos,
+usando ClickHouse quando configurado, ou MariaDB. Não reinicia serviços.
+Filtros de rede/cliente e família IPv4/IPv6; séries de banda por minuto
+e tabelas de volume, pacotes e minutos observados. Usa a mesma seleção
+de borda/direção da consulta administrativa, excluindo os três minutos
+mais recentes. Não soma tráfego interno e não converte ausência em zero.
+O cadastro atual classifica também os fluxos históricos.
+
+O ASN no nome do cliente é informativo. A rede própria ainda não tem
+mapeamento ASN por prefixo; a consolidação exata de um ASN compartilhado
+entre rede própria e cliente fica para etapa posterior. Não há coleta de
+rotas, alertas por cliente ou alteração de mitigação nesta etapa.
