@@ -763,6 +763,35 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                                history_error=history_error, error=error, form=form, tz_choices=TZ_CHOICES,
                                requested=request.method == "POST", kinds=sw.KINDS)
 
+    @app.route("/trafego-portas", methods=["GET", "POST"])
+    def ports_investigation():
+        from datetime import datetime, timezone
+        from .. import port_investigation as pi
+        from . import snmp_inventory as si
+        end=datetime.now(timezone.utc).replace(tzinfo=None,second=0,microsecond=0)-timedelta(minutes=3)
+        form=dict(start=(end-timedelta(hours=1)).isoformat(timespec="minutes"),end=end.isoformat(timespec="minutes"),direction="out",protocol="both",src="",dst="",port="",asn="",country="",iface="",group="")
+        result,error,labels,names=None,None,[],{}
+        try:
+            cfg=config.bidir();profile=config.profile(cfg)
+            labels=pi.options(cfg,profile)
+            names=si.bound_names(config.p.backups.parent)
+            if request.method=="GET":
+                for k in ("src","dst","port","protocol","direction"):
+                    if k in request.args: form[k]=request.args[k][:100]
+            else:
+                form.update({k:request.form.get(k,"")[:128] for k in form})
+                opts=pi.parse(form,labels)
+                result=pi.report(store._q,cfg,profile,opts)
+                audit("consulta_portas","Consulta passiva %s a %s UTC, %s"%(opts["start"],opts["end"],opts["direction"]))
+                if request.form.get("action")=="csv":
+                    return Response(pi.export(result),content_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=orbyflow-evidencias-portas.csv","Cache-Control":"no-store"})
+        except ValueError as exc:
+            error=str(exc)
+        except Exception:
+            app.logger.exception("Investigação de portas indisponível")
+            error="Consulta indisponível; confira coleta F2 ou reduza a janela."
+        return render_template("port_investigation.html",form=form,result=result,error=error,labels=labels,names=names)
+
     @app.route("/seguranca-bgp")
     def bgp_security_page():
         checks, signals, listings, sources = [], [], [], []
