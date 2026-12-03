@@ -2,7 +2,7 @@
 Independent of TCP and mitigation; one face per direction, closed ten-minute windows.
 """
 from collections import defaultdict
-from datetime import timedelta
+from datetime import timedelta,datetime,timezone
 from . import scan_watch as sw
 import argparse,json
 
@@ -38,8 +38,11 @@ def findings(rows,direction):
                             truncated=len(ordered)>sw.MAX_EVIDENCE,threshold=threshold))
     return sorted(out,key=lambda r:(r["kind"],r["src_ip"],r["target_key"]))
 
+def closed_end(now=None):
+    return sw.closed_end((now or datetime.now(timezone.utc))-timedelta(minutes=3))
+
 def run(db,cfg,profile,end=None,dry_run=False):
-    end=end or sw.closed_end();begin=end-timedelta(minutes=sw.WINDOW)
+    end=end or closed_end();begin=end-timedelta(minutes=sw.WINDOW)
     nets=sw.networks(cfg,profile)
     counts={};signals=[]
     try:

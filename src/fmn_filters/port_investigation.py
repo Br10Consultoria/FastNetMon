@@ -117,13 +117,20 @@ def report(q,cfg,profile,o):
     rank=sorted([(p,port,b*8/secs/1e6,pk/secs,n,len(ips)) for (p,port),(b,pk,n,ips) in ports.items()],key=lambda x:-x[2])
     asrank=sorted([(a,", ".join(sorted(names)),n,len(ips),100*n/max(1,records),b*8/secs/1e6) for a,(b,n,ips,names) in asns.items()],key=lambda x:-x[2])
     recurrence=[]
-    if o["src"] and o["src"].num_addresses==1 and o["protocol"]!="udp":
-        a=[str(o["src"].network_address),o["direction"],o["start"],o["end"]]
-        sql="SELECT bucket_end,kind,target_key,destinations,ports,records FROM orby_scan_findings WHERE src_ip=%s AND direction=%s AND bucket_end>%s AND bucket_end<=%s"
-        if o["port"]:
-            sql+=" AND kind IN ('horizontal','smtp25','firewall') AND target_key=%s";a.append(str(o["port"]))
-        recurrence=q(sql+" ORDER BY bucket_end DESC LIMIT 100",tuple(a))
-    return dict(rows=rows,sources=len({r["src_ip"] for r in rows}),destinations=len({r["dst_ip"] for r in rows}),records=records,mbps=sum(float(r["bytes"]) for r in rows)*8/secs/1e6,pps=sum(float(r["packets"]) for r in rows)/secs,rank=rank[:30],asrank=asrank[:30],pairs=len(pairs),checked=len(checked),reverse=len(rev),reverse_error=reverse_error,recurrence=recurrence)
+    recurrence_error=[]
+    if o["src"] and o["src"].num_addresses==1:
+        for proto,table in (("tcp","orby_scan_findings"),("udp","orby_udp_findings")):
+            if o["protocol"] not in ("both",proto): continue
+            a=[str(o["src"].network_address),o["direction"],o["start"],o["end"]]
+            sql="SELECT bucket_end,kind,target_key,destinations,ports,records FROM "+table+" WHERE src_ip=%s AND direction=%s AND bucket_end>%s AND bucket_end<=%s"
+            if o["port"]:
+                sql+=" AND kind IN ('horizontal','smtp25','firewall') AND target_key=%s";a.append(str(o["port"]))
+            try:
+                recurrence.extend((t,proto.upper()+" / "+k,target,d,n,r) for t,k,target,d,n,r in q(sql+" ORDER BY bucket_end DESC LIMIT 100",tuple(a)))
+            except Exception:
+                recurrence_error.append(proto.upper())
+        recurrence=sorted(recurrence,key=lambda x:x[0],reverse=True)[:100]
+    return dict(rows=rows,sources=len({r["src_ip"] for r in rows}),destinations=len({r["dst_ip"] for r in rows}),records=records,mbps=sum(float(r["bytes"]) for r in rows)*8/secs/1e6,pps=sum(float(r["packets"]) for r in rows)/secs,rank=rank[:30],asrank=asrank[:30],pairs=len(pairs),checked=len(checked),reverse=len(rev),reverse_error=reverse_error,recurrence=recurrence,recurrence_error=recurrence_error)
 
 def export(result):
     out=StringIO(newline="");w=csv.writer(out,delimiter=";")

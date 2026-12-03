@@ -732,10 +732,9 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
     @app.route("/varreduras-udp")
     def udp_watch_page():
         from .. import udp_watch as uw
-        from ..scan_watch import closed_end
         windows,events,missing,error=[],[],[],None
         try:
-            end=closed_end()
+            end=uw.closed_end()
             first=end-timedelta(hours=24)+timedelta(minutes=10)
             windows=store._q("SELECT bucket_end,observed_in,observed_out,signals,checked_at FROM orby_udp_windows WHERE bucket_end>=%s AND bucket_end<=%s ORDER BY bucket_end DESC",(first,end))
             seen={r[0] for r in windows}
