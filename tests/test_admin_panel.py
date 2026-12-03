@@ -818,7 +818,8 @@ class PanelTests(unittest.TestCase):
                       period="60", tz="UTC", action="executar")
         self.assertIn("quem é?".encode(), r.data)
         r = self.post("/analise", expr="dst ip 1.2.3", mode="ip", period="60", action="executar")
-        self.assertIn(b"incomplete IP", r.data)
+        # nfdump 1.7.5 mudou a mensagem, mas ambos rejeitam IP incompleto.
+        self.assertRegex(r.data, rb"incomplete IP|Can not parse/lookup [^<]* to an IP address")
         self.post("/analise", expr="@src_pools and dst port 25", name="Spam dos pools", action="salvar")
         mine = [x for x in self.db.saved if x["name"] == "Spam dos pools"][0]
         self.assertEqual(mine["created_by"], "admin")

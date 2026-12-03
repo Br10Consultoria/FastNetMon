@@ -204,6 +204,15 @@ def _csv_blocks(text):
         data = list(csv.DictReader(io.StringIO("\n".join(lines))))
         if "firstSeen" in lines[0].split(","):
             data = [{_RECORD_ALIASES.get(k, k): v for k, v in row.items()} for row in data]
+            # CSV gerado por -A srcip,dstip inclui firstSeen e duration,
+            # mas nao lastSeen. Recuperar o fim sem inventar portas/ASNs.
+            for row in data:
+                if not row.get("te") and row.get("ts") and row.get("td"):
+                    try:
+                        end = datetime.fromisoformat(row["ts"]) + timedelta(seconds=float(row["td"]))
+                        row["te"] = end.isoformat(sep=" ", timespec="milliseconds")
+                    except (ValueError, TypeError, OverflowError) as exc:
+                        raise QueryError("intervalo CSV de fluxo inválido") from exc
     return data, summary
 
 
@@ -293,7 +302,10 @@ def run(expr, start, end, mode, order, limit, flow_dir, table, lock_path=None, b
             # top N por -s record (com -A no modo pares). Nao usar -c: no nfdump ele limita os fluxos LIDOS,
             # nao os mostrados (o resultado seria "os primeiros N", nao "os maiores N").
             agg = ["-A", "srcip,dstip"] if mode == "pair" else []
-            out = _run(rng + agg + ["-o", record_output(), "-s", "record/%s" % order, "-n", str(limit), expanded], left())
+            # -A exige o literal "csv" no nfdump 1.7.5: o proprio leitor
+            # gera o formato com os campos da chave de agregacao.
+            output = "csv" if mode == "pair" else record_output()
+            out = _run(rng + agg + ["-o", output, "-s", "record/%s" % order, "-n", str(limit), expanded], left())
             rows, res.summary = _csv_blocks(out)
             if mode == "pair":
                 res.columns = ["Origem", "Destino", "Pacotes", "Bytes", "bytes/pacote", "Início", "Fim"]

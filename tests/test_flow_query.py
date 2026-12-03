@@ -44,6 +44,18 @@ class CSVCompatibilityTests(unittest.TestCase):
         raw = "Summary\nflows,bytes,packets,avg_bps,avg_pps,avg_bpp\n90,29423940,21249,78463840,7083,1384\n"
         self.assertEqual(fq.protocol_summary(raw)["bytes"], "29423940")
 
+    def test_new_pair_fields(self):
+        raw = ("firstSeen,duration,srcAddr,dstAddr,packets,bytes,bps,bpp,flows\n"
+               "2026-11-01 13:54:29.500,1.750,203.0.113.159,45.238.170.70,1000,1400000,6400000,1400,2\n")
+        rows, summary = fq._csv_blocks(raw)
+        self.assertEqual(rows[0]["sa"], "203.0.113.159")
+        self.assertEqual(rows[0]["da"], "45.238.170.70")
+        self.assertEqual(rows[0]["ibyt"], "1400000")
+        self.assertEqual(rows[0]["ipkt"], "1000")
+        self.assertEqual(rows[0]["te"], "2026-11-01 13:54:31.250")
+        self.assertNotIn("sp", rows[0])
+        self.assertFalse(summary)
+
     def test_new_record_fields(self):
         raw = ("firstSeen,lastSeen,duration,srcAddr,dstAddr,srcPort,dstPort,proto,flags,srcTos,inPackets,inBytes,input,output,srcAS,dstAS\n"
                "2026-11-01 13:54:29.000,2026-11-01 13:54:30.000,1.000,203.0.113.159,45.238.170.70,11089,0,17,........,0,500,700000,334,0,64512,15169\n")
@@ -120,6 +132,10 @@ class RunTests(unittest.TestCase):
         r = self.q("any", mode="pair", limit=4)
         self.assertEqual(r.columns[:2], ["Origem", "Destino"])
         self.assertEqual(r.rows[0]["Bytes"], 1400000.0)
+        self.assertEqual(r.rows[0]["Pacotes"], 1000.0)
+        self.assertTrue(r.rows[0]["Fim"])
+        self.assertGreaterEqual(r.rows[0]["Fim"], r.rows[0]["Início"])
+        self.assertEqual(r.summary["bytes"], self.q("any", mode="proto", limit=1).summary["bytes"])
 
         class Geo:
             def lookup(self, ip):
