@@ -17,6 +17,8 @@ fi
 if [[ -d "$D" ]]; then
     bash "$BASE/scripts/setup-dashboard-catalog.sh" "$@"
 fi
+mariadb orbymon < "$BASE/sql/investigation_cases.sql"
+mariadb -e "GRANT SELECT, INSERT ON orbymon.orby_investigation_notes TO 'orbymon_admin'@'127.0.0.1'"
 systemctl restart orbymon-admin.service
 systemctl is-active orbymon-admin.service
 echo "Somente investigação; nenhuma alteração em mitigação, roteador ou coleta."

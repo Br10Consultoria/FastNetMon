@@ -763,6 +763,31 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                                history_error=history_error, error=error, form=form, tz_choices=TZ_CHOICES,
                                requested=request.method == "POST", kinds=sw.KINDS)
 
+    @app.route("/central-investigacao", methods=["GET","POST"])
+    def investigation_center():
+        from .. import investigation_cases as ic
+        from ..scan_watch import KINDS
+        result,error,rows,limited,selected=None,None,[],False,None
+        hours=24
+        try:
+            hours=int(request.args.get("hours","24"))
+            if request.method=="POST":
+                selected=ic.key(request.form)
+                state,msg=ic.note(request.form)
+                ic.add_note(store._q,selected,state,msg,g.user["username"])
+                audit("validacao_investigacao","%s %s %s %s: %s"%(*selected,state))
+                return redirect(url_for("investigation_center",ip=selected[0],direction=selected[1],kind=selected[2],target=selected[3]))
+            rows,limited=ic.list_cases(store._q,hours)
+            if request.args.get("ip"):
+                selected=ic.key(request.args)
+                result=ic.detail(store._q,selected)
+        except ValueError as exc:
+            error=str(exc)
+        except Exception:
+            app.logger.exception("Central de investigação indisponível")
+            error="Central indisponível; confira instalação das tabelas e log do painel."
+        return render_template("investigation_center.html",rows=rows,limited=limited,selected=selected,result=result,error=error,hours=hours,kinds=KINDS,states=ic.STATES)
+
     @app.route("/trafego-portas", methods=["GET", "POST"])
     def ports_investigation():
         from datetime import datetime, timezone

@@ -17,7 +17,7 @@ def build(ch,cfg,profile):
     pred=[]
     for direction,col,face,iface in (("in","dst_ip",0,"input_if"),("out","src_ip",1,"output_if")):
         ids=cfg["observation_ifindexes"].get(direction,[])
-        if not ids or not groups: continue
+        if cfg.get("source")!="huawei" or not ids or not groups: continue
         if any(type(x) is not int or x<=0 for x in ids): raise ValueError("ifIndex inválido")
         scopes=[]
         for i,(_,cidrs) in enumerate(groups):
