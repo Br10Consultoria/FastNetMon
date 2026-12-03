@@ -1,6 +1,7 @@
 """Bounded, passive correlation by exact IP. Each source retains its own semantics."""
 from datetime import datetime,timedelta,timezone
 from ipaddress import ip_address,ip_network
+from time import monotonic
 from . import scan_watch as sw,port_investigation as pi
 
 CAP=100
@@ -14,9 +15,12 @@ def collect(q,cfg,profile,ip,hours,now=None):
     nets=sw.networks(cfg,profile)
     owner=[(str(n),label) for n,label in nets if n.version==addr.version and addr in n]
     sections={}
+    deadline=monotonic()+18
     def section(name,cols,sql,args,cap=CAP):
         try:
-            rows=q("SET STATEMENT max_statement_time=8 FOR "+sql,args)
+            remaining=min(4,deadline-monotonic())
+            if remaining<0.5: raise TimeoutError("Limite total de consulta")
+            rows=q("SET STATEMENT max_statement_time=%.2f FOR "%remaining+sql,args)
             sections[name]=dict(cols=cols,rows=rows[:cap],limited=len(rows)>cap,error=False)
         except Exception:
             sections[name]=dict(cols=cols,rows=[],limited=False,error=True)
@@ -43,7 +47,9 @@ def collect(q,cfg,profile,ip,hours,now=None):
     # report incomplete rather than silently treating missing matches as clean.
     name="Blacklists ativas — estado atual"
     try:
-        raw=q("SET STATEMENT max_statement_time=8 FOR SELECT entry,source_label,category,first_seen,last_seen FROM orby_reputation_listings WHERE removed_at IS NULL LIMIT 10001",())
+        remaining=min(4,deadline-monotonic())
+        if remaining<0.5: raise TimeoutError("Limite total de consulta")
+        raw=q("SET STATEMENT max_statement_time=%.2f FOR "%remaining+"SELECT entry,source_label,category,first_seen,last_seen FROM orby_reputation_listings WHERE removed_at IS NULL LIMIT 10001",())
         if len(raw)>10000: raise ValueError("Limite de listagens")
         matches=[]
         for row in raw:
@@ -90,3 +96,27 @@ def collect(q,cfg,profile,ip,hours,now=None):
         if sections[name]["rows"]: reasons.append(name+": verificar papel e evidências.")
     priority="Revisão prioritária" if len(scan_windows)>=2 else "Revisar evidências" if reasons else "Sem indicador adicional nas consultas disponíveis"
     return dict(ip=ip,start=start,end=end,traffic_end=stop,owner=owner,sections=sections,priority=priority,reasons=reasons,incomplete=any(s["error"] or s["limited"] for s in sections.values()))
+
+def render_report(result,ptr=None):
+    def clean(v):
+        return str(v if v is not None else "—").replace("\r"," ").replace("\n"," ").replace("\t"," ")
+    lines=["ORBYFLOW — RELATÓRIO TÉCNICO PARA REVISÃO",
+           "IP: "+result["ip"],"Período UTC: %s a %s"%(result["start"],result["end"]),
+           "Fluxos até UTC: "+str(result["traffic_end"]),
+           "Cadastro atual: "+("; ".join(n+" — "+label for n,label in result["owner"]) or "Fora dos prefixos cadastrados"),
+           "Prioridade de investigação: "+result["priority"],
+           "Não é confirmação de ataque ou autoria. Revise e remova dados de terceiros antes de encaminhar.",
+           "Registros são amostrados; bytes/pacotes estimados; ausência de dados não comprova segurança.",
+           "Não some eventos de fontes distintas; as fontes podem se sobrepor.",
+           "C2: agregados primeiro/último registro sobrepostos ao período. Reputação: estado atual, não histórico."]
+    if result["incomplete"]: lines.append("ATENÇÃO: uma ou mais seções indisponíveis ou limitadas.")
+    lines.extend(result["reasons"])
+    if ptr: lines.append("PTR: "+clean(ptr["status"])+" — "+", ".join(clean(n) for n in ptr["names"]))
+    for title,s in result["sections"].items():
+        lines.extend(["",title])
+        if s["error"]: lines.append("Fonte indisponível.");continue
+        if s["limited"]: lines.append("Exibindo até 100 resultados.")
+        lines.append(" | ".join(s["cols"]))
+        lines.extend(" | ".join(clean(v) for v in row) for row in s["rows"])
+        if not s["rows"]: lines.append("Nenhuma correspondência na fonte consultada.")
+    return "\n".join(lines)+"\n"

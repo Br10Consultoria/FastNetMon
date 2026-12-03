@@ -834,6 +834,8 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                     ptr=dict(status="Cache PTR indisponível",names=[])
                 if request.method=="POST":
                     audit("evidencias_ip",ip+" "+str(hours)+"h")
+                    if form.get("action")=="report":
+                        return Response(ie.render_report(result,ptr),content_type="text/plain; charset=utf-8",headers={"Content-Disposition":"attachment; filename=orbyflow-evidencias-ip.txt","Cache-Control":"no-store"})
         except ValueError as exc:
             error=str(exc)
         except Exception:
