@@ -1,0 +1,42 @@
+{% extends "base.html" %}{% block title %}Varreduras TCP{% endblock %}
+{% block body %}
+<h1>Varreduras TCP e evidências de abuso</h1>
+<p class="muted">Observação passiva Huawei: uma face de cada borda, redes próprias e clientes BGP cadastrados. Não executa bloqueios. NetStream amostrado: registros não são conexões, e a F2 não guarda flags TCP ou porta de origem. Não comprova tentativa de autenticação, infecção nem autoria. IP de pool não identifica assinante.</p>
+<section class="card">
+<h2>Consulta de denúncia (inclusive baixo volume)</h2>
+<form method="post" autocomplete="off">{% include "_csrf.html" %}
+<div class="grid">
+<label>IP de origem <input name="source_ip" value="{{ form.source_ip }}" placeholder="201.130.30.235"></label>
+<label>IP de destino (opcional se origem informada) <input name="target_ip" value="{{ form.target_ip }}"></label>
+<label>Porta de destino TCP <input name="port" value="{{ form.port }}" placeholder="22"></label>
+<label>Início <input name="start" value="{{ form.start }}" placeholder="2026-11-23 01:27:17"></label>
+<label>Fim <input name="end" value="{{ form.end }}" placeholder="2026-11-23 01:28:02"></label>
+<label>Fuso <select name="tz">{% for z in tz_choices %}<option {{ 'selected' if z==form.tz }}>{{ z }}</option>{% endfor %}</select></label>
+</div>
+<button>Consultar evidências</button>
+</form>
+<p class="muted">Janela de até 2 horas, arredondada para minutos UTC completos. Apenas dados ainda retidos no MariaDB. Resultados são pares observados, não horários exatos de conexão.</p>
+{% if error %}<p class="flash">{{ error }}</p>{% elif requested %}
+{% if rows %}
+<div class="scroll"><table><tr><th>Origem</th><th>Destino</th><th>Porta</th><th>Sentido</th><th>Rede local</th><th>ifIndex entrada/saída</th><th>Registros</th><th>Primeiro / último minuto UTC</th></tr>
+{% for r in rows %}<tr><td>{{ r.src_ip }}</td><td>{{ r.dst_ip }}</td><td>{{ r.dst_port }}</td><td>{{ r.direction }}</td><td>{{ r.network }}</td><td>{{ r.input_if }} / {{ r.output_if }}</td><td>{{ r.records }}</td><td>{{ r.first }} / {{ r.last }}</td></tr>{% endfor %}</table></div>
+{% else %}<p>Nenhum registro correspondente observado. Não significa que a conexão não ocorreu: retenção, amostragem e caminho de tráfego limitam a cobertura.</p>{% endif %}
+{% endif %}
+</section>
+<section class="card"><h2>Suspeitas automáticas (últimas 24 h; até 100 resultados)</h2>
+<p>Horizontal: 5 destinos distintos observados na mesma porta de serviço de risco. Vertical: 8 portas de serviço distintas observadas para o mesmo destino. Janela de 10 minutos; limites iniciais para calibrar. Tráfego legítimo pode satisfazê-los.</p>
+{% if history_error %}<p class="flash">{{ history_error }}</p>{% endif %}
+{% for t, f in findings %}
+<details><summary><b>{{ kinds.get(f.kind,f.kind) }}</b> · {{ f.src_ip }} · {{ f.direction }} · {{ f.target_key }} · {{ t }} UTC (fim)</summary>
+<p>{{ f.destinations }} destinos · {{ f.ports }} portas · {{ f.records }} registros · {{ f.networks|join(', ') }}</p>
+<div class="scroll"><table><tr><th>Origem</th><th>Destino</th><th>Porta</th><th>Rede local</th><th>ifIndex entrada/saída</th><th>Registros</th><th>Primeiro/último minuto UTC</th></tr>
+{% for r in f.evidence %}<tr><td>{{ r.src_ip }}</td><td>{{ r.dst_ip }}</td><td>{{ r.dst_port }}</td><td>{{ r.network }}</td><td>{{ r.input_if }} / {{ r.output_if }}</td><td>{{ r.records }}</td><td>{{ r.first }} / {{ r.last }}</td></tr>{% endfor %}</table></div>
+{% if f.truncated %}<p>Exibindo até 50 pares/interfaces; totais usam todos os pares observados. Consulte a denúncia para detalhar.</p>{% endif %}
+</details>
+{% else %}<p class="muted">Nenhuma suspeita registrada nesta visão.</p>{% endfor %}
+</section>
+<section class="card"><h2>Últimas janelas processadas (UTC)</h2>
+<div class="scroll"><table><tr><th>Fim da janela</th><th>Pares/portas/interfaces observados</th><th>Suspeitas</th><th>Processado em</th></tr>
+{% for t,n,s,checked in windows %}<tr><td>{{ t }}</td><td>{{ n }}</td><td>{{ s }}</td><td>{{ checked }}</td></tr>{% else %}<tr><td colspan="4">Sem execução registrada.</td></tr>{% endfor %}</table></div>
+<p class="muted">Uma janela vazia não significa rede livre de ataques. Janelas ausentes não foram avaliadas; confira o timer e a coleta.</p></section>
+{% endblock %}

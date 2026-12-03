@@ -612,6 +612,60 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                                urlhaus_key_set=bool(current.get("URLHAUS_AUTH_KEY")),
                                human_bytes=human_bytes)
 
+    @app.route("/varreduras", methods=["GET", "POST"])
+    def scan_watch_page():
+        from datetime import timezone
+        from zoneinfo import ZoneInfo
+        from .. import scan_watch as sw
+        from ..abuse_lookup import parse_time
+        form = {k: request.form.get(k, "") for k in
+                ("source_ip", "target_ip", "port", "start", "end", "tz")}
+        form["tz"] = form["tz"] if form["tz"] in TZ_CHOICES else "UTC"
+        windows, findings, rows, error, history_error = [], [], [], None, None
+        try:
+            windows = store._q("SELECT bucket_end,observed,signals,checked_at FROM orby_scan_windows "
+                               "ORDER BY bucket_end DESC LIMIT 12")
+            raw = store._q("SELECT bucket_end,detail FROM orby_scan_findings "
+                           "WHERE bucket_end>=UTC_TIMESTAMP()-INTERVAL 24 HOUR "
+                           "ORDER BY bucket_end DESC,records DESC LIMIT 100")
+            findings = [(t, json.loads(d)) for t, d in raw]
+        except Exception:
+            app.logger.exception("Histórico de varreduras indisponível")
+            history_error = "Histórico indisponível: confira instalação e serviço scan-watch."
+        if request.method == "POST":
+            try:
+                tz = timezone.utc if form["tz"] == "UTC" else ZoneInfo(form["tz"])
+                start = parse_time(form["start"], tz)
+                end = parse_time(form["end"], tz)
+                if start is None or end is None or end <= start:
+                    raise ValueError("informe início e fim válidos")
+                begin = start.replace(second=0, microsecond=0)
+                stop = end.replace(second=0, microsecond=0) + (
+                    timedelta(minutes=1) if end.second or end.microsecond else timedelta(0))
+                cfg = config.bidir()
+                nets = sw.networks(cfg, config.profile(cfg))
+                for direction in ("in", "out"):
+                    sql, params = sw.query(cfg, nets, begin, stop, direction, automatic=False,
+                                           source_ip=form["source_ip"].strip(), target_ip=form["target_ip"].strip(),
+                                           port=int(form["port"]) if form["port"].strip() else None)
+                    result = store._q(sql, params)
+                    if len(result) > sw.MAX_ROWS:
+                        raise ValueError("muitos resultados; reduza a janela")
+                    rows.extend(sw.annotate((dict(zip(sw.FIELDS, r)) for r in result), nets, direction))
+                if len(rows) > 500:
+                    raise ValueError("mais de 500 pares; refine IP, porta ou horário para exibir todos")
+                rows.sort(key=lambda r: (r["first"], r["src_ip"], r["dst_ip"], r["dst_port"]))
+                audit("consulta_varreduras", "IP origem %s destino %s, %s a %s UTC" %
+                      (form["source_ip"], form["target_ip"], begin, stop))
+            except ValueError as exc:
+                rows, error = [], str(exc)
+            except Exception:
+                app.logger.exception("Consulta de evidências de varredura falhou")
+                rows, error = [], "Consulta indisponível; verifique a coleta F2 e o log do painel."
+        return render_template("scan_watch.html", windows=windows, findings=findings, rows=rows,
+                               history_error=history_error, error=error, form=form, tz_choices=TZ_CHOICES,
+                               requested=request.method == "POST", kinds=sw.KINDS)
+
     @app.route("/redes-bgp", methods=["GET", "POST"])
     def transit_networks():
         from ..transit_customers import (parse_customers, own_prefixes, validate_customers, report_query,
