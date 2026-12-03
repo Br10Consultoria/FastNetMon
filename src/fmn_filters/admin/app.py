@@ -612,6 +612,42 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                                urlhaus_key_set=bool(current.get("URLHAUS_AUTH_KEY")),
                                human_bytes=human_bytes)
 
+    @app.route("/redes-bgp", methods=["GET", "POST"])
+    def transit_networks():
+        from ..transit_customers import parse_customers, own_prefixes, validate_customers, report_query
+        from .db import utcnow
+        cfg = config.bidir()
+        profile = config.profile(cfg)
+        own = own_prefixes(cfg, profile)
+        if request.method == "POST":
+            def apply():
+                new = parse_customers(request.form.get("customers", ""))
+                validate_customers(new, own)
+                before = cfg.get("transit_customers", [])
+                cfg["transit_customers"] = new
+                config.save_bidir(cfg)
+                return {"antes": before, "depois": new}
+            safe("clientes_bgp_salvos", apply, "Redes de trânsito salvas. Mitigação e CGNAT inalterados.")
+            return redirect(url_for("transit_networks"))
+        customers = cfg.get("transit_customers", [])
+        groups = [{"name": "Rede própria", "asn": None, "cidrs": own}] + customers
+        end = utcnow().replace(second=0, microsecond=0) - timedelta(minutes=3)
+        data, error = {}, None
+        requested = request.args.get("traffic") == "1"
+        if requested:
+            try:
+                validate_customers(customers, own)
+                sql, params = report_query(groups, cfg, end)
+                for gid, direction, nbytes, packets, minutes in store._q(sql, params):
+                    data[(gid, direction)] = (float(nbytes)*8/300/1e6, float(packets)/300, minutes)
+            except Exception:
+                app.logger.exception("Consulta de redes BGP falhou")
+                error = "Consulta indisponível: verifique as bordas Huawei, a coleta F2 e o log do painel."
+        return render_template("transit_networks.html", groups=groups, data=data, error=error,
+                               requested=requested, begin=end-timedelta(minutes=5), end=end,
+                               customer_text="\n".join("%s | %s | %s" % (c["name"], c["asn"], " ".join(c["cidrs"]))
+                                                       for c in customers))
+
     @app.route("/grupos-asn", methods=["GET", "POST"])
     def asn_groups():
         from ..asn_groups import parse_members

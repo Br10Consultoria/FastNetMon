@@ -1,0 +1,29 @@
+{% extends "base.html" %}{% block title %}Redes e clientes BGP{% endblock %}
+{% block body %}
+<h1>Redes e clientes BGP</h1>
+<p class="muted">Cadastro de monitoramento por prefixo IPv4/IPv6. Não altera sessões BGP, pools CGNAT, detector F4 ou autorização de mitigação. O ASN é informativo; prefixos não podem se sobrepor. Cadastro não comprova anúncio BGP.</p>
+<section class="card">
+  <h2>Banda observada nas bordas Huawei</h2>
+  <p>Janela de cinco minutos completos, com atraso de três minutos: {{ begin }} a {{ end }} UTC. Estimativa NetStream por face ingress/egress, não inclui tráfego que não passa pelas bordas cadastradas.</p>
+  <form method="get"><button name="traffic" value="1">Consultar banda</button></form>
+  {% if error %}<p class="bad">{{ error }}</p>{% endif %}
+  <div class="scroll"><table>
+    <tr><th>Rede</th><th>ASN</th><th>Prefixos</th><th>Download (Mbps / PPS)</th><th>Upload (Mbps / PPS)</th></tr>
+    {% for group in groups %}{% set gid = loop.index0 %}
+    <tr><td>{{ group.name }}</td><td>{{ group.asn or 'Rede própria' }}</td><td>{{ group.cidrs|join(', ') }}</td>
+    {% for direction in ['in','out'] %}
+      {% set sample = data.get((gid,direction)) %}
+      <td>{% if sample %}{{ '%.2f'|format(sample[0]) }} / {{ '%.0f'|format(sample[1]) }}<br><small>{{ sample[2] }}/5 min com fluxos</small>{% elif requested and not error %}Sem fluxos observados{% else %}—{% endif %}</td>
+    {% endfor %}</tr>
+    {% endfor %}
+  </table></div>
+  <p class="muted">Sem fluxos não significa rota retirada. Não some as duas faces como banda única; fluxos entre bordas podem aparecer em ambas.</p>
+</section>
+<form method="post" class="card">
+  {% include "_csrf.html" %}
+  <h2>Cadastro de clientes de trânsito</h2>
+  <p>Uma rede por linha: Nome | ASN | prefixos separados por espaço. A rede própria é gerenciada no menu Rede. Salvar substitui a lista de clientes.</p>
+  <textarea name="customers" rows="8" placeholder="Cliente A | 64500 | 177.10.0.0/24 2804:abcd::/32">{{ customer_text }}</textarea>
+  <button>Salvar cadastro</button>
+</form>
+{% endblock %}

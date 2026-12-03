@@ -756,6 +756,22 @@ class PanelTests(unittest.TestCase):
         self.post("/ameacas", src=["feodo"], refresh_h="6", clear_key="1")
         self.assertEqual(read_env(Path(self.env["ORBYMON_THREAT_ENV"]))["THREATFOX_AUTH_KEY"], "")
 
+    def test_transit_networks_page(self):
+        self.login()
+        self.assertEqual(self.c.get("/redes-bgp").status_code, 200)
+        cfg = ConfigStore(Paths(self.env))
+        old_profile = cfg.profile()
+        old_enabled = cfg.bidir()["enabled"]
+        self.post("/redes-bgp", customers="Cliente A | 61793 | 201.130.28.0/23 2804:1968::/33")
+        self.assertEqual(cfg.bidir()["transit_customers"][0]["asn"], 61793)
+        self.assertEqual(cfg.profile(), old_profile)
+        self.assertEqual(cfg.bidir()["enabled"], old_enabled)
+        self.assertIn(b"Cliente A", self.c.get("/redes-bgp").data)
+        before = cfg.bidir()
+        self.post("/redes-bgp", customers="A | 61793 | 201.130.28.0/23\nB | 61793 | 201.130.28.0/24")
+        self.assertEqual(cfg.bidir(), before)
+        self.assertEqual(self.c.post("/redes-bgp", data={"customers": ""}).status_code, 400)
+
     def test_asn_groups_page(self):
         self.login()
         page = self.c.get("/grupos-asn")
