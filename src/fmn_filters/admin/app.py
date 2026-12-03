@@ -696,6 +696,39 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
             return redirect(url_for("firewall_audit_page"))
         return render_template("firewall_audit.html", rules=fa.load())
 
+    @app.route("/politica-varreduras", methods=["GET","POST"])
+    def scan_policy_page():
+        from .. import scan_policy as sp
+        import fcntl
+        error=None
+        try:
+            if request.method=="POST":
+                with (config.p.backups.parent / "scan-policy.lock").open("a") as lock:
+                    fcntl.flock(lock,fcntl.LOCK_EX)
+                    p=sp.load()
+                    action=request.form.get("action")
+                    if action=="thresholds":
+                        p["horizontal_min"]=int(request.form.get("horizontal_min",""))
+                        p["vertical_min"]=int(request.form.get("vertical_min",""))
+                        p["extra_ports"]=[int(x.strip()) for x in request.form.get("extra_ports","").split(",") if x.strip()]
+                    elif action=="add":
+                        p["known"].append(dict(src=request.form.get("src",""),dst=request.form.get("dst",""),direction=request.form.get("direction",""),port=int(request.form.get("port","")),reason=request.form.get("reason",""),expires=request.form.get("expires","")))
+                    elif action=="delete":
+                        idx=int(request.form.get("index","-1"))
+                        if not 0<=idx<len(p["known"]): raise ValueError("Atividade inválida")
+                        p["known"].pop(idx)
+                    else: raise ValueError("Ação inválida")
+                    config._write(sp.PATH,json.dumps(sp.validate(p),ensure_ascii=False,indent=2)+"\n")
+                audit("politica_varreduras",action)
+                flash("Política salva. Nenhuma ACL alterada; atividades conhecidas não ocultam achados.")
+                return redirect(url_for("scan_policy_page"))
+            p=sp.load()
+        except (ValueError,OSError) as exc:
+            error=str(exc)
+            try: p=sp.load()
+            except (ValueError,OSError): p=sp.validate({})
+        return render_template("scan_policy.html",policy=p,error=error)
+
     @app.route("/varreduras", methods=["GET", "POST"])
     def scan_watch_page():
         from datetime import timezone
@@ -761,13 +794,14 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
             interface_names = {}
         return render_template("scan_watch.html", interface_names=interface_names, windows=windows, findings=findings, smtp_findings=smtp_findings, firewall_findings=firewall_findings, rows=rows,
                                history_error=history_error, error=error, form=form, tz_choices=TZ_CHOICES,
-                               requested=request.method == "POST", kinds=sw.KINDS)
+                               requested=request.method == "POST", kinds=sw.KINDS, timedelta=timedelta)
 
     @app.route("/central-investigacao", methods=["GET","POST"])
     def investigation_center():
         from .. import investigation_cases as ic
         from ..scan_watch import KINDS
         result,error,rows,limited,selected=None,None,[],False,None
+        coverage=None
         hours=24
         try:
             hours=int(request.args.get("hours","24"))
@@ -778,6 +812,8 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                 audit("validacao_investigacao","%s %s %s %s: %s"%(*selected,state))
                 return redirect(url_for("investigation_center",ip=selected[0],direction=selected[1],kind=selected[2],target=selected[3]))
             rows,limited=ic.list_cases(store._q,hours)
+            from ..scan_coverage import coverage as get_coverage
+            coverage=get_coverage(store._q,hours)
             if request.args.get("ip"):
                 selected=ic.key(request.args)
                 result=ic.detail(store._q,selected)
@@ -786,7 +822,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
         except Exception:
             app.logger.exception("Central de investigação indisponível")
             error="Central indisponível; confira instalação das tabelas e log do painel."
-        return render_template("investigation_center.html",rows=rows,limited=limited,selected=selected,result=result,error=error,hours=hours,kinds=KINDS,states=ic.STATES)
+        return render_template("investigation_center.html",rows=rows,limited=limited,selected=selected,result=result,error=error,hours=hours,kinds=KINDS,states=ic.STATES,coverage=coverage,timedelta=timedelta)
 
     @app.route("/trafego-portas", methods=["GET", "POST"])
     def ports_investigation():
@@ -801,7 +837,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
             labels=pi.options(cfg,profile)
             names=si.bound_names(config.p.backups.parent)
             if request.method=="GET":
-                for k in ("src","dst","port","protocol","direction"):
+                for k in ("src","dst","port","protocol","direction","start","end"):
                     if k in request.args: form[k]=request.args[k][:100]
             else:
                 form.update({k:request.form.get(k,"")[:128] for k in form})

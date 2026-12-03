@@ -17,6 +17,10 @@ fi
 if [[ -d "$D" ]]; then
     bash "$BASE/scripts/setup-dashboard-catalog.sh" "$@"
 fi
+RULES=/etc/orbymon/managed/scan-policy.json
+if [[ ! -e "$RULES" ]]; then
+    printf '%s\n' '{"horizontal_min":5,"vertical_min":8,"extra_ports":[],"known":[]}' | install -o orbymon-admin -g orbymon -m 0640 /dev/stdin "$RULES"
+fi
 mariadb orbymon < "$BASE/sql/investigation_cases.sql"
 mariadb -e "GRANT SELECT, INSERT ON orbymon.orby_investigation_notes TO 'orbymon_admin'@'127.0.0.1'"
 systemctl restart orbymon-admin.service

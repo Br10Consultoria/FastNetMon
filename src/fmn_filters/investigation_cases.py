@@ -23,10 +23,11 @@ def note(form):
 def list_cases(q,hours):
     if hours not in (1,6,24): raise ValueError("Período inválido")
     sql=("SELECT f.src_ip,f.direction,f.kind,f.target_key,COUNT(*),MIN(f.bucket_end),MAX(f.bucket_end),SUM(f.records),MAX(f.destinations),"
-         "(SELECT n.status FROM orby_investigation_notes n WHERE n.src_ip=f.src_ip AND n.direction=f.direction AND n.kind=f.kind AND n.target_key=f.target_key ORDER BY n.id DESC LIMIT 1) "
+         "(SELECT n.status FROM orby_investigation_notes n WHERE n.src_ip=f.src_ip AND n.direction=f.direction AND n.kind=f.kind AND n.target_key=f.target_key ORDER BY n.id DESC LIMIT 1), "
+         "(SELECT n.created_at FROM orby_investigation_notes n WHERE n.src_ip=f.src_ip AND n.direction=f.direction AND n.kind=f.kind AND n.target_key=f.target_key ORDER BY n.id DESC LIMIT 1) "
          "FROM orby_scan_findings f WHERE f.bucket_end>=UTC_TIMESTAMP()-INTERVAL %s HOUR GROUP BY f.src_ip,f.direction,f.kind,f.target_key ORDER BY MAX(f.bucket_end) DESC LIMIT 201")
     rows=q(sql,(hours,))
-    return rows[:200],len(rows)>200
+    return [(*r[:-2], (r[-2] + ":new" if r[-2] and r[-1] and r[6]>r[-1] else r[-2])) for r in rows[:200]],len(rows)>200
 
 def detail(q,k):
     w="src_ip=%s AND direction=%s AND kind=%s AND target_key=%s"
