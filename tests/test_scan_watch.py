@@ -28,7 +28,7 @@ class ScanWatchTests(unittest.TestCase):
 
     def test_vertical_ipv6_and_no_unmonitored(self):
         rows = [self.row("2804:1968:8000::1", port=p) for p in range(21, 29)]
-        self.assertEqual(sw.findings(sw.annotate(rows, self.nets, "in"), "in")[0]["kind"], "vertical")
+        self.assertIn("vertical", [f["kind"] for f in sw.findings(sw.annotate(rows, self.nets, "in"), "in")])
         self.assertFalse(sw.findings(sw.annotate([self.row("192.0.2.%d" % i) for i in range(1, 9)], self.nets, "in"), "in"))
 
     def test_direction_and_parameters(self):
@@ -43,6 +43,30 @@ class ScanWatchTests(unittest.TestCase):
             sw.query(self.cfg, self.nets, self.begin, self.end, "out", automatic=False)
         with self.assertRaises(ValueError):
             sw.query(self.cfg, self.nets, self.begin, self.end, "out", port=0)
+
+    def test_smtp_single_destination_and_policy(self):
+        row = self.row(port=25)
+        inbound = sw.findings(sw.annotate([row], self.nets, "in"), "in")
+        self.assertEqual(len(inbound), 1)
+        self.assertEqual(inbound[0]["kind"], "smtp25")
+        self.assertEqual(inbound[0]["severity"], "informativo")
+        self.assertFalse(inbound[0]["policy_review"])
+        outbound = [{**row, "src_ip": "2804:1968:8000::1", "dst_ip": "2001:db8::%d" % i} for i in range(1, 6)]
+        result = sw.findings(sw.annotate(outbound, self.nets, "out"), "out")
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["kind"], "smtp25")
+        self.assertEqual(result[0]["severity"], "suspeito")
+        self.assertTrue(result[0]["policy_review"])
+        self.assertTrue(result[0]["horizontal_pattern"])
+        self.assertEqual(result[0]["destinations"], 5)
+        self.assertFalse(sw.findings(sw.annotate([{**row, "dst_ip": "192.0.2.1"}], self.nets, "in"), "in"))
+
+    def test_port_only_search(self):
+        for direction in ("in", "out"):
+            sql, params = sw.query(self.cfg, self.nets, self.begin, self.end, direction, automatic=False, port=25)
+            self.assertIn("dst_port=%s", sql)
+            self.assertNotIn("src_ip=%s", sql)
+            self.assertEqual(params[-2:], (25, sw.MAX_ROWS+1))
 
     def test_closed_window(self):
         self.assertEqual(sw.closed_end(datetime(2026,12,3,16,23,40,tzinfo=timezone.utc)), self.end)

@@ -23,7 +23,8 @@ VERTICAL_MIN = 8
 RISK_PORTS = (21, 22, 23, 25, 110, 111, 135, 139, 143, 445, 465, 587, 993, 995,
               1433, 1521, 2323, 3306, 3389, 5432, 5900, 6379, 7547, 8291, 9200, 11211, 27017)
 FIELDS = ("src_ip", "dst_ip", "dst_port", "input_if", "output_if", "records", "first", "last")
-KINDS = {"horizontal": "Possível varredura horizontal", "vertical": "Possível varredura vertical"}
+KINDS = {"horizontal": "Possível varredura horizontal", "vertical": "Possível varredura vertical",
+         "smtp25": "Tráfego SMTP TCP/25 observado"}
 
 
 def networks(cfg, profile):
@@ -65,8 +66,8 @@ def query(cfg, nets, begin, end, direction, *, automatic=True, source_ip=None, t
     if automatic:
         where.append("(dst_port<=1024 OR dst_port IN (" + ",".join(["%s"] * len(RISK_PORTS)) + "))")
         params.extend(RISK_PORTS)
-    elif not (source_ip or target_ip):
-        raise ValueError("informe pelo menos um IP de origem ou destino")
+    elif not (source_ip or target_ip or port is not None):
+        raise ValueError("informe pelo menos um IP ou uma porta TCP")
     for col, ip in (("src_ip", source_ip), ("dst_ip", target_ip)):
         if ip:
             where.append(col + "=%s")
@@ -108,26 +109,32 @@ def evidence(row):
 
 def findings(rows, direction):
     """Agrupa pares efetivamente observados; registros nao equivalem a conexoes."""
-    horizontal, vertical = defaultdict(list), defaultdict(list)
+    horizontal, vertical, smtp = defaultdict(list), defaultdict(list), defaultdict(list)
     for r in rows:
         if r["records"] <= 0 or not r.get("network"):
             continue
-        if r["dst_port"] in RISK_PORTS:
+        if r["dst_port"] == 25:
+            smtp[(r["src_ip"], "25")].append(r)
+        elif r["dst_port"] in RISK_PORTS:
             horizontal[(r["src_ip"], str(r["dst_port"]))].append(r)
         if 1 <= r["dst_port"] <= 1024 or r["dst_port"] in RISK_PORTS:
             vertical[(r["src_ip"], r["dst_ip"])].append(r)
     out = []
     for kind, groups, threshold in (("horizontal", horizontal, HORIZONTAL_MIN),
-                                    ("vertical", vertical, VERTICAL_MIN)):
+                                    ("vertical", vertical, VERTICAL_MIN),
+                                    ("smtp25", smtp, 1)):
         for (src, key), group in groups.items():
             destinations = len({r["dst_ip"] for r in group})
             ports = len({r["dst_port"] for r in group})
-            if (destinations if kind == "horizontal" else ports) < threshold:
+            if (destinations if kind in ("horizontal", "smtp25") else ports) < threshold:
                 continue
             ordered = sorted(group, key=lambda r: (-r["records"], r["dst_ip"], r["dst_port"],
                                                    r["input_if"], r["output_if"]))
             out.append({"direction": direction, "kind": kind, "src_ip": src, "target_key": key,
                         "destinations": destinations, "ports": ports,
+                        "severity": "informativo" if kind == "smtp25" and direction == "in" else "suspeito",
+                        "horizontal_pattern": kind in ("horizontal", "smtp25") and destinations >= HORIZONTAL_MIN,
+                        "policy_review": kind == "smtp25" and direction == "out",
                         "records": sum(int(r["records"]) for r in group),
                         "networks": sorted({r["network"] for r in group}),
                         "evidence": [evidence(r) for r in ordered[:MAX_EVIDENCE]],
@@ -167,7 +174,7 @@ observed=VALUES(observed),signals=VALUES(signals),checked_at=VALUES(checked_at)"
     except Exception:
         db.rollback()
         raise
-    print("scan_watch UTC %s a %s: %d pares/portas/interfaces TCP observados, %d suspeitas; dry_run=%s"
+    print("scan_watch UTC %s a %s: %d pares/portas/interfaces TCP observados, %d sinais; dry_run=%s"
           % (begin, end, observed, len(signals), dry_run))
     if observed == 0:
         print("Sem pares elegíveis observados: não comprova ausência de varredura.")

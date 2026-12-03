@@ -621,14 +621,18 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
         form = {k: request.form.get(k, "") for k in
                 ("source_ip", "target_ip", "port", "start", "end", "tz")}
         form["tz"] = form["tz"] if form["tz"] in TZ_CHOICES else "UTC"
-        windows, findings, rows, error, history_error = [], [], [], None, None
+        windows, findings, smtp_findings, rows, error, history_error = [], [], [], [], None, None
         try:
             windows = store._q("SELECT bucket_end,observed,signals,checked_at FROM orby_scan_windows "
                                "ORDER BY bucket_end DESC LIMIT 12")
             raw = store._q("SELECT bucket_end,detail FROM orby_scan_findings "
-                           "WHERE bucket_end>=UTC_TIMESTAMP()-INTERVAL 24 HOUR "
+                           "WHERE bucket_end>=UTC_TIMESTAMP()-INTERVAL 24 HOUR AND kind<>\'smtp25\' "
                            "ORDER BY bucket_end DESC,records DESC LIMIT 100")
             findings = [(t, json.loads(d)) for t, d in raw]
+            smtp_raw = store._q("SELECT bucket_end,detail FROM orby_scan_findings "
+                                "WHERE bucket_end>=UTC_TIMESTAMP()-INTERVAL 24 HOUR AND kind=\'smtp25\' "
+                                "ORDER BY bucket_end DESC, direction DESC, records DESC LIMIT 100")
+            smtp_findings = [(t, json.loads(d)) for t, d in smtp_raw]
         except Exception:
             app.logger.exception("Histórico de varreduras indisponível")
             history_error = "Histórico indisponível: confira instalação e serviço scan-watch."
@@ -662,7 +666,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
             except Exception:
                 app.logger.exception("Consulta de evidências de varredura falhou")
                 rows, error = [], "Consulta indisponível; verifique a coleta F2 e o log do painel."
-        return render_template("scan_watch.html", windows=windows, findings=findings, rows=rows,
+        return render_template("scan_watch.html", windows=windows, findings=findings, smtp_findings=smtp_findings, rows=rows,
                                history_error=history_error, error=error, form=form, tz_choices=TZ_CHOICES,
                                requested=request.method == "POST", kinds=sw.KINDS)
 
