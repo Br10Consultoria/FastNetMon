@@ -170,9 +170,9 @@ def clickhouse_sink():
     return Sink.from_env()
 
 
-def sync_dimensions(client,cur):
-    from .clickhouse import sync_dimensions as sync
-    return sync(client,cur)
+def sync_dimensions(client,db):
+    from .clickhouse import locked_sync_dimensions as sync
+    return sync(client,db,log=print)
 
 
 def run(source="huawei",*,max_files=20,max_age_hours=1,min_age=45,
@@ -235,8 +235,7 @@ def run(source="huawei",*,max_files=20,max_age_hours=1,min_age=45,
                     break
         if sink is not None and imported:
             try:
-                with db.cursor() as cur:
-                    copied=sync_dimensions(sink.client,cur)
+                copied=sync_dimensions(sink.client,db)
                 if copied:
                     print("ClickHouse: tabelas atualizadas %s" % ",".join(copied),flush=True)
             except Exception as exc:

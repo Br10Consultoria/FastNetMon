@@ -93,6 +93,10 @@ fi
 # ------------------------------------------------------------------ 1. pacotes
 step "1/14 Pacotes do sistema"
 export DEBIAN_FRONTEND=noninteractive
+# Preserve a configuracao antes de qualquer operacao apt/dpkg.
+if (( GEOIP )); then
+  python3 "$BASE/scripts/geoip-config.py" preserve || true
+fi
 # Numa retomada apos falha em 13/14, apt-get update da etapa 1 falharia
 # antes de chegar ao ClickHouse; corrigir keyring existente primeiro.
 if [[ -f /etc/apt/sources.list.d/clickhouse.list ]]; then
@@ -219,13 +223,13 @@ if (( ! HUAWEI && ! MIKROTIK )); then
 fi
 run setup-interface-names.sh
 if (( GEOIP )); then
-  if [[ ! -s /etc/GeoIP.conf ]] || ! grep -Eq '^[[:space:]]*LicenseKey[[:space:]]+[A-Za-z0-9_]{10,}' /etc/GeoIP.conf; then
+  if ! python3 "$BASE/scripts/geoip-config.py" recover; then
     if (( ASK )); then
       echo "GeoLite2 (ASN e pais dos IPs) precisa de conta gratuita MaxMind (maxmind.com > GeoLite2)."
       read -rp "MaxMind AccountID (Enter para pular): " MM_ID
       if [[ "$MM_ID" =~ ^[0-9]+$ ]]; then
         read -rsp "MaxMind LicenseKey (nao aparece na tela): " MM_KEY; echo
-        [[ "$MM_KEY" =~ ^[A-Za-z0-9_]{10,}$ ]] || { echo "LicenseKey invalida; GeoIP pulado"; MM_ID=""; }
+        [[ "$MM_KEY" =~ ^[A-Za-z0-9_-]{10,256}$ ]] || { echo "LicenseKey invalida; GeoIP pulado"; MM_ID=""; }
         if [[ -n "$MM_ID" ]]; then
           install -m 0600 /dev/stdin /etc/GeoIP.conf <<CONF
 AccountID $MM_ID
@@ -237,7 +241,7 @@ CONF
       fi
     fi
   fi
-  if [[ -s /etc/GeoIP.conf ]]; then
+  if python3 "$BASE/scripts/geoip-config.py" check; then
     run setup-geoip.sh || echo "AVISO: GeoIP nao configurado agora (confira a licenca e rode scripts/setup-geoip.sh)"
   else
     echo "GeoIP pulado: depois crie /etc/GeoIP.conf e rode sudo bash scripts/setup-geoip.sh"

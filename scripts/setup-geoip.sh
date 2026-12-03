@@ -8,10 +8,12 @@ GEOIP_DIR=/var/lib/orbymon/geoip
 ENV_FILE=/etc/orbymon/ip-analytics.env
 [[ -x "$BASE/.venv/bin/python" ]] || { echo "Venv .venv ausente" >&2; exit 1; }
 id orbymon >/dev/null || { echo "Usuario orbymon ausente" >&2; exit 1; }
+python3 "$BASE/scripts/geoip-config.py" preserve || true
 if ! command -v geoipupdate >/dev/null; then
   apt-get update
-  DEBIAN_FRONTEND=noninteractive apt-get install -y geoipupdate
+  DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Options::=--force-confold install -y geoipupdate
 fi
+python3 "$BASE/scripts/geoip-config.py" recover || true
 if [[ ! -s /etc/GeoIP.conf ]] ||
    ! grep -Eq '^[[:space:]]*AccountID[[:space:]]+[0-9]+' /etc/GeoIP.conf ||
    ! grep -Eq '^[[:space:]]*LicenseKey[[:space:]]+[^[:space:]#]+' /etc/GeoIP.conf ||
@@ -24,6 +26,7 @@ if [[ ! -s /etc/GeoIP.conf ]] ||
 fi
 chown root:root /etc/GeoIP.conf
 chmod 0600 /etc/GeoIP.conf
+python3 "$BASE/scripts/geoip-config.py" preserve
 install -d -m 0750 -o root -g orbymon "$GEOIP_DIR"
 bash "$BASE/scripts/update-geoip.sh"
 # Pacotes do venv precisam ser importaveis pelo usuario orbymon.
@@ -37,6 +40,23 @@ if ! runuser -u orbymon -- "$BASE/.venv/bin/python" -c 'import geoip2.database; 
   echo "Python nao importavel como orbymon; execute sudo bash scripts/repair-geoip-python.sh" >&2
   exit 1
 fi
+# Prova de leitura das duas bases pelo usuario real antes de ativar a configuracao.
+runuser -u orbymon -- env PYTHONPATH="$BASE/src" "$BASE/.venv/bin/python" - "$GEOIP_DIR" <<'PY'
+import sys
+from pathlib import Path
+from fmn_filters.enrichment import Enricher
+root=Path(sys.argv[1])
+e=Enricher(str(root/"GeoLite2-ASN.mmdb"),str(root/"GeoLite2-City.mmdb"))
+try:
+    a=e.lookup("8.8.8.8")
+    b=e.lookup("2001:4860:4860::8888")
+    if not all(x.get("asn") and x.get("asn_name") and x.get("country") and
+               x.get("latitude") is not None and x.get("longitude") is not None for x in (a,b)):
+        raise SystemExit("GeoLite2: teste IPv4/IPv6 incompleto")
+    print("GeoLite2: leitura e enriquecimento IPv4/IPv6 OK")
+finally:
+    e.close()
+PY
 # so cria se faltar: reaplicar 0750 tira o "x" que o Grafana usa para ler o certificado TLS
 [[ -d /etc/orbymon ]] || install -d -m 0750 -o root -g orbymon /etc/orbymon
 TMP="$(mktemp /etc/orbymon/.geoip-XXXXXXXX)"

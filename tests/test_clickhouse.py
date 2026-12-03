@@ -230,6 +230,9 @@ class PairsAndDimsTests(unittest.TestCase):
         self.client.database = "orbyflow"
         self.assertEqual(len(ch.sync_dimensions(self.client, Cur())), 3)
         self.assertEqual(ch.sync_dimensions(self.client, Cur()), [])            # sem mudanca: nada
+        self.client.insert("orbyflow.orby_country_names", ("code","name"), [("BR","Brasil")])
+        self.assertEqual(ch.sync_dimensions(self.client, Cur()), ["orby_country_names"])
+        self.assertEqual(ch.sync_dimensions(self.client, Cur()), [])
         Cur.data["orby_interface_names"] = [("huawei", 10, "100GE0/1/0"), ("huawei", 20, "Eth-Trunk1")]
         self.assertEqual(ch.sync_dimensions(self.client, Cur()), ["orby_interface_names"])
         n = json.loads(str(self.sess.query("SELECT count() AS n FROM orbyflow.orby_interface_names FORMAT JSON")))

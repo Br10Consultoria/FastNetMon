@@ -311,8 +311,6 @@ def sync_dimensions(client, cur, log=None):
     """Copia as tabelas pequenas do MariaDB (interfaces, paises, blocos) quando mudam. Retorna as copiadas."""
     import hashlib
     done = []
-    state = {r["name"]: r["value"] for r in client.query(
-        "SELECT name, argMax(value, updated_at) AS value FROM %s.orby_sync_state GROUP BY name" % client.database)}
     for name, (sql, cols, _, _) in DIMENSIONS.items():
         try:
             cur.execute(sql)
@@ -322,15 +320,37 @@ def sync_dimensions(client, cur, log=None):
                 log("AVISO %s: %s" % (name, str(exc)[:120]))
             continue
         digest = hashlib.sha256(encode_rows(sorted(rows))).hexdigest()
-        if state.get(name) == digest:
-            continue
         table = "%s.%s" % (client.database, name)
+        select = "SELECT %s FROM %s" % (",".join(cols), table)
+        def actual():
+            return [tuple("" if r[c] is None else r[c] for c in cols) for r in client.query(select)]
+        expected = sorted(rows)
+        if sorted(actual()) == expected:
+            continue
         client.execute("TRUNCATE TABLE %s" % table)
         client.insert(table, cols, rows)
+        if sorted(actual()) != expected:
+            raise ClickHouseError("Verificação da dimensão falhou: " + name)
         client.insert("%s.orby_sync_state" % client.database, ("name", "value", "updated_at"),
                       [(name, digest, datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0))])
         done.append(name)
     return done
+
+
+def locked_sync_dimensions(client, db, log=None, wait=0):
+    """Lock global entre processos F2 e reparo manual, no mesmo MariaDB."""
+    with db.cursor() as cur:
+        cur.execute("SELECT GET_LOCK(%s,%s)", ("orbyflow_clickhouse_dimensions_v1", wait))
+        got = cur.fetchone()
+        if not got or got[0] != 1:
+            if log:
+                log("Sincronização de dimensões ocupada; tente novamente.")
+            return []
+        try:
+            return sync_dimensions(client, cur, log=log)
+        finally:
+            cur.execute("SELECT RELEASE_LOCK(%s)", ("orbyflow_clickhouse_dimensions_v1",))
+            cur.fetchone()
 
 
 def status(client):
