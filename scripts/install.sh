@@ -308,7 +308,7 @@ fi
 if (( GRAFANA )); then
   echo "=== Verificando Grafana apos integracao com ClickHouse ==="
   GRAFANA_READY=0
-  for _ in {1..60}; do
+  for _ in {1..180}; do
     if systemctl is-active --quiet grafana-server && \
        curl --noproxy '*' -kfsS --connect-timeout 2 --max-time 2 \
          https://127.0.0.1:3000/api/health >/dev/null 2>&1; then

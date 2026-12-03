@@ -174,7 +174,7 @@ fi
 systemctl daemon-reload
 systemctl enable grafana-server >/dev/null
 systemctl restart grafana-server
-for _ in {1..30}; do
+for _ in {1..180}; do
   if curl -kfsS --max-time 2 https://127.0.0.1:3000/api/health >/dev/null 2>&1; then break; fi
   sleep 1
 done

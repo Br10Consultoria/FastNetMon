@@ -612,6 +612,90 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                                urlhaus_key_set=bool(current.get("URLHAUS_AUTH_KEY")),
                                human_bytes=human_bytes)
 
+    @app.route("/snmp", methods=["GET", "POST"])
+    def snmp_page():
+        from . import snmp_inventory as si
+        import uuid
+        import fcntl
+        root = config.p.backups.parent
+        path = root / "snmp-devices.json"
+        if request.method == "POST":
+            try:
+                with (root / "snmp-config.lock").open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    cfg = si.read(path, {"devices": {}, "bound": ""})
+                    action = request.form.get("action")
+                    key = request.form.get("key", "")
+                    if action == "save":
+                        if key not in cfg["devices"]:
+                            if len(cfg["devices"]) >= si.MAX_DEVICES:
+                                raise ValueError("Limite de equipamentos")
+                            key = uuid.uuid4().hex
+                        old = cfg["devices"].get(key)
+                        cfg["devices"][key] = si.validate(request.form, old)
+                        if old and old["address"] != cfg["devices"][key]["address"] and cfg["bound"] == key:
+                            cfg["bound"] = ""
+                    elif action == "delete" and key in cfg["devices"]:
+                        del cfg["devices"][key]
+                        if cfg["bound"] == key:
+                            cfg["bound"] = ""
+                    elif action == "bind" and (key == "" or key in cfg["devices"]):
+                        cfg["bound"] = key
+                    elif action == "test" and key in cfg["devices"]:
+                        device = cfg["devices"][key]
+                        idx = int(request.form.get("index", "1"))
+                        if not 1 <= idx < 4294967296:
+                            raise ValueError("ifIndex inválido")
+                        # Teste usa o cache periódico para manter requisições curtas.
+                        names = si.read(root / "snmp-cache.json", {}).get(key, {})
+                        if names.get("error") or names.get("identity") != [device["address"], device["version"]] or not names.get("at"):
+                            raise ValueError("Sem coleta válida; confira o timer SNMP")
+                        flash("Última coleta: %s; ifIndex %d: %s" % (names["at"], idx, names.get("rows", {}).get(str(idx), {}).get("name", "não encontrado")))
+                        return redirect(url_for("snmp_page"))
+                    else:
+                        raise ValueError("Ação inválida")
+                    si.write(path, cfg)
+                audit("snmp_config", action)
+                flash("Configuração salva. Descoberta no próximo ciclo.")
+            except (ValueError, OSError):
+                flash("Não foi possível aplicar a configuração SNMP. Confira os campos.")
+            return redirect(url_for("snmp_page"))
+        cfg = si.read(path, {"devices": {}, "bound": ""})
+        cache = si.read(root / "snmp-cache.json", {})
+        devices = {k: {n:d[n] for n in ("name","address","version")} for k,d in cfg["devices"].items()}
+        return render_template("snmp.html", devices=devices, bound=cfg["bound"], cache=cache)
+
+    @app.route("/auditoria-firewall", methods=["GET", "POST"])
+    def firewall_audit_page():
+        from .. import firewall_audit as fa
+        import fcntl
+        if request.method == "POST":
+            try:
+                with (config.p.backups.parent / "firewall-audit.lock").open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    rules = fa.load()
+                    action = request.form.get("action")
+                    if action == "add":
+                        rules.append(dict(port=int(request.form.get("port", "")), name=request.form.get("name", "").strip(),
+                                          scope=request.form.get("scope", ""), direction=request.form.get("direction", ""), enabled=True))
+                    elif action in ("toggle", "delete"):
+                        idx = int(request.form.get("index", "-1"))
+                        if not 0 <= idx < len(rules):
+                            raise ValueError("Regra inválida")
+                        if action == "toggle":
+                            rules[idx]["enabled"] = not rules[idx]["enabled"]
+                        else:
+                            rules.pop(idx)
+                    else:
+                        raise ValueError("Ação inválida")
+                    config._write(fa.PATH, json.dumps(fa.validate(rules), ensure_ascii=False, indent=2) + "\n")
+                audit("firewall_audit", action)
+                flash("Regra salva. Nenhuma ACL foi alterada.")
+            except (ValueError, OSError) as exc:
+                flash(str(exc))
+            return redirect(url_for("firewall_audit_page"))
+        return render_template("firewall_audit.html", rules=fa.load())
+
     @app.route("/varreduras", methods=["GET", "POST"])
     def scan_watch_page():
         from datetime import timezone
@@ -626,11 +710,11 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
             windows = store._q("SELECT bucket_end,observed,signals,checked_at FROM orby_scan_windows "
                                "ORDER BY bucket_end DESC LIMIT 12")
             raw = store._q("SELECT bucket_end,detail FROM orby_scan_findings "
-                           "WHERE bucket_end>=UTC_TIMESTAMP()-INTERVAL 24 HOUR AND kind<>\'smtp25\' "
+                           "WHERE bucket_end>=UTC_TIMESTAMP()-INTERVAL 24 HOUR AND kind NOT IN ('smtp25','firewall') "
                            "ORDER BY bucket_end DESC,records DESC LIMIT 100")
             findings = [(t, json.loads(d)) for t, d in raw]
             smtp_raw = store._q("SELECT bucket_end,detail FROM orby_scan_findings "
-                                "WHERE bucket_end>=UTC_TIMESTAMP()-INTERVAL 24 HOUR AND kind=\'smtp25\' "
+                                "WHERE bucket_end>=UTC_TIMESTAMP()-INTERVAL 24 HOUR AND kind IN ('smtp25','firewall') "
                                 "ORDER BY bucket_end DESC, direction DESC, records DESC LIMIT 100")
             smtp_findings = [(t, json.loads(d)) for t, d in smtp_raw]
         except Exception:
@@ -666,7 +750,12 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
             except Exception:
                 app.logger.exception("Consulta de evidências de varredura falhou")
                 rows, error = [], "Consulta indisponível; verifique a coleta F2 e o log do painel."
-        return render_template("scan_watch.html", windows=windows, findings=findings, smtp_findings=smtp_findings, rows=rows,
+        from . import snmp_inventory as si
+        try:
+            interface_names = si.bound_names(config.p.backups.parent)
+        except (OSError, ValueError):
+            interface_names = {}
+        return render_template("scan_watch.html", interface_names=interface_names, windows=windows, findings=findings, smtp_findings=smtp_findings, rows=rows,
                                history_error=history_error, error=error, form=form, tz_choices=TZ_CHOICES,
                                requested=request.method == "POST", kinds=sw.KINDS)
 

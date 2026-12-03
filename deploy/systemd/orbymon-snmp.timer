@@ -1,0 +1,8 @@
+[Unit]
+Description=OrbyFlow - atualizacao IF-MIB
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=5min
+Unit=orbymon-snmp.service
+[Install]
+WantedBy=timers.target

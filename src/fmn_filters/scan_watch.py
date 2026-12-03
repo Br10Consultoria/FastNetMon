@@ -12,6 +12,7 @@ from functools import lru_cache
 from ipaddress import ip_address, ip_network
 import json
 
+from . import firewall_audit
 from .transit_customers import own_prefixes, validate_customers, validate_own_asns
 
 WINDOW = 10
@@ -24,7 +25,7 @@ RISK_PORTS = (21, 22, 23, 25, 110, 111, 135, 139, 143, 445, 465, 587, 993, 995,
               1433, 1521, 2323, 3306, 3389, 5432, 5900, 6379, 7547, 8291, 9200, 11211, 27017)
 FIELDS = ("src_ip", "dst_ip", "dst_port", "input_if", "output_if", "records", "first", "last")
 KINDS = {"horizontal": "Possível varredura horizontal", "vertical": "Possível varredura vertical",
-         "smtp25": "Tráfego SMTP TCP/25 observado"}
+         "smtp25": "Tráfego SMTP TCP/25 observado", "firewall": "Porta TCP sob auditoria"}
 
 
 def networks(cfg, profile):
@@ -44,7 +45,7 @@ def closed_end(now=None):
     return t.replace(minute=t.minute // WINDOW * WINDOW)
 
 
-def query(cfg, nets, begin, end, direction, *, automatic=True, source_ip=None, target_ip=None, port=None):
+def query(cfg, nets, begin, end, direction, *, automatic=True, source_ip=None, target_ip=None, port=None, audit_ports=()):
     if cfg["source"] != "huawei" or direction not in ("in", "out"):
         raise ValueError("observação disponível para Huawei")
     indexes = cfg["observation_ifindexes"].get(direction, [])
@@ -64,8 +65,9 @@ def query(cfg, nets, begin, end, direction, *, automatic=True, source_ip=None, t
         params.extend((len(n.network_address.packed), n.network_address.packed.hex(), n.broadcast_address.packed.hex()))
     where.append("(" + " OR ".join(clauses) + ")")
     if automatic:
-        where.append("(dst_port<=1024 OR dst_port IN (" + ",".join(["%s"] * len(RISK_PORTS)) + "))")
-        params.extend(RISK_PORTS)
+        selected = sorted(set(RISK_PORTS) | set(audit_ports))
+        where.append("(dst_port<=1024 OR dst_port IN (" + ",".join(["%s"] * len(selected)) + "))")
+        params.extend(selected)
     elif not (source_ip or target_ip or port is not None):
         raise ValueError("informe pelo menos um IP ou uma porta TCP")
     for col, ip in (("src_ip", source_ip), ("dst_ip", target_ip)):
@@ -107,12 +109,15 @@ def evidence(row):
             "first": str(row["first"]), "last": str(row["last"])}
 
 
-def findings(rows, direction):
+def findings(rows, direction, audit_rules=()):
     """Agrupa pares efetivamente observados; registros nao equivalem a conexoes."""
-    horizontal, vertical, smtp = defaultdict(list), defaultdict(list), defaultdict(list)
+    horizontal, vertical, smtp, policy = (defaultdict(list) for _ in range(4))
     for r in rows:
         if r["records"] <= 0 or not r.get("network"):
             continue
+        matched = firewall_audit.matches(r, direction, audit_rules)
+        if matched:
+            policy[(r["src_ip"], str(r["dst_port"]))].append({**r, "audit_rules": matched})
         if r["dst_port"] == 25:
             smtp[(r["src_ip"], "25")].append(r)
         elif r["dst_port"] in RISK_PORTS:
@@ -122,11 +127,11 @@ def findings(rows, direction):
     out = []
     for kind, groups, threshold in (("horizontal", horizontal, HORIZONTAL_MIN),
                                     ("vertical", vertical, VERTICAL_MIN),
-                                    ("smtp25", smtp, 1)):
+                                    ("smtp25", smtp, 1), ("firewall", policy, 1)):
         for (src, key), group in groups.items():
             destinations = len({r["dst_ip"] for r in group})
             ports = len({r["dst_port"] for r in group})
-            if (destinations if kind in ("horizontal", "smtp25") else ports) < threshold:
+            if (destinations if kind in ("horizontal", "smtp25", "firewall") else ports) < threshold:
                 continue
             ordered = sorted(group, key=lambda r: (-r["records"], r["dst_ip"], r["dst_port"],
                                                    r["input_if"], r["output_if"]))
@@ -134,7 +139,8 @@ def findings(rows, direction):
                         "destinations": destinations, "ports": ports,
                         "severity": "informativo" if kind == "smtp25" and direction == "in" else "suspeito",
                         "horizontal_pattern": kind in ("horizontal", "smtp25") and destinations >= HORIZONTAL_MIN,
-                        "policy_review": kind == "smtp25" and direction == "out",
+                        "policy_review": kind == "firewall" or (kind == "smtp25" and direction == "out"),
+                        "audit_rules": sorted({name for r in group for name in r.get("audit_rules", [])}),
                         "records": sum(int(r["records"]) for r in group),
                         "networks": sorted({r["network"] for r in group}),
                         "evidence": [evidence(r) for r in ordered[:MAX_EVIDENCE]],
@@ -142,7 +148,7 @@ def findings(rows, direction):
     return sorted(out, key=lambda r: (r["kind"], r["src_ip"], r["target_key"]))
 
 
-def run(db, cfg, profile, end=None, dry_run=False):
+def run(db, cfg, profile, end=None, dry_run=False, audit_rules=()):
     end = end or closed_end()
     begin = end - timedelta(minutes=WINDOW)
     nets = networks(cfg, profile)
@@ -150,9 +156,10 @@ def run(db, cfg, profile, end=None, dry_run=False):
     try:
         with db.cursor() as cur:
             for direction in ("in", "out"):
-                rows = read_rows(cur, cfg, nets, begin, end, direction)
+                ports = [r["port"] for r in audit_rules if r["enabled"] and r["direction"] in (direction, "both")]
+                rows = read_rows(cur, cfg, nets, begin, end, direction, audit_ports=ports)
                 observed += len(rows)
-                signals.extend(findings(annotate(rows, nets, direction), direction))
+                signals.extend(findings(annotate(rows, nets, direction), direction, audit_rules))
             if not dry_run:
                 # Substituicao atomica da janela; reexecutar nao duplica suspeitas.
                 cur.execute("DELETE FROM orby_scan_findings WHERE bucket_end=%s", (end,))
@@ -191,7 +198,7 @@ def main(argv=None):
     cfg = read_config(args.config)
     db = connection_from_env()
     try:
-        run(db, cfg, load_profile(cfg), dry_run=args.dry_run)
+        run(db, cfg, load_profile(cfg), dry_run=args.dry_run, audit_rules=firewall_audit.load())
     finally:
         db.close()
     return 0

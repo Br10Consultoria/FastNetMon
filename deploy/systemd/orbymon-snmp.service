@@ -1,0 +1,18 @@
+[Unit]
+Description=OrbyFlow - descoberta IF-MIB somente leitura
+After=network-online.target
+[Service]
+Type=oneshot
+User=orbymon-admin
+Group=orbymon-admin
+WorkingDirectory=/opt/orbymon
+Environment=PYTHONPATH=/opt/orbymon/src
+ExecStart=/opt/orbymon/.venv/bin/python -m fmn_filters.admin.snmp_inventory
+UMask=0077
+TimeoutStartSec=900
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/orbymon/admin
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

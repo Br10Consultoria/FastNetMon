@@ -1,0 +1,9 @@
+<form method="post" autocomplete="off">{% include "_csrf.html" %}<input type="hidden" name="key" value="{{ key }}"><div class="grid">
+<label>Nome <input name="name" required maxlength="80" value="{{ d.get('name','') }}"></label>
+<label>IP de gerência <input name="address" required value="{{ d.get('address','') }}"></label>
+<label>Versão <select name="version"><option value="2c" {% if d.get('version')=='2c' %}selected{% endif %}>v2c</option><option value="3" {% if d.get('version')=='3' %}selected{% endif %}>v3 authPriv SHA/AES</option></select></label>
+<label>Community v2c <input type="password" name="community" autocomplete="new-password"></label>
+<label>Usuário v3 <input name="username" autocomplete="off"></label>
+<label>Senha autenticação v3 <input type="password" name="auth" autocomplete="new-password"></label>
+<label>Senha privacidade v3 <input type="password" name="privacy" autocomplete="new-password"></label></div>
+<p class="muted">Na edição, campos de credencial vazios mantêm os valores se endereço e versão não mudarem. Credenciais armazenadas em arquivo privado do painel.</p><button name="action" value="save">Salvar</button></form>

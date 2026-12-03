@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block title %}Equipamentos SNMP{% endblock %}{% block body %}
+<h1>Equipamentos SNMP</h1><p>Somente leitura IF-MIB; descoberta a cada cinco minutos. O banco de fluxos atual agrega por fonte Huawei, não por exportador. Associe um único equipamento somente se a fonte Huawei for exclusiva dele. Nomes atuais não comprovam mapeamento histórico.</p>
+{% for key,d in devices.items() %}
+<section class="card"><h2>{{ d.name }} — {{ d.address }}</h2><p>SNMP {{ d.version }}{% if bound==key %} · associado à fonte Huawei{% endif %}</p>
+{% set c=cache.get(key,{}) %}<p>Última coleta: {{ c.get('at','não realizada') }} · {{ c.get('error','') }}</p>
+<form method="post">{% include "_csrf.html" %}<input type="hidden" name="key" value="{{ key }}"><button name="action" value="bind">Associar à fonte Huawei</button> <button name="action" value="delete">Excluir</button></form>
+<details><summary>Editar equipamento</summary>{% set editing=true %}{% include "_snmp_form.html" %}</details>
+<form method="post">{% include "_csrf.html" %}<input type="hidden" name="key" value="{{ key }}"><label>ifIndex <input type="number" name="index" min="1" value="175"></label><button name="action" value="test">Consultar última coleta</button></form>
+<details><summary>Interfaces descobertas ({{ c.get('rows',{})|length }})</summary><table><tr><th>ifIndex</th><th>Nome</th><th>Descrição</th><th>Estado (1=up)</th></tr>{% for idx,r in c.get('rows',{}).items() %}<tr><td>{{ idx }}</td><td>{{ r.get('name',r.get('descr','')) }}</td><td>{{ r.get('alias','') }}</td><td>{{ r.get('status','') }}</td></tr>{% endfor %}</table></details></section>
+{% endfor %}
+<form method="post">{% include "_csrf.html" %}<button name="action" value="bind">Desassociar fonte Huawei</button></form>
+<section class="card"><h2>Novo equipamento</h2>{% set key='' %}{% set d={} %}{% include "_snmp_form.html" %}</section>{% endblock %}
