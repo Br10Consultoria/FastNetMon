@@ -12,7 +12,7 @@ from functools import lru_cache
 from ipaddress import ip_address, ip_network
 import json
 
-from . import firewall_audit
+from . import firewall_audit, scan_policy
 from .transit_customers import own_prefixes, validate_customers, validate_own_asns
 
 WINDOW = 10
@@ -45,7 +45,7 @@ def closed_end(now=None):
     return t.replace(minute=t.minute // WINDOW * WINDOW)
 
 
-def query(cfg, nets, begin, end, direction, *, automatic=True, source_ip=None, target_ip=None, port=None, audit_ports=()):
+def query(cfg, nets, begin, end, direction, *, automatic=True, source_ip=None, target_ip=None, port=None, audit_ports=(), policy=None):
     if cfg["source"] != "huawei" or direction not in ("in", "out"):
         raise ValueError("observação disponível para Huawei")
     indexes = cfg["observation_ifindexes"].get(direction, [])
@@ -65,7 +65,7 @@ def query(cfg, nets, begin, end, direction, *, automatic=True, source_ip=None, t
         params.extend((len(n.network_address.packed), n.network_address.packed.hex(), n.broadcast_address.packed.hex()))
     where.append("(" + " OR ".join(clauses) + ")")
     if automatic:
-        selected = sorted(set(RISK_PORTS) | set(audit_ports))
+        selected = sorted(set(RISK_PORTS) | set(audit_ports) | set((policy or scan_policy.DEFAULT)['extra_ports']))
         where.append("(dst_port<=1024 OR dst_port IN (" + ",".join(["%s"] * len(selected)) + "))")
         params.extend(selected)
     elif not (source_ip or target_ip or port is not None):
@@ -109,25 +109,28 @@ def evidence(row):
             "first": str(row["first"]), "last": str(row["last"])}
 
 
-def findings(rows, direction, audit_rules=()):
+def findings(rows, direction, audit_rules=(), policy=None, end=None):
     """Agrupa pares efetivamente observados; registros nao equivalem a conexoes."""
-    horizontal, vertical, smtp, policy = (defaultdict(list) for _ in range(4))
+    policy = policy or scan_policy.DEFAULT
+    risk_ports = set(RISK_PORTS) | set(policy['extra_ports'])
+    end = end or closed_end()
+    horizontal, vertical, smtp, audit = (defaultdict(list) for _ in range(4))
     for r in rows:
         if r["records"] <= 0 or not r.get("network"):
             continue
         matched = firewall_audit.matches(r, direction, audit_rules)
         if matched:
-            policy[(r["src_ip"], str(r["dst_port"]))].append({**r, "audit_rules": matched})
+            audit[(r["src_ip"], str(r["dst_port"]))].append({**r, "audit_rules": matched})
         if r["dst_port"] == 25:
             smtp[(r["src_ip"], "25")].append(r)
-        elif r["dst_port"] in RISK_PORTS:
+        elif r["dst_port"] in risk_ports:
             horizontal[(r["src_ip"], str(r["dst_port"]))].append(r)
-        if 1 <= r["dst_port"] <= 1024 or r["dst_port"] in RISK_PORTS:
+        if 1 <= r["dst_port"] <= 1024 or r["dst_port"] in risk_ports:
             vertical[(r["src_ip"], r["dst_ip"])].append(r)
     out = []
-    for kind, groups, threshold in (("horizontal", horizontal, HORIZONTAL_MIN),
-                                    ("vertical", vertical, VERTICAL_MIN),
-                                    ("smtp25", smtp, 1), ("firewall", policy, 1)):
+    for kind, groups, threshold in (("horizontal", horizontal, policy["horizontal_min"]),
+                                    ("vertical", vertical, policy["vertical_min"]),
+                                    ("smtp25", smtp, 1), ("firewall", audit, 1)):
         for (src, key), group in groups.items():
             destinations = len({r["dst_ip"] for r in group})
             ports = len({r["dst_port"] for r in group})
@@ -138,7 +141,9 @@ def findings(rows, direction, audit_rules=()):
             out.append({"direction": direction, "kind": kind, "src_ip": src, "target_key": key,
                         "destinations": destinations, "ports": ports,
                         "severity": "informativo" if kind == "smtp25" and direction == "in" else "suspeito",
-                        "horizontal_pattern": kind in ("horizontal", "smtp25") and destinations >= HORIZONTAL_MIN,
+                        "horizontal_pattern": kind in ("horizontal", "smtp25") and destinations >= policy["horizontal_min"],
+                        "criteria": {"horizontal_min": policy["horizontal_min"], "vertical_min": policy["vertical_min"]},
+                        **scan_policy.annotate(group, direction, policy["known"], end),
                         "policy_review": kind == "firewall" or (kind == "smtp25" and direction == "out"),
                         "audit_rules": sorted({name for r in group for name in r.get("audit_rules", [])}),
                         "records": sum(int(r["records"]) for r in group),
@@ -148,7 +153,7 @@ def findings(rows, direction, audit_rules=()):
     return sorted(out, key=lambda r: (r["kind"], r["src_ip"], r["target_key"]))
 
 
-def run(db, cfg, profile, end=None, dry_run=False, audit_rules=()):
+def run(db, cfg, profile, end=None, dry_run=False, audit_rules=(), policy=None):
     end = end or closed_end()
     begin = end - timedelta(minutes=WINDOW)
     nets = networks(cfg, profile)
@@ -157,9 +162,9 @@ def run(db, cfg, profile, end=None, dry_run=False, audit_rules=()):
         with db.cursor() as cur:
             for direction in ("in", "out"):
                 ports = [r["port"] for r in audit_rules if r["enabled"] and r["direction"] in (direction, "both")]
-                rows = read_rows(cur, cfg, nets, begin, end, direction, audit_ports=ports)
+                rows = read_rows(cur, cfg, nets, begin, end, direction, audit_ports=ports, policy=policy)
                 observed += len(rows)
-                signals.extend(findings(annotate(rows, nets, direction), direction, audit_rules))
+                signals.extend(findings(annotate(rows, nets, direction), direction, audit_rules, policy, end))
             if not dry_run:
                 # Substituicao atomica da janela; reexecutar nao duplica suspeitas.
                 cur.execute("DELETE FROM orby_scan_findings WHERE bucket_end=%s", (end,))
@@ -198,7 +203,7 @@ def main(argv=None):
     cfg = read_config(args.config)
     db = connection_from_env()
     try:
-        run(db, cfg, load_profile(cfg), dry_run=args.dry_run, audit_rules=firewall_audit.load())
+        run(db, cfg, load_profile(cfg), dry_run=args.dry_run, audit_rules=firewall_audit.load(), policy=scan_policy.load())
     finally:
         db.close()
     return 0
