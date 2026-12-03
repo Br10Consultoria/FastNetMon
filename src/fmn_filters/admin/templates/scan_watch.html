@@ -1,0 +1,45 @@
+{% extends "base.html" %}{% block title %}Varreduras TCP{% endblock %}
+{% block body %}
+<h1>Varreduras TCP e evidências de abuso</h1>
+<p class="muted">Observação passiva Huawei: uma face de cada borda, redes próprias e clientes BGP cadastrados. Não executa bloqueios. NetStream amostrado: registros não são conexões, e a F2 não guarda flags TCP ou porta de origem. Não comprova tentativa de autenticação, infecção nem autoria. IP de pool não identifica assinante.</p>
+<section class="card">
+<h2>Consulta de denúncia (inclusive baixo volume)</h2>
+<form method="post" autocomplete="off">{% include "_csrf.html" %}
+<div class="grid">
+<label>IP de origem (opcional com porta) <input name="source_ip" value="{{ form.source_ip }}" placeholder="201.130.30.235"></label>
+<label>IP de destino (opcional com origem ou porta) <input name="target_ip" value="{{ form.target_ip }}"></label>
+<label>Porta de destino TCP <input name="port" value="{{ form.port }}" placeholder="25"></label>
+<label>Início <input name="start" value="{{ form.start }}" placeholder="2026-11-23 01:27:17"></label>
+<label>Fim <input name="end" value="{{ form.end }}" placeholder="2026-11-23 01:28:02"></label>
+<label>Fuso <select name="tz">{% for z in tz_choices %}<option {{ 'selected' if z==form.tz }}>{{ z }}</option>{% endfor %}</select></label>
+</div>
+<button>Consultar evidências</button>
+</form>
+<p class="muted">Informe um IP ou uma porta TCP (por exemplo, 25 para auditar SMTP sem conhecer a origem). Janela de até 2 horas, arredondada para minutos UTC completos. Apenas dados ainda retidos no MariaDB. Resultados são pares observados, não horários exatos de conexão.</p>
+{% if error %}<p class="flash">{{ error }}</p>{% elif requested %}
+{% if rows %}
+<div class="scroll"><table><tr><th>Origem</th><th>Destino</th><th>Porta</th><th>Sentido</th><th>Rede local</th><th>ifIndex entrada/saída</th><th>Registros</th><th>Primeiro / último minuto UTC</th></tr>
+{% for r in rows %}<tr><td>{{ r.src_ip }}</td><td>{{ r.dst_ip }}</td><td>{{ r.dst_port }}</td><td>{{ r.direction }}</td><td>{{ r.network }}</td><td>{{ r.input_if }} / {{ r.output_if }}</td><td>{{ r.records }}</td><td>{{ r.first }} / {{ r.last }}</td></tr>{% endfor %}</table></div>
+{% else %}<p>Nenhum registro correspondente observado. Não significa que a conexão não ocorreu: retenção, amostragem e caminho de tráfego limitam a cobertura.</p>{% endif %}
+{% endif %}
+</section>
+{% for title, entries in [("SMTP TCP/25 — auditoria de firewall", smtp_findings), ("Suspeitas de varredura", findings)] %}
+<section class="card"><h2>{{ title }} (últimas 24 h; até 100 resultados por categoria)</h2>
+{% if loop.first %}<p>Todo tráfego observado com destino TCP/25 é registrado, mesmo com um único destino. Saída: conferir política de firewall, inclusive IPv6 e clientes BGP; entrada: informativa. Destinos legítimos não são excluídos. A observação no ponto de coleta não prova passagem pelo firewall, entrega de e-mail ou spam.</p>{% else %}<p>Horizontal: 5 destinos distintos na mesma porta de risco (SMTP aparece na categoria própria). Vertical: 8 portas de serviço distintas para o mesmo destino. Janela de 10 minutos. Tráfego legítimo pode satisfazer os critérios.</p>{% endif %}
+{% if history_error %}<p class="flash">{{ history_error }}</p>{% endif %}
+{% for t, f in entries %}
+<details><summary><b>{{ kinds.get(f.kind,f.kind) }}</b> · {{ f.src_ip }} · {{ f.direction }} · {{ f.target_key }} · {{ t }} UTC (fim)</summary>
+<p><b>{{ f.severity|default("suspeito") }}</b>{% if f.policy_review %} · Verificar bloqueio de saída TCP/25{% endif %}{% if f.kind == "smtp25" and f.horizontal_pattern %} · Padrão horizontal (5+ destinos){% endif %}</p>
+<p>{{ f.destinations }} destinos · {{ f.ports }} portas · {{ f.records }} registros · {{ f.networks|join(', ') }}</p>
+<div class="scroll"><table><tr><th>Origem</th><th>Destino</th><th>Porta</th><th>Rede local</th><th>ifIndex entrada/saída</th><th>Registros</th><th>Primeiro/último minuto UTC</th></tr>
+{% for r in f.evidence %}<tr><td>{{ r.src_ip }}</td><td>{{ r.dst_ip }}</td><td>{{ r.dst_port }}</td><td>{{ r.network }}</td><td>{{ r.input_if }} / {{ r.output_if }}</td><td>{{ r.records }}</td><td>{{ r.first }} / {{ r.last }}</td></tr>{% endfor %}</table></div>
+{% if f.truncated %}<p>Exibindo até 50 pares/interfaces; totais usam todos os pares observados. Consulte a denúncia para detalhar.</p>{% endif %}
+</details>
+{% else %}<p class="muted">Nenhum sinal registrado nesta visão.</p>{% endfor %}
+</section>
+{% endfor %}
+<section class="card"><h2>Últimas janelas processadas (UTC)</h2>
+<div class="scroll"><table><tr><th>Fim da janela</th><th>Pares/portas/interfaces observados</th><th>Sinais (scan/SMTP)</th><th>Processado em</th></tr>
+{% for t,n,s,checked in windows %}<tr><td>{{ t }}</td><td>{{ n }}</td><td>{{ s }}</td><td>{{ checked }}</td></tr>{% else %}<tr><td colspan="4">Sem execução registrada.</td></tr>{% endfor %}</table></div>
+<p class="muted">Uma janela vazia não significa rede livre de ataques. Janelas ausentes não foram avaliadas; confira o timer e a coleta.</p></section>
+{% endblock %}

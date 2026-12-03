@@ -1,0 +1,11 @@
+[Unit]
+Description=OrbyFlow - verifica a ultima janela fechada de varreduras
+
+[Timer]
+OnCalendar=*-*-* *:03/10:40
+Persistent=true
+AccuracySec=10s
+Unit=orbymon-scan-watch.service
+
+[Install]
+WantedBy=timers.target
