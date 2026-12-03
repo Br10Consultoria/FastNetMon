@@ -813,6 +813,34 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                                history_error=history_error, error=error, form=form, tz_choices=TZ_CHOICES,
                                requested=request.method == "POST", kinds=sw.KINDS, timedelta=timedelta)
 
+    @app.route("/evidencias-ip", methods=["GET","POST"])
+    def ip_evidence_page():
+        from .. import ip_evidence as ie
+        from . import ptr_lookup
+        from ipaddress import ip_address
+        form=request.form if request.method=="POST" else request.args
+        ip=form.get("ip","").strip()[:100]
+        hours=24
+        result,ptr,error=None,None,None
+        try:
+            hours=int(form.get("hours","24"))
+            if ip:
+                ip=str(ip_address(ip))
+                cfg=config.bidir()
+                result=ie.collect(store._q,cfg,config.profile(cfg),ip,hours)
+                try:
+                    ptr=ptr_lookup.lookup(ip,config.p.backups.parent,refresh=request.method=="POST" and form.get("action")=="ptr")
+                except (OSError,ValueError):
+                    ptr=dict(status="Cache PTR indisponível",names=[])
+                if request.method=="POST":
+                    audit("evidencias_ip",ip+" "+str(hours)+"h")
+        except ValueError as exc:
+            error=str(exc)
+        except Exception:
+            app.logger.exception("Investigação consolidada indisponível")
+            error="Investigação indisponível; confira a configuração."
+        return render_template("ip_evidence.html",ip=ip,hours=hours,result=result,ptr=ptr,error=error)
+
     @app.route("/central-investigacao", methods=["GET","POST"])
     def investigation_center():
         from .. import investigation_cases as ic

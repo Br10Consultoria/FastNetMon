@@ -12,3 +12,9 @@ class Tests(unittest.TestCase):
             self.assertEqual(d["panels"][0]["datasource"]["uid"],"orbyflow-clickhouse" if ch else "orbyflow-mysql")
             self.assertEqual(d["panels"][-1]["datasource"]["uid"],"orbyflow-mysql")
             self.assertIn("netflow_direction=1",d["panels"][0]["targets"][0]["rawSql"])
+            for idx in (6,8):
+                sql=d["panels"][idx]["targets"][0]["rawSql"]
+                self.assertIn("TIMESTAMPDIFF(SECOND",sql)
+                self.assertIn("GROUP BY bucket_end,metric ORDER BY time,metric",sql)
+                self.assertNotIn("$__timeGroupAlias",sql)
+                self.assertNotIn("${porta",sql)

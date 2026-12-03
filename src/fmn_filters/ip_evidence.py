@@ -1,0 +1,92 @@
+"""Bounded, passive correlation by exact IP. Each source retains its own semantics."""
+from datetime import datetime,timedelta,timezone
+from ipaddress import ip_address,ip_network
+from . import scan_watch as sw,port_investigation as pi
+
+CAP=100
+
+def collect(q,cfg,profile,ip,hours,now=None):
+    addr=ip_address(ip)
+    ip=str(addr)
+    if hours not in (1,6,24): raise ValueError("Período: 1, 6 ou 24 horas")
+    end=(now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(tzinfo=None,second=0,microsecond=0)
+    start=end-timedelta(hours=hours)
+    nets=sw.networks(cfg,profile)
+    owner=[(str(n),label) for n,label in nets if n.version==addr.version and addr in n]
+    sections={}
+    def section(name,cols,sql,args,cap=CAP):
+        try:
+            rows=q("SET STATEMENT max_statement_time=8 FOR "+sql,args)
+            sections[name]=dict(cols=cols,rows=rows[:cap],limited=len(rows)>cap,error=False)
+        except Exception:
+            sections[name]=dict(cols=cols,rows=[],limited=False,error=True)
+    for proto,table in (("TCP","orby_scan_findings"),("UDP","orby_udp_findings")):
+        section("Varreduras "+proto+" — IP como origem ou alvo vertical",
+                ("Fim UTC","Sentido","Tipo","Origem","Alvo","Destinos","Portas","Registros"),
+                "SELECT bucket_end,direction,kind,src_ip,target_key,destinations,ports,records FROM "+table+" WHERE bucket_end>%s AND bucket_end<=%s AND (src_ip=%s OR (kind='vertical' AND target_key=%s)) ORDER BY bucket_end DESC LIMIT 101",(start,end,ip,ip))
+    section("DDoS / regras bidirecionais — IP local ou assinante",
+            ("UTC","Regra","Severidade","Sentido","IP local","Assinante","Protocolo","Porta local","Porta remota","PPS","Mbps"),
+            "SELECT event_time,rule_name,severity,direction,local_ip,subscriber_ip,protocol,local_port,remote_port,ROUND(pps,1),ROUND(mbps,3) FROM orby_attack_events WHERE event_time>=%s AND event_time<%s AND (local_ip=%s OR subscriber_ip=%s) ORDER BY event_time DESC LIMIT 101",(start,end,ip,ip))
+    section("DDoS BGP — IP como destino",
+            ("Fim UTC","ASN","Cliente","Destino","Protocolo","Entrada","PPS","Mbps","Origens observadas"),
+            "SELECT bucket_end,asn,customer,dst_ip,protocol,input_if,ROUND(pps,1),ROUND(mbps,3),remote_ips FROM orby_bgp_watch WHERE bucket_end>%s AND bucket_end<=%s AND dst_ip=%s ORDER BY bucket_end DESC LIMIT 101",(start,end,ip))
+    section("Alertas passivos — IP de origem ou destino registrado",
+            ("UTC","Regra","Severidade","Tipo","Origem","Destino","Protocolo","Porta","PPS","Mbps"),
+            "SELECT event_time,rule_name,severity,attack_kind,src_ip,dst_ip,protocol,dst_port,ROUND(pps,1),ROUND(mbps,3) FROM orby_alerts WHERE event_time>=%s AND event_time<%s AND (src_ip=%s OR dst_ip=%s) ORDER BY event_time DESC LIMIT 101",(start,end,ip,ip))
+    section("Reputação / C2 — comunicação registrada (saída)",
+            ("IP cliente","IP público","IP listado","Protocolo","Porta remota","Categoria","Fontes","Malware informado","Primeiro UTC","Último UTC"),
+            "SELECT cpe_ip,public_ip,remote_ip,protocol,remote_port,category,sources,malware,first_seen,last_seen FROM orby_threat_hits WHERE last_seen>=%s AND first_seen<%s AND (cpe_ip=%s OR public_ip=%s OR remote_ip=%s) ORDER BY last_seen DESC LIMIT 101",(start,end,ip,ip,ip))
+    section("Reputação / C2 — comunicação registrada (entrada)",
+            ("Alvo","IP listado","Protocolo","Porta remota","Categoria","Fontes","Malware informado","Primeiro UTC","Último UTC"),
+            "SELECT target_ip,remote_ip,protocol,remote_port,category,sources,malware,first_seen,last_seen FROM orby_threat_inbound WHERE last_seen>=%s AND first_seen<%s AND (target_ip=%s OR remote_ip=%s) ORDER BY last_seen DESC LIMIT 101",(start,end,ip,ip))
+    # Current listings, not historical evidence. Limit before matching: if too many,
+    # report incomplete rather than silently treating missing matches as clean.
+    name="Blacklists ativas — estado atual"
+    try:
+        raw=q("SET STATEMENT max_statement_time=8 FOR SELECT entry,source_label,category,first_seen,last_seen FROM orby_reputation_listings WHERE removed_at IS NULL LIMIT 10001",())
+        if len(raw)>10000: raise ValueError("Limite de listagens")
+        matches=[]
+        for row in raw:
+            try: n=ip_network(row[0],strict=False)
+            except ValueError: continue
+            if n.version==addr.version and addr in n: matches.append(row)
+        sections[name]=dict(cols=("IP/bloco","Fonte","Categoria","Primeiro UTC","Último UTC"),rows=matches[:CAP],limited=len(matches)>CAP,error=False)
+    except Exception:
+        sections[name]=dict(cols=(),rows=[],limited=False,error=True)
+    section("Saúde das fontes de reputação — estado atual",("Fonte","Último sucesso UTC","Estado"),
+            "SELECT source,last_ok,status FROM orby_reputation_sources ORDER BY source LIMIT 101",())
+    section("Saúde das fontes C2 — estado atual",("Fonte","Último sucesso UTC","Estado"),
+            "SELECT label,last_ok,status FROM orby_threat_sources ORDER BY label LIMIT 101",())
+    # Traffic from each configured edge face, only one face per direction.
+    stop=end-timedelta(minutes=3)
+    for direction in ("in","out"):
+        title="Tráfego observado — "+("entrada" if direction=="in" else "saída")
+        try:
+            args=[start,stop]
+            local="dst" if direction=="in" else "src"
+            face=pi.face(cfg,direction,args)
+            scope=pi.cidrs(local+"_ip",[n for n,_ in nets],args)
+            args.extend((ip,ip))
+            section(title,("Protocolo","Porta destino","Registros","Bytes estimados","Pacotes estimados","Primeiro UTC","Último UTC"),
+                    "SELECT protocol,dst_port,SUM(flow_records),ROUND(SUM(total_bytes),0),ROUND(SUM(total_packets),0),MIN(bucket_utc),MAX(bucket_utc) FROM orby_ip_pairs_minute WHERE source='huawei' AND bucket_utc>=%s AND bucket_utc<%s AND "+face+" AND "+scope+" AND (src_ip=%s OR dst_ip=%s) GROUP BY protocol,dst_port ORDER BY SUM(total_bytes) DESC LIMIT 101",tuple(args))
+        except Exception:
+            sections[title]=dict(cols=(),rows=[],limited=False,error=True)
+    # Metadata comes from observed records, never a guessed attribution.
+    for side in ("src","dst"):
+        section("Identificação observada — "+("origem" if side=="src" else "destino"),
+                ("ASN","Nome","País","Prefixo exportado","Último UTC"),
+                "SELECT "+side+"_asn,"+side+"_asn_name,"+side+"_country,"+side+"_prefix,MAX(bucket_utc) FROM orby_ip_pairs_minute WHERE source='huawei' AND "+side+"_ip=%s AND bucket_utc>=%s AND bucket_utc<%s GROUP BY 1,2,3,4 ORDER BY MAX(bucket_utc) DESC LIMIT 101",(ip,start,stop))
+    # Prioritization, not an automated abuse verdict. SMTP audit is not a scan.
+    scan_windows=set()
+    for name in ("Varreduras TCP — IP como origem ou alvo vertical","Varreduras UDP — IP como origem ou alvo vertical"):
+        for r in sections[name]["rows"]:
+            if r[2] in ("horizontal","vertical") and r[3]==ip:
+                scan_windows.add(r[0])
+    reasons=[]
+    if len(scan_windows)>=2: reasons.append("Padrão de scan como origem em múltiplas janelas observadas.")
+    elif scan_windows: reasons.append("Padrão de scan como origem em uma janela observada.")
+    if sections["Blacklists ativas — estado atual"]["rows"]: reasons.append("Correspondência atual em lista local; pode ser um prefixo abrangente.")
+    for name in ("DDoS / regras bidirecionais — IP local ou assinante","DDoS BGP — IP como destino","Alertas passivos — IP de origem ou destino registrado","Reputação / C2 — comunicação registrada (saída)","Reputação / C2 — comunicação registrada (entrada)"):
+        if sections[name]["rows"]: reasons.append(name+": verificar papel e evidências.")
+    priority="Revisão prioritária" if len(scan_windows)>=2 else "Revisar evidências" if reasons else "Sem indicador adicional nas consultas disponíveis"
+    return dict(ip=ip,start=start,end=end,traffic_end=stop,owner=owner,sections=sections,priority=priority,reasons=reasons,incomplete=any(s["error"] or s["limited"] for s in sections.values()))
