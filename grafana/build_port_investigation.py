@@ -43,7 +43,7 @@ def build(ch,cfg,profile):
             defaults["custom"].update(fillOpacity=8,gradientMode="none",lineInterpolation="linear")
             p["options"]["legend"]["calcs"]=["mean","max"]
             for name,col in (("tcp","#5794F2"),("udp","#FF9830")):
-                p["fieldConfig"]["overrides"].append({"matcher":{"id":"byRegexp","options":"/(^| )"+name+"$/"},"properties":[{"id":"color","value":{"mode":"fixed","fixedColor":col}}]})
+                p["fieldConfig"]["overrides"].append({"matcher":{"id":"byRegexp","options":"(^| )"+name+"$"},"properties":[{"id":"color","value":{"mode":"fixed","fixedColor":col}}]})
         else:
             defaults["custom"]["cellOptions"]={"type":"auto"}
             p["options"].update(enablePagination=True,cellHeight="sm",zebraStriping=True)

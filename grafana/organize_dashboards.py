@@ -27,16 +27,16 @@ def consolidate(ch):
     d["description"]="Consolidação dos dois dashboards Huawei. Consultas e escopo originais preservados; nem todos os painéis usam a mesma face de observação. Para uma face por sentido use Portas, scans e investigação."
     y=0;idx=1;seen=set()
     for board in boards:
-        d["panels"].append({"id":idx,"type":"row","title":board["title"],"collapsed":False,"panels":[],"gridPos":{"x":0,"y":y,"w":24,"h":1}})
+        row={"id":idx,"type":"row","title":board["title"],"collapsed":True,"panels":[],"gridPos":{"x":0,"y":y,"w":24,"h":1}}
+        d["panels"].append(row)
         idx+=1;y+=1
         for p in sorted(board["panels"],key=lambda p:(p["gridPos"]["y"],p["gridPos"]["x"])):
             key=(p["type"],json.dumps(p.get("targets",[]),sort_keys=True))
             if key in seen: continue
             seen.add(key)
             p=copy.deepcopy(p);p["id"]=idx;idx+=1
-            h=max(9,p["gridPos"]["h"])
-            p["gridPos"]={"x":0,"y":y,"w":24,"h":h};y+=h
-            d["panels"].append(p)
+            p["gridPos"]["y"]+=y
+            row["panels"].append(p)
     return d
 
 def organize(directory,output,ch,vendor):

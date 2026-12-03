@@ -37,6 +37,7 @@ for f in "$TMP/output"/*.json; do
     [[ ! -f "$D/$name" ]] || cp -p "$D/$name" "$ARCH/$STAMP/"
     case "$name" in
       orbyflow-huawei-live.json|orbyflow-ip-analytics.json)
+        [[ -s "$D/orbyflow-huawei-consolidado.json" ]] || { echo "Consolidado ausente; originais preservados"; exit 1; }
         install -m 0600 "$f" "$ARCH/$name"; rm -f "$D/$name";;
       orbyflow-cgnat-portas.json|orbyflow-cgnat-assinantes.json)
         if [[ "$VENDOR" == a10 || "$VENDOR" == unknown ]]; then

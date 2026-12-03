@@ -7,8 +7,10 @@ class Tests(unittest.TestCase):
         for ch in (True,False):
             d=o.consolidate(ch)
             self.assertEqual(d["uid"],"orbyflow-huawei-consolidado")
-            self.assertEqual(len({p["id"] for p in d["panels"]}),len(d["panels"]))
-            self.assertGreater(len(d["panels"]),20)
+            panels=d["panels"]+[p for row in d["panels"] for p in row["panels"]]
+            self.assertEqual(len({p["id"] for p in panels}),len(panels))
+            self.assertGreater(len(panels),20)
+            self.assertTrue(all(p["collapsed"] for p in d["panels"]))
     def test_vendor(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)
