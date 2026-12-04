@@ -1,0 +1,19 @@
+[Unit]
+Description=OrbyFlow - deteccao passiva CGNAT MikroTik
+After=clickhouse-server.service
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/orbymon
+Environment=PYTHONPATH=/opt/orbymon/src
+ExecStart=/opt/orbymon/.venv/bin/python -m fmn_filters.mikrotik_security --commit
+TimeoutStartSec=180
+Nice=15
+CPUQuota=200%
+MemoryMax=512M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/run/lock /var/lib/orbymon/nat-security
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0027

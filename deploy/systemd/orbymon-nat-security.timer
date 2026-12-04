@@ -1,0 +1,9 @@
+[Unit]
+Description=OrbyFlow - janelas de seguranca MikroTik
+[Timer]
+OnCalendar=*-*-* *:06,16,26,36,46,56:45
+AccuracySec=5s
+Persistent=false
+Unit=orbymon-nat-security.service
+[Install]
+WantedBy=timers.target
