@@ -1,6 +1,7 @@
 """Permanent passive MikroTik NAT ingestion, durable cursor and fail-closed backlog."""
 import argparse,fcntl,json,os,shutil,stat,tempfile,time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime,timedelta
 from pathlib import Path
 from . import mikrotik_nat as nat,mikrotik_nat_batch as batch,mikrotik_nat_continuous as trial,mikrotik_nat_setup as setup
 
@@ -9,6 +10,8 @@ CURSOR=STATE/"cursor.json"
 STATUS=STATE/"status.json"
 MAX_GAP=600
 OVERLAP=180
+RECOVERY_MAX=24*3600
+ROTATION=timedelta(seconds=30)
 
 def atomic(path,obj,mode):
     fd,tmp=tempfile.mkstemp(prefix=".nat-",dir=path.parent)
@@ -35,17 +38,65 @@ def reconcile(state,pending,completed):
             raise RuntimeError("Arquivo pendente ausente/alterado: "+name)
     return current
 
-def init(anchor,reader,now=None):
+def file_slot(name):
+    if not name.startswith("nfcapd.") or len(name)!=len("nfcapd.20261204143600"):
+        raise ValueError("Nome de arquivo fora do padrão de rotação 30s")
+    dt=datetime.strptime(name.removeprefix("nfcapd."),"%Y%m%d%H%M%S")
+    if dt.second not in (0,30): raise ValueError("Arquivo fora da rotação de 30s")
+    return dt
+
+def recovery_inventory(folder,anchor,completed,now,anchor_mtime):
+    """Check every closed rotation between anchor and newest closed file.
+    File names are collector-local labels, not converted to UTC.
+    Missing raw file is accepted only when a completed manifest exists.
+    """
+    first=file_slot(anchor)
+    slots={}
+    for p in Path(folder).glob("nfcapd.20*"):
+        if p.name<anchor or p.is_symlink() or not p.is_file(): continue
+        try:
+            slot=file_slot(p.name)
+            st=p.stat()
+        except FileNotFoundError: continue
+        if slot<first or now-st.st_mtime<60: continue
+        if st.st_mtime<anchor_mtime: raise RuntimeError("Ordem mtime divergente: "+p.name)
+        if not 0<st.st_size<=nat.MAX_FILE and p.name not in completed:
+            raise RuntimeError("Arquivo fora do limite: "+p.name)
+        if p.name in completed and completed[p.name]!=nat.identity(p,st):
+            raise RuntimeError("Arquivo concluído alterado: "+p.name)
+        slots[slot]=p.name
+    if not slots: raise RuntimeError("Sem arquivos fechados para recuperar")
+    latest=max(slots)
+    if (latest-first).total_seconds()>RECOVERY_MAX+300: raise RuntimeError("Intervalo de recuperação acima do limite")
+    missing=[];slot=first
+    while slot<=latest:
+        name="nfcapd."+slot.strftime("%Y%m%d%H%M%S")
+        if slot not in slots and name not in completed: missing.append(name)
+        slot+=ROTATION
+    if missing:
+        raise RuntimeError("Lacunas de arquivos fechados (%d): %s"%(len(missing),", ".join(missing[:12])))
+    return len(slots),latest.strftime("%Y%m%d%H%M%S")
+
+def init(anchor,reader,now=None,recover=False):
     now=time.time() if now is None else now
     if CURSOR.exists(): raise RuntimeError("Cursor já existe; não reinicializar")
     p=batch.ROOT/anchor
     if p.parent!=batch.ROOT or not anchor.startswith("nfcapd.20") or not anchor.removeprefix("nfcapd.").isdigit(): raise ValueError("Nome de arquivo inválido")
     if p.is_symlink() or not p.is_file(): raise RuntimeError("Arquivo de referência indisponível")
     st=p.stat()
-    if not 60<=now-st.st_mtime<=MAX_GAP: raise RuntimeError("Referência fora da janela de 10 min; verificar lacuna antes de iniciar")
+    limit=RECOVERY_MAX if recover else MAX_GAP
+    if not 60<=now-st.st_mtime<=limit: raise RuntimeError("Referência fora da janela de %d min; verificar lacuna antes de iniciar"%(limit//60))
     done=trial.load_completed(reader)
     if done.get(p.name)!=nat.identity(p,st): raise RuntimeError("Referência não consta no manifesto concluído")
-    atomic(CURSOR,dict(version=1,from_ts=st.st_mtime,last_scan=now,pending={}),0o600)
+    state=dict(version=1,from_ts=st.st_mtime,last_scan=now,pending={})
+    if recover:
+        count,latest=recovery_inventory(batch.ROOT,anchor,done,now,st.st_mtime)
+        pending,large,changed,recent=trial.queue(batch.ROOT,done,st.st_mtime,now)
+        if large or changed: raise RuntimeError("Arquivo inválido ou alterado durante recuperação")
+        if now-(recent or st.st_mtime)>180: raise RuntimeError("Coletor sem arquivo recente")
+        state.update(recovery_anchor=anchor,recovery_mtime=st.st_mtime,pending=reconcile(state,pending,done))
+        print("RECUPERACAO PLANEJADA",json.dumps(dict(raw_closed=count,pending=len(pending),latest_slot=latest,oldest_age_seconds=round(now-pending[0][0],1) if pending else 0)),flush=True)
+    atomic(CURSOR,state,0o600)
     print("Cursor inicializado a partir de arquivo concluído:",anchor,flush=True)
 
 def status(state,**kw):
@@ -69,14 +120,22 @@ def run():
             if large or changed: raise RuntimeError("Arquivo inválido ou alterado: "+str(large+changed))
             current=reconcile(state,pending,done)
             lag=round(now-pending[0][0],1) if pending else 0
-            if lag>MAX_GAP: raise RuntimeError("Fila atrasada além de 10 minutos")
+            recovering=bool(state.get("recovery_anchor"))
+            if recovering:
+                recovery_inventory(batch.ROOT,state["recovery_anchor"],done,now,state["recovery_mtime"])
+                if lag>RECOVERY_MAX: raise RuntimeError("Fila de recuperação acima de 24 horas")
+                if lag<=MAX_GAP:
+                    state.pop("recovery_anchor");state.pop("recovery_mtime")
+                    recovering=False
+                    print("RECUPERACAO CONCLUIDA: fila dentro da janela operacional",flush=True)
+            elif lag>MAX_GAP: raise RuntimeError("Fila atrasada além de 10 minutos")
             if now-(latest or state["from_ts"])>180: raise RuntimeError("Sem arquivo fechado recente por mais de 180s")
             # Persist all observed pending files BEFORE starting workers. Advance only
             # beyond files already completed, retaining overlap for late discovery.
             floor=min(now-OVERLAP,pending[0][0] if pending else now)
-            state=dict(version=1,from_ts=max(state["from_ts"],floor),last_scan=now,pending=current)
+            state.update(from_ts=max(state["from_ts"],floor),last_scan=now,pending=current)
             atomic(CURSOR,state,0o600)
-            report=dict(files=count,records=records,accepted=accepted,pending=len(pending),oldest_age_seconds=lag,disk_free_gib=round(shutil.disk_usage("/").free/1024**3,2))
+            report=dict(recovering=recovering,files=count,records=records,accepted=accepted,pending=len(pending),oldest_age_seconds=lag,disk_free_gib=round(shutil.disk_usage("/").free/1024**3,2))
             status("running",**report)
             if now-last_report>=60:
                 print(json.dumps(dict(report,storage=batch.storage(reader)),ensure_ascii=False),flush=True);last_report=now
@@ -93,7 +152,9 @@ def run():
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--init-from",help="Nome de arquivo já concluído (somente primeira ativação)")
+    group=p.add_mutually_exclusive_group()
+    group.add_argument("--init-from",help="Nome de arquivo já concluído (somente primeira ativação)")
+    group.add_argument("--recover-from",help="Recuperar intervalo de até 24h a partir de arquivo concluído, sem ignorar lacunas")
     a=p.parse_args()
     if os.geteuid()!=0: raise RuntimeError("Execute como root")
     STATE.mkdir(mode=0o755,parents=True,exist_ok=True)
@@ -102,8 +163,8 @@ def main():
     with batch.LOCK.open("a") as lock:
         os.chmod(batch.LOCK,0o600)
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if a.init_from:
-            init(a.init_from,setup.client(setup.account_env("reader")));return
+        if a.init_from or a.recover_from:
+            init(a.init_from or a.recover_from,setup.client(setup.account_env("reader")),recover=bool(a.recover_from));return
         try: run()
         except Exception:
             status("failed")

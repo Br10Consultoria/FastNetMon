@@ -17,3 +17,22 @@ class Tests(unittest.TestCase):
             d.atomic(p,v,0o600)
             self.assertEqual(d.read_cursor(p),v)
             self.assertEqual(p.stat().st_mode&0o777,0o600)
+
+    def test_recovery_detects_missing_rotation(self):
+        import os,time
+        now=time.time()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            names=["nfcapd.20261204143600","nfcapd.20261204143630","nfcapd.20261204143700"]
+            for name,age in zip(names,(180,150,120)):
+                p=root/name;p.write_bytes(b"x");os.utime(p,(now-age,now-age))
+            m=(root/names[0]).stat().st_mtime
+            completed={names[0]:n.identity(root/names[0],(root/names[0]).stat())}
+            self.assertEqual(d.recovery_inventory(root,names[0],completed,now,m),(3,"20261204143700"))
+            (root/names[1]).unlink()
+            with self.assertRaisesRegex(RuntimeError,"Lacunas"): d.recovery_inventory(root,names[0],completed,now,m)
+            completed[names[1]]="manifest-id"
+            self.assertEqual(d.recovery_inventory(root,names[0],completed,now,m)[0],2)
+    def test_recovery_rotation_names(self):
+        for name in ("nfcapd.20261204143615","nfcapd.202612041436","nfcapd.20261204149900"):
+            with self.assertRaises(ValueError): d.file_slot(name)
