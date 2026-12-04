@@ -97,6 +97,10 @@ def collect(q,cfg,profile,ip,hours,now=None):
         section("Identificação observada — "+("origem" if side=="src" else "destino"),
                 ("ASN","Nome","País","Prefixo exportado","Último UTC"),
                 "SELECT "+side+"_asn,"+side+"_asn_name,"+side+"_country,"+side+"_prefix,MAX(bucket_utc) FROM orby_ip_pairs_minute FORCE INDEX (ix_pairs_"+side+"_time) WHERE source='huawei' AND "+side+"_ip=%s AND bucket_utc>=%s AND bucket_utc<%s GROUP BY 1,2,3,4 ORDER BY MAX(bucket_utc) DESC LIMIT 101",(ip,start,stop))
+    # Experimental behavior is context only, not an automatic escalation.
+    section("Comportamento horário — IP de origem persistente ou destino concentrado",
+            ("Fim UTC","Protocolo","Sentido","Padrão","Rede","IP","Porta","Pares distintos","Intervalos","Registros"),
+            "SELECT bucket_end,protocol,direction,kind,network,ip,port,peers,slices,records FROM orby_behavior_findings WHERE ip=%s AND bucket_end>%s AND bucket_end<=%s ORDER BY bucket_end DESC LIMIT 101",(ip,start,end))
     # Prioritization, not an automated abuse verdict. SMTP audit is not a scan.
     scan_windows=set()
     for name in ("Varreduras TCP — IP como origem ou alvo vertical","Varreduras UDP — IP como origem ou alvo vertical"):

@@ -8,6 +8,7 @@ from datetime import datetime,timedelta,timezone
 from . import scan_watch as sw,scan_policy as sp,udp_policy as up
 MAX_ROWS=150000
 MAX_EVIDENCE=30
+MAX_SIGNALS=2000
 TCP_MIN=12
 UDP_MIN=20
 DISTRIBUTED_MIN=12
@@ -28,7 +29,8 @@ def query(cfg,nets,begin,end,direction,proto,ports):
     sql=sql.replace("GROUP BY src_ip,dst_ip,dst_port,input_if,output_if LIMIT","GROUP BY src_ip,dst_ip,dst_port,input_if,output_if,"+slice_sql+" LIMIT")
     return sql,tuple(args[:-2])+tuple(ports)+(MAX_ROWS+1,)
 
-def analyze(rows,proto,direction):
+def analyze(rows,proto,direction,horizontal_min=None):
+    horizontal_min=horizontal_min or (5 if proto=='tcp' else 12)
     slow=defaultdict(list);distributed=defaultdict(list)
     for r in rows:
         if not r.get("network") or int(r["records"])<=0: continue
@@ -42,10 +44,16 @@ def analyze(rows,proto,direction):
             slices={r["slice"] for r in group}
             minimum=(TCP_MIN if proto=="tcp" else UDP_MIN) if kind=="persistent" else DISTRIBUTED_MIN
             if len(peers)<minimum or len(slices)<MIN_SLICES: continue
+            per_slice=defaultdict(set)
+            for r in group:
+                per_slice[r["slice"]].add(r["dst_ip"] if kind=="persistent" else r["src_ip"])
+            peak=max(map(len,per_slice.values()))
+            low_volume=kind=="persistent" and peak<horizontal_min
             # Distributed means shared destination/port, not proof of coordinated behavior.
             # Repeated same peer across slices counts once.
             ordered=sorted(group,key=lambda r:(-int(r["records"]),r["src_ip"],r["dst_ip"],r["slice"]))
-            out.append(dict(protocol=proto,direction=direction,kind=kind,network=network,ip=ip,port=int(port),peers=len(peers),slices=len(slices),records=sum(int(r["records"]) for r in group),minimum=minimum,evidence=[sw.evidence(r) for r in ordered[:MAX_EVIDENCE]],truncated=len(ordered)>MAX_EVIDENCE))
+            out.append(dict(protocol=proto,direction=direction,kind=kind,network=network,ip=ip,port=int(port),peers=len(peers),slices=len(slices),records=sum(int(r["records"]) for r in group),minimum=minimum,peak_slice_peers=peak,horizontal_min=horizontal_min,low_volume=low_volume,evidence=[sw.evidence(r) for r in ordered[:MAX_EVIDENCE]],truncated=len(ordered)>MAX_EVIDENCE))
+    if len(out)>MAX_SIGNALS: raise RuntimeError("Limite de candidatos excedido; janela não registrada parcialmente")
     return sorted(out,key=lambda x:(x["network"],x["kind"],x["ip"],x["port"]))
 
 def run(db,cfg,profile,end=None,dry_run=False,tcp_policy=None,udp_policy=None):
@@ -64,7 +72,8 @@ def run(db,cfg,profile,end=None,dry_run=False,tcp_policy=None,udp_policy=None):
                     if len(raw)>MAX_ROWS: raise RuntimeError("Limite de grupos excedido; nenhuma janela parcial será registrada")
                     counts[proto+":"+direction]=len(raw)
                     rows=sw.annotate((dict(zip(sw.FIELDS+("slice",),r)) for r in raw),nets,direction)
-                    signals.extend(analyze(rows,proto,direction))
+                    signals.extend(analyze(rows,proto,direction,(tcp_policy if proto=="tcp" else udp_policy)["horizontal_min"]))
+                    if len(signals)>MAX_SIGNALS: raise RuntimeError("Limite total de candidatos excedido; janela não registrada parcialmente")
             if not dry_run:
                 cur.execute("DELETE FROM orby_behavior_findings WHERE bucket_end=%s",(end,))
                 for f in signals:

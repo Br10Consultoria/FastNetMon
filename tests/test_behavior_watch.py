@@ -29,3 +29,19 @@ class Tests(unittest.TestCase):
         self.assertIn("protocol IN ('udp','17')",s)
         self.assertIn("DIV 10",s)
         self.assertEqual(a[-3:],(161,162,bw.MAX_ROWS+1))
+    def test_low_volume_distinguished(self):
+        rows=[self.row(i) for i in range(1,13)]
+        f=bw.analyze(rows,"tcp","out")[0]
+        self.assertTrue(f["low_volume"])
+        self.assertEqual(f["peak_slice_peers"],2)
+        self.assertFalse(bw.analyze(rows,"tcp","out",horizontal_min=2)[0]["low_volume"])
+    def test_failure_no_partial_writes(self):
+        from unittest.mock import MagicMock,patch
+        db=MagicMock();cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.side_effect=[[],RuntimeError("timeout")]
+        cfg={"source":"huawei","observation_ifindexes":{"in":[175],"out":[175]}}
+        with patch.object(bw.sw,"networks",return_value=[(ip_network("192.0.2.0/24"),"Cliente")]):
+            with self.assertRaises(RuntimeError): bw.run(db,cfg,{},end=datetime(2026,12,4,12))
+        db.rollback.assert_called_once()
+        db.commit.assert_not_called()
+        self.assertFalse(any(call.args[0].startswith(("INSERT","DELETE")) for call in cur.execute.call_args_list))
