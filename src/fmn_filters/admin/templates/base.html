@@ -24,6 +24,7 @@
     <div class="dd {{ 'on' if active.v }}">
       <button type="button" class="ddbtn" aria-haspopup="true">{{ title }} ▾</button>
       <div class="menu" role="menu">
+        {% if title == "Investigação" and g.nat_access %}<a role="menuitem" href="{{ url_for('mikrotik_nat_page') }}" class="{{ 'on' if here == 'mikrotik_nat_page' }}">CGNAT MikroTik</a>{% endif %}
         {% for ep, label, eps in items %}<a role="menuitem" href="{{ url_for(ep) }}" class="{{ 'on' if here in eps }}">{{ label }}</a>{% endfor %}
       </div>
     </div>

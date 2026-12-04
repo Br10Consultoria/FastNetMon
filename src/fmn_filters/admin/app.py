@@ -15,7 +15,7 @@ import time
 
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
 
-from . import security
+from . import security, nat_view
 from .config_store import ConfigStore, Paths, parse_cidrs, parse_ints, parse_ips
 from .db import Store
 
@@ -80,6 +80,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                 return redirect(url_for("login"))
             session["seen"] = time.time()
             g.user = user
+        g.nat_access = nat_view.permitted(g.user,env)
         public = request.endpoint in ("login", "login_2fa", "enroll", "static", "logout")
         if g.user is None and not public:
             return redirect(url_for("login"))
@@ -438,6 +439,8 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                     return "criado %s" % username
                 if not target:
                     raise ValueError("usuário não encontrado")
+                if int(target["id"]) in nat_view.allowed_ids(env) and action in ("desativar","reset2fa","excluir"):
+                    raise ValueError("Conta autorizada para CGNAT: gestão somente pelo administrador do servidor.")
                 if target["id"] == g.user["id"] and action in ("desativar", "excluir"):
                     raise ValueError("você não pode desativar ou excluir a si mesmo")
                 if action == "desativar":
@@ -847,6 +850,29 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
         return render_template("scan_watch.html", interface_names=interface_names, windows=windows, findings=findings, smtp_findings=smtp_findings, firewall_findings=firewall_findings, rows=rows,
                                history_error=history_error, error=error, form=form, tz_choices=TZ_CHOICES,
                                requested=request.method == "POST", kinds=sw.KINDS, timedelta=timedelta)
+
+    @app.route("/cgnat-mikrotik", methods=["GET","POST"])
+    def mikrotik_nat_page():
+        if not g.nat_access:
+            abort(403)
+        from datetime import datetime, timezone
+        now=datetime.now(timezone.utc)
+        form=dict(mode="public",ip="",public_port="",protocol="tcp",start=now.isoformat(timespec="milliseconds"),end=now.isoformat(timespec="milliseconds"),remote="",remote_port="")
+        result,error=None,None
+        if request.method=="POST":
+            form.update({k:request.form.get(k,"")[:100] for k in form})
+            try:
+                # Do not put subscriber IPs in shared audit or URL/access logs.
+                audit("cgnat_consulta", "modo="+("private" if form["mode"]=="private" else "public"))
+                result=nat_view.search(nat_view.client(env),form,now)
+                audit("cgnat_resultado","linhas=%d limitado=%s"%(len(result["rows"]),result["limited"]))
+            except ValueError as exc:
+                result=None;error=str(exc)
+            except Exception:
+                result=None
+                app.logger.warning("Consulta CGNAT indisponível")
+                error="Consulta indisponível ou limite atingido. Reduza a janela ou confira o serviço."
+        return render_template("mikrotik_nat.html",form=form,result=result,error=error)
 
     @app.route("/evidencias-ip", methods=["GET","POST"])
     def ip_evidence_page():

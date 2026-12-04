@@ -1,0 +1,23 @@
+{% extends "base.html" %}{% block title %}CGNAT MikroTik{% endblock %}{% block body %}
+<h1>Investigação CGNAT MikroTik</h1>
+<p class="muted">Acesso restrito. Fluxos IPv4 TCP/UDP observados, sem amostragem, somente arquivos com manifesto concluído. Retenção experimental de 2 dias. Não comprova login PPPoE, vigência da tradução fora do fluxo ou ausência de tráfego. Nenhuma mitigação.</p>
+<section class="card"><form method="post">{% include "_csrf.html" %}<div class="grid">
+<label>Pesquisa<select name="mode"><option value="public" {{'selected' if form.mode=='public'}}>IP público / porta / instante</option><option value="private" {{'selected' if form.mode=='private'}}>Histórico por IP privado</option></select></label>
+<label>IPv4 exato<input name="ip" value="{{form.ip}}" required></label>
+<label>Porta pública (modo público)<input name="public_port" type="number" min="1" max="65535" value="{{form.public_port}}"></label>
+<label>Protocolo<select name="protocol">{% for v in ['tcp','udp','both'] %}<option value="{{v}}" {{'selected' if form.protocol==v}}>{{'TCP + UDP (privado)' if v=='both' else v|upper}}</option>{% endfor %}</select></label>
+<label>Instante / início (ISO com fuso)<input name="start" value="{{form.start}}" required></label>
+<label>Fim (apenas modo privado)<input name="end" value="{{form.end}}"></label>
+<label>IPv4 remoto (opcional)<input name="remote" value="{{form.remote}}"></label>
+<label>Porta remota (opcional)<input name="remote_port" type="number" min="1" max="65535" value="{{form.remote_port}}"></label>
+</div><button>Consultar</button></form>
+<p class="muted">Exemplo de horário Bahia: 2026-12-04T14:35:44.528-03:00. Histórico privado de até 1 hora pelo horário de fim do fluxo; fim exclusivo. Resultados limitados a 100 registros, não são totais de conexões.</p></section>
+{% if error %}<p class="flash">{{error}}</p>{% endif %}
+{% if result is not none %}
+<section class="card"><h2>Evidências observadas</h2>
+<p>{{result.rows|length}} registros retornados. IPs privados distintos nesta amostra: {{result.private_ips_in_returned_sample|length}}. {% if result.limited %}<strong>Resultado limitado: refine a consulta; candidatos adicionais podem existir.</strong>{% endif %}</p>
+{% if not result.rows %}<p>Nenhuma evidência encontrada no intervalo consultado. Isso não exclui a ocorrência.</p>{% endif %}
+<div class="scroll"><table><tr><th>IP privado / porta</th><th>IP público / porta</th><th>Destino / porta</th><th>Protocolo</th><th>Início UTC</th><th>Fim UTC</th><th>Exportador</th></tr>
+{% for r in result.rows %}<tr><td>{{r.private_ip}}:{{r.private_port}}</td><td>{{r.public_ip}}:{{r.public_port}}</td><td>{{r.remote_ip}}:{{r.remote_port}}</td><td>{{'TCP' if r.protocol==6 else 'UDP'}}</td><td>{{r.first_utc}}</td><td>{{r.last_utc}}</td><td>{{r.exporter}} / {{r.export_sysid}}</td></tr>{% endfor %}
+</table></div></section>{% endif %}
+{% endblock %}
