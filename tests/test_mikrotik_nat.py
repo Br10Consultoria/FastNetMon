@@ -25,3 +25,8 @@ class Tests(unittest.TestCase):
         self.assertIn(n.FILES,sql)
         self.assertEqual(args["port"],12907)
         self.assertFalse(r["rows"])
+
+    def test_lookup_requires_offset(self):
+        from unittest.mock import MagicMock
+        for at in ("2026-12-04T14:35:44.528","1234567890"):
+            with self.assertRaises(ValueError): n.lookup(MagicMock(),"201.130.30.172",12907,6,at)

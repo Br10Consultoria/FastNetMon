@@ -82,7 +82,7 @@ def normalize(raw,now):
         if any(x.version!=4 for x in (private,public,remote)) or not public.is_global or public.is_multicast or public.is_reserved: return None,"no_public_translation"
         sp=uint(raw["src_port"],65535);xp=uint(raw["src_xlt_port"],65535);dp=uint(raw["dst_port"],65535)
         if not min(sp,xp,dp): return None,"invalid_ports"
-        if uint(raw["sampled"],1)!=0: return None,"sampled"
+        if uint(raw["sampled"],2**32-1)!=0: return None,"sampled"
         first=round(timestamp(raw["first"],True)*1000);last=round(timestamp(raw["last"],True)*1000)
         if first>last or last>(now+300)*1000 or last<(now-48*3600)*1000: return None,"invalid_time"
         xd=ip_address(raw.get("dst4_xlt_ip") or "0.0.0.0")
@@ -141,6 +141,9 @@ def import_file(path,client=None,dry_run=True):
 def lookup(client,ip,port,proto,at,remote=None,remote_port=None):
     ip=str(ip_address(ip));port=uint(port,65535)
     if not port or proto not in (6,17): raise ValueError("Porta e protocolo obrigatórios")
+    if not isinstance(at,str): raise ValueError("Informe timestamp ISO com offset")
+    dt=datetime.fromisoformat(at.replace("Z","+00:00"))
+    if dt.tzinfo is None: raise ValueError("Informe timestamp ISO com offset")
     ts=round(timestamp(at,False)*1000)
     args=dict(ip=ip,port=port,proto=proto,ts=ts)
     where="public_ip={ip:String} AND public_port={port:UInt16} AND protocol={proto:UInt8} AND first_ms<={ts:UInt64} AND last_ms>={ts:UInt64}"
@@ -149,7 +152,7 @@ def lookup(client,ip,port,proto,at,remote=None,remote_port=None):
     if remote_port is not None:
         args["rp"]=uint(remote_port,65535);where+=" AND remote_port={rp:UInt16}"
     rows=client.query("SELECT private_ip,private_port,public_ip,public_port,remote_ip,remote_port,protocol,first_ms,last_ms,exporter,export_sysid FROM "+TABLE+" FINAL WHERE "+where+" AND file_id IN (SELECT file_id FROM "+FILES+" FINAL) ORDER BY last_ms DESC LIMIT 101",args,settings={"max_execution_time":15,"max_threads":2})
-    return dict(rows=rows[:100],limited=len(rows)>100,private_ips=sorted({r["private_ip"] for r in rows}),notice="Fluxos observados somente em arquivos concluídos; não prova vigência NAT fora do intervalo nem identidade PPPoE. Resultado vazio não exclui ocorrência. Piloto sem cobertura integral.")
+    return dict(rows=rows[:100],limited=len(rows)>100,private_ips_in_returned_sample=sorted({r["private_ip"] for r in rows[:100]}),notice="Fluxos observados somente em arquivos concluídos; não prova vigência NAT fora do intervalo nem identidade PPPoE. Resultado vazio não exclui ocorrência. Piloto sem cobertura integral.")
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
