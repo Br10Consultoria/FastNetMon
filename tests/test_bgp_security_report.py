@@ -12,6 +12,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(r["label"],"Cliente / AS268341")
         self.assertTrue(r["incomplete"])
         self.assertEqual(len(r["sections"]),5)
+        self.assertIn(("DDoS BGP",0,1435),r["coverage"])
         for sql,args in calls:
             self.assertEqual(sql.count("%s"),len(args))
             self.assertNotIn("Cliente",sql)

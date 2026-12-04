@@ -67,12 +67,12 @@ def collect(q,cfg,profile,index,hours,now=None):
     section("Sinais DDoS BGP — destino", "orby_bgp_watch",period+" AND asn=%s AND BINARY customer=BINARY %s AND "+pred,(start,end,customer["asn"],customer["name"])+params,
             ("Fim UTC","IP destino","Protocolo","Interface","PPS","Mbps","Origens observadas","Registros"),"bucket_end,dst_ip,protocol,input_if,ROUND(pps,1),ROUND(mbps,3),remote_ips,records")
     coverage=[]
-    for name,table,step,extra in (("TCP","orby_scan_windows",10,""),("UDP","orby_udp_windows",10,""),("Comportamento 1h","orby_behavior_windows",60,""),("Comportamento 6h","orby_behavior_long_windows",60," AND horizon=6 AND state='complete'"),("Comportamento 24h","orby_behavior_long_windows",60," AND horizon=24 AND state='complete'")):
-        # Only whole closed slots after the left edge, with respective lag.
-        lag={"TCP":3,"UDP":6,"Comportamento 1h":8,"Comportamento 6h":14,"Comportamento 24h":14}[name]
+    for name,table,step,extra in (("TCP","orby_scan_windows",10,""),("UDP","orby_udp_windows",10,""),("Comportamento 1h","orby_behavior_windows",60,""),("Comportamento 6h","orby_behavior_long_windows",60," AND horizon=6 AND state='complete'"),("Comportamento 24h","orby_behavior_long_windows",60," AND horizon=24 AND state='complete'"),("DDoS BGP","orby_bgp_watch_checks",1,"")):
+        # Count expected window endings in the selected interval, with respective lag.
+        lag={"TCP":3,"UDP":6,"Comportamento 1h":8,"Comportamento 6h":14,"Comportamento 24h":14,"DDoS BGP":5}[name]
         cutoff=end-timedelta(minutes=lag)
-        cutoff=cutoff.replace(minute=cutoff.minute//step*step) if step==10 else cutoff.replace(minute=0)
-        first=start.replace(minute=start.minute//step*step) if step==10 else start.replace(minute=0)
+        cutoff=cutoff.replace(minute=cutoff.minute//step*step)
+        first=start.replace(minute=start.minute//step*step)
         expected=max(0,int((cutoff-first).total_seconds()//(step*60)))
         try:
             n=fetch("SELECT COUNT(*) FROM "+table+" WHERE bucket_end>%s AND bucket_end<=%s"+extra,(first,cutoff))
