@@ -1,13 +1,4 @@
-{% extends "base.html" %}{% block title %}CGNAT MikroTik{% if identity is not none %}
-<section class="card"><h2>Identificação histórica PPPoE (RADIUS / IXC)</h2>
-<p>{{identity.message}}</p>
-{% if identity.ip %}<p>IPv4 consultado: {{identity.ip}} · Instante UTC: {{identity.when}}</p>{% endif %}
-{% if identity.state=='ambiguous' %}<p><strong>Resultado ambíguo ou limitado. Não atribua a ocorrência automaticamente.</strong></p>{% endif %}
-{% if identity.state=='no_candidate' %}<p>Nenhuma sessão elegível retornada; isso não comprova que não havia sessão.</p>{% endif %}
-{% if identity.rows %}<div class="scroll"><table><tr><th>Login</th><th>Início UTC</th><th>Fim UTC</th><th>NAS</th><th>MAC</th><th>Cliente / contrato (se retornados)</th></tr>
-{% for r in identity.rows %}<tr><td>{{r.login}}</td><td>{{r.inicio}}</td><td>{{r.fim or 'Sem encerramento informado'}}</td><td>{{r.nas or '—'}}</td><td>{{r.mac or '—'}}</td><td>{{r.cliente or '—'}} / {{r.contrato or '—'}}</td></tr>{% endfor %}</table></div>{% endif %}
-</section>{% endif %}
-{% endblock %}{% block body %}
+{% extends "base.html" %}{% block title %}CGNAT MikroTik{% endblock %}{% block body %}
 <h1>Investigação CGNAT MikroTik</h1>
 <p class="muted">Acesso restrito. Fluxos IPv4 TCP/UDP observados, sem amostragem, somente arquivos com manifesto concluído. Retenção experimental de 2 dias. Não comprova login PPPoE, vigência da tradução fora do fluxo ou ausência de tráfego. Nenhuma mitigação.</p>
 <section class="card"><form method="post">{% include "_csrf.html" %}<div class="grid">
@@ -29,4 +20,14 @@
 <div class="scroll"><table><tr><th>IP privado / porta</th><th>IP público / porta</th><th>Destino / porta</th><th>Protocolo</th><th>Início UTC</th><th>Fim UTC</th><th>Exportador</th></tr>
 {% for r in result.rows %}<tr><td>{{r.private_ip}}:{{r.private_port}}</td><td>{{r.public_ip}}:{{r.public_port}}</td><td>{{r.remote_ip}}:{{r.remote_port}}</td><td>{{'TCP' if r.protocol==6 else 'UDP'}}</td><td>{{r.first_utc}}</td><td>{{r.last_utc}}</td><td>{{r.exporter}} / {{r.export_sysid}}</td></tr>{% endfor %}
 </table></div></section>{% endif %}
+{% if identity is not none %}
+<section class="card"><h2>Identificação histórica PPPoE (RADIUS / IXC)</h2>
+<p>{{identity.message}}</p>
+{% if identity.ip %}<p>IPv4 consultado: {{identity.ip}} · Instante UTC: {{identity.when}}</p>{% endif %}
+{% if identity.state=='ambiguous' %}<p><strong>Resultado ambíguo ou limitado. Não atribua a ocorrência automaticamente.</strong></p>{% endif %}
+{% if identity.state=='no_candidate' %}<p>Nenhuma sessão elegível retornada; isso não comprova que não havia sessão.</p>{% endif %}
+{% if identity.rows %}<div class="scroll"><table><tr><th>Login</th><th>Início UTC</th><th>Fim UTC</th><th>NAS</th><th>MAC</th><th>Cliente / contrato (se retornados)</th></tr>
+{% for r in identity.rows %}<tr><td>{{r.login}}</td><td>{{r.inicio}}</td><td>{{r.fim or 'Sem encerramento informado'}}</td><td>{{r.nas or '—'}}</td><td>{{r.mac or '—'}}</td><td>{{r.cliente or '—'}} / {{r.contrato or '—'}}</td></tr>{% endfor %}</table></div>{% endif %}
+</section>{% endif %}
+
 {% endblock %}
