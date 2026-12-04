@@ -40,3 +40,18 @@ class Tests(unittest.TestCase):
         with patch.object(m,"manifests",return_value=done),patch.object(m,"scan_rows",return_value=[row("8.8.8."+str(i),445) for i in range(1,21)]),patch.object(m,"fresh_index",side_effect=RuntimeError):
             out=m.analyze(c,m.DEFAULT,now)
             self.assertEqual(out["state"],"complete");self.assertEqual(out["c2_state"],"unavailable");self.assertEqual(len(out["findings"]),1)
+    def test_grouped_aliases_do_not_shadow_source_columns(self):
+        c=MagicMock()
+        r=row("8.8.8.8",445)
+        r["observed_first_ms"]=r.pop("first_ms")
+        r["observed_last_ms"]=r.pop("last_ms")
+        c.query.return_value=[r]
+        result=m.grouped(c,{"a":{"file_id":"a"*64}},"protocol=6",{})
+        sql=c.query.call_args.args[0]
+        self.assertIn("min(first_ms) AS observed_first_ms",sql)
+        self.assertIn("max(last_ms) AS observed_last_ms",sql)
+        self.assertNotIn(" AS first_ms,",sql)
+        self.assertNotIn(" AS last_ms,",sql)
+        self.assertEqual(result[0]["first_ms"],1000)
+        self.assertEqual(result[0]["last_ms"],2000)
+        self.assertEqual(result[0]["sample"],[1234,5678,1000,2000])

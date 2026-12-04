@@ -74,12 +74,17 @@ def cohort(done):
 def grouped(c,done,extra,params):
     where,args=cohort(done);args.update(params)
     sql=("SELECT exporter,export_sysid,private_ip,public_ip,remote_ip,remote_port,protocol,"
-         "count() AS records,min(first_ms) AS first_ms,max(last_ms) AS last_ms,"
+         "count() AS records,min(first_ms) AS observed_first_ms,max(last_ms) AS observed_last_ms,"
          "argMax(tuple(private_port,public_port,first_ms,last_ms),tuple(last_ms,file_id,row_no)) AS sample "
          "FROM "+nat.TABLE+" FINAL WHERE "+where+" AND ("+extra+") "
          "GROUP BY exporter,export_sysid,private_ip,public_ip,remote_ip,remote_port,protocol LIMIT "+str(LIMIT_GROUPS+1))
     rows=c.query(sql,args,settings=SETTINGS)
     if len(rows)>LIMIT_GROUPS: raise RuntimeError("Limite de grupos excedido; nenhum resultado parcial")
+    # ClickHouse substitutes SELECT aliases inside other aggregate arguments.
+    # Keep SQL aliases distinct from source columns, then restore our public row schema.
+    for row in rows:
+        row["first_ms"]=row.pop("observed_first_ms")
+        row["last_ms"]=row.pop("observed_last_ms")
     return rows
 
 def scan_rows(c,done,cfg):
