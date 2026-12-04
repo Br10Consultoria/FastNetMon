@@ -23,3 +23,10 @@ class Tests(unittest.TestCase):
     def test_csv_formula_escape(self):
         r=dict(label="=evil",start="a",end="b",coverage=[],sections=[dict(title="s",total=1,limited=False,columns=["x"],rows=[["@evil"]])])
         self.assertIn("'=evil",br.render_csv(r));self.assertIn("'@evil",br.render_csv(r))
+    def test_route_does_not_replace_overview(self):
+        import ast
+        from pathlib import Path
+        app=Path(__file__).resolve().parents[1]/"src/fmn_filters/admin/app.py"
+        funcs=[n.name for n in ast.walk(ast.parse(app.read_text())) if isinstance(n,ast.FunctionDef)]
+        self.assertEqual(funcs.count("bgp_security_page"),1)
+        self.assertEqual(funcs.count("bgp_security_report_page"),1)

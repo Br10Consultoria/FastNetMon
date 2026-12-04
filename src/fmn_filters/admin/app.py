@@ -1551,8 +1551,8 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                                status=store.mitigation_status(), modes=mt.MODES, rule_names=rule_names)
 
     # ---------------------------------------------------------------- relatorio por cliente
-    @app.route("/seguranca-bgp")
-    def bgp_security_page():
+    @app.route("/relatorio-seguranca-bgp")
+    def bgp_security_report_page():
         from .. import bgp_security_report as br
         clients=[];result=None;error=None
         selected=request.args.get("cliente","");hours=24
@@ -1574,7 +1574,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
         except Exception:
             app.logger.exception("Relatório de segurança BGP indisponível")
             error="Relatório indisponível; confira os logs e a configuração."
-        return render_template("bgp_security.html",clients=clients,selected=selected,hours=hours,result=result,error=error,notes=br.NOTES)
+        return render_template("bgp_security_report.html",clients=clients,selected=selected,hours=hours,result=result,error=error,notes=br.NOTES)
 
     @app.route("/relatorio")
     def report_page():

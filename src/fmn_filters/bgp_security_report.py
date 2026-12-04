@@ -1,7 +1,7 @@
 """Read-only report for a selected registered BGP transit customer.
 No raw flows, no cross-customer evidence payloads, no automatic notifications.
 """
-import csv,io,json
+import csv,io
 from datetime import datetime,timedelta,timezone
 from ipaddress import ip_network
 from time import monotonic
@@ -108,6 +108,8 @@ def render_csv(r):
         return "'"+v if v.lstrip()[:1] in ("=","+","-","@") else v
     def row(values): w.writerow([safe(v) for v in values])
     row(["Cliente",r["label"]]);row(["UTC início",r["start"],"UTC fim",r["end"]])
+    row(["Cobertura incompleta",r.get("incomplete",False)])
+    row(["Prefixos",", ".join(r.get("customer",{}).get("cidrs",[]))])
     for note in NOTES: row([note])
     for name,n,e in r["coverage"]: row(["Cobertura",name,n,e])
     for s in r["sections"]:
