@@ -10,7 +10,7 @@
 <label>Fim (apenas modo privado)<input name="end" value="{{form.end}}"></label>
 <label>IPv4 remoto (opcional)<input name="remote" value="{{form.remote}}"></label>
 <label>Porta remota (opcional)<input name="remote_port" type="number" min="1" max="65535" value="{{form.remote_port}}"></label>
-</div><button name="action" value="query">Consultar NAT</button> <button class="secondary" name="action" value="radius">Consultar NAT + login PPPoE</button></form>
+</div><button name="action" value="query">Consultar NAT</button> {% if radius_enabled %}<button class="secondary" name="action" value="radius">Consultar NAT + login PPPoE</button>{% endif %}</form>
 <p class="muted">Exemplo de horário Bahia: 2026-12-04T14:35:44.528-03:00. Histórico privado de até 1 hora pelo horário de fim do fluxo; fim exclusivo. Resultados limitados a 100 registros, não são totais de conexões.</p></section>
 {% if error %}<p class="flash">{{error}}</p>{% endif %}
 {% if result is not none %}

@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block title %}Segurança CGNAT MikroTik{% endblock %}{% block body %}
+<h1>Segurança CGNAT MikroTik</h1>
+<p class="muted">Observação passiva IPv4 TCP/UDP, por IP privado e exportador. Janelas de 10 minutos de exportação IPFIX, não de início de conexões. Nenhum bloqueio; ocorrências são indícios. Consulte o Leaf manualmente usando IP privado, exportador e horário real do fluxo. Não há associação automática ao assinante.</p>
+<section class="card"><form method="get"><div class="grid">
+<label>Janela (fim UTC)<select name="window">{% for name in names %}<option {{'selected' if name==selected}}>{{name}}</option>{% endfor %}</select></label>
+<label>Categoria<select name="kind"><option value="all">Todas</option>{% for k,v in labels.items() %}<option value="{{k}}" {{'selected' if k==kind}}>{{v}}</option>{% endfor %}</select></label>
+</div><button>Consultar</button></form></section>
+{% if error %}<p class="flash">{{error}}</p>{% endif %}
+{% if report %}
+<section class="card"><h2>Cobertura da janela</h2><p>{{report.start}} até {{report.end}} · {{report.completed}}/{{report.expected}} arquivos concluídos.</p>
+{% if report.state!='complete' %}<p><strong>Janela incompleta. Nenhuma conclusão sobre ausência de ocorrências.</strong></p><p>Ausentes: {{report.missing|join(', ')}}</p>
+{% else %}<p>Registros aceitos nos manifestos: {{report.accepted}} · grupos de portas monitoradas: {{report.groups}}.</p><div class="grid">{% for k,v in labels.items() %}<div><strong>{{report.counts[k]}}</strong> {{v}}</div>{% endfor %}</div>{% endif %}
+<p>C2: {{report.c2_state}}. {% if report.c2_state!='complete' %}Cobertura de fontes ou consulta limitada/indisponível; não significa ausência de C2.{% endif %}</p>
+{% if report.feeds %}<p>{% for k,v in report.feeds.items() %}{{k}}: {{v}} · {% endfor %}</p>{% endif %}
+</section>
+{% if report.state=='complete' %}<section class="card"><h2>Ocorrências observadas ({{report.total_filtered}})</h2>
+{% if report.total_filtered>200 %}<p>Exibindo 200; filtre por categoria.</p>{% endif %}
+<div class="scroll"><table><tr><th>Categoria</th><th>IP privado / exportador</th><th>IPs públicos</th><th>Alvo</th><th>Destinos / portas / registros</th><th>Primeiro / último (Bahia)</th><th>Evidências</th></tr>
+{% for r in report.findings %}<tr><td>{{labels[r.kind]}}{% if r.sources %}<br>{{r.sources}} {{r.malware}}{% endif %}</td><td>{{r.private_ip}}<br>{{r.exporter}} / {{r.export_sysid}}</td><td>{{r.public_ips|join(', ')}}{% if r.public_ips_limited %} …{% endif %}</td><td>{{r.target}}</td><td>{{r.destinations}} / {{r.ports}} / {{r.records}}{% if r.threshold %}<br>Limiar: {{r.threshold}}{% endif %}</td><td>{{fmt(r.first_ms)}}<br>{{fmt(r.last_ms)}}</td><td><details><summary>Ver amostras ({{r.evidence|length}})</summary>{% for e in r.evidence %}<p>{{e.private_ip}}:{{e.sample[0]}} → {{e.public_ip}}:{{e.sample[1]}} → {{e.remote_ip}}:{{e.remote_port}} / {{'TCP' if e.protocol==6 else 'UDP'}}<br>{{fmt(e.sample[2])}} até {{fmt(e.sample[3])}}<br>{{e.records}} registros no grupo</p>{% endfor %}{% if r.evidence_limited %}<p>Amostra limitada.</p>{% endif %}</details></td></tr>{% endfor %}
+</table></div></section>{% endif %}
+{% elif not error %}<p>Nenhuma janela gravada ainda. Execute a homologação do detector.</p>{% endif %}
+{% endblock %}

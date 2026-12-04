@@ -851,6 +851,21 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                                history_error=history_error, error=error, form=form, tz_choices=TZ_CHOICES,
                                requested=request.method == "POST", kinds=sw.KINDS, timedelta=timedelta)
 
+    @app.route("/cgnat-seguranca")
+    def mikrotik_security_page():
+        if not g.nat_access:
+            abort(403)
+        from . import nat_security_view as view
+        error=None;report=None;names=[];selected="";kind=request.args.get("kind","all")
+        try:
+            audit("cgnat_seguranca_consulta","consulta de ocorrências")
+            names,selected,report=view.read(request.args.get("window",""),kind)
+        except ValueError as exc:
+            error=str(exc)
+        except Exception:
+            error="Resultados indisponíveis; confira o serviço de segurança NAT."
+        return render_template("mikrotik_security.html",report=report,names=names,selected=selected,kind=kind,labels=view.LABELS,error=error,fmt=view.fmt)
+
     @app.route("/cgnat-mikrotik", methods=["GET","POST"])
     def mikrotik_nat_page():
         if not g.nat_access:
@@ -866,7 +881,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                 audit("cgnat_consulta", "modo="+("private" if form["mode"]=="private" else "public"))
                 result=nat_view.search(nat_view.client(env),form,now)
                 audit("cgnat_resultado","linhas=%d limitado=%s"%(len(result["rows"]),result["limited"]))
-                if request.form.get("action")=="radius":
+                if request.form.get("action")=="radius" and env.get("ORBYMON_NAT_RADIUS_ENABLED")=="1":
                     audit("cgnat_radius_consulta","consulta histórica sob demanda")
                     identity=nat_view.radius_candidates(result,form,config.radius())
                     audit("cgnat_radius_resultado","estado="+identity["state"])
@@ -876,7 +891,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                 result=None
                 app.logger.warning("Consulta CGNAT indisponível")
                 error="Consulta indisponível ou limite atingido. Reduza a janela ou confira o serviço."
-        return render_template("mikrotik_nat.html",form=form,result=result,error=error,identity=identity)
+        return render_template("mikrotik_nat.html",form=form,result=result,error=error,identity=identity,radius_enabled=env.get("ORBYMON_NAT_RADIUS_ENABLED")=="1")
 
     @app.route("/evidencias-ip", methods=["GET","POST"])
     def ip_evidence_page():

@@ -580,6 +580,18 @@ class PanelTests(unittest.TestCase):
         self.post("/usuarios",action="reset2fa",uid=str(user["id"]))
         self.assertTrue(self.db.user(uid=user["id"])["totp_enabled"])
 
+    def test_nat_security_requires_allowlist(self):
+        self.assertEqual(self.c.get("/cgnat-seguranca").status_code,302)
+        user=self.login()
+        self.assertEqual(self.c.get("/cgnat-seguranca").status_code,403)
+        self.env["ORBYMON_NAT_ALLOWED_UIDS"]=str(user["id"])
+        with mock.patch("fmn_filters.admin.nat_security_view.read",return_value=([],"",None)):
+            r=self.c.get("/cgnat-seguranca")
+            self.assertEqual(r.status_code,200)
+            self.assertIn(b"Leaf",r.data)
+        r=self.c.get("/cgnat-mikrotik")
+        self.assertNotIn(b"Consultar NAT + login PPPoE",r.data)
+
     # ----- paginas
     def test_status_page(self):
         self.login()
