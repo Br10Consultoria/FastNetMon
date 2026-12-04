@@ -50,6 +50,11 @@ def disk_guard():
 def storage(client):
     try:
         rows=client.query("SELECT table,sum(rows) AS physical_rows,sum(bytes_on_disk) AS bytes_on_disk,count() AS parts FROM system.parts WHERE active AND database='orbyflow_nat' AND table IN ('mikrotik_nat_observed','mikrotik_nat_files') GROUP BY table")
+        if rows: return rows
+    except Exception:
+        pass
+    try:
+        rows=client.query("SELECT name AS table,total_rows AS physical_rows,total_bytes AS bytes_on_disk FROM system.tables WHERE database=\'orbyflow_nat\' AND name IN (\'mikrotik_nat_observed\',\'mikrotik_nat_files\')")
         return rows or None
     except Exception:
         return None

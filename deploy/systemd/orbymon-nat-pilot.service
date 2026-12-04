@@ -1,0 +1,21 @@
+[Unit]
+Description=OrbyFlow - piloto supervisionado NAT MikroTik 30min
+After=network-online.target clickhouse-server.service
+Wants=network-online.target
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/orbymon
+Environment=PYTHONPATH=/opt/orbymon/src
+ExecStart=/opt/orbymon/.venv/bin/python -m fmn_filters.mikrotik_nat_continuous --minutes 30
+TimeoutStartSec=36min
+KillMode=control-group
+Nice=10
+CPUQuota=400%
+MemoryMax=768M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/run/lock
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077
