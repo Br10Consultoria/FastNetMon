@@ -55,3 +55,12 @@ class Tests(unittest.TestCase):
         self.assertEqual(result[0]["first_ms"],1000)
         self.assertEqual(result[0]["last_ms"],2000)
         self.assertEqual(result[0]["sample"],[1234,5678,1000,2000])
+    def test_prefilter_only_immutable_sort_key(self):
+        sql,args=m.group_query({"a":{"file_id":"a"*64}},*m.scan_filter(m.DEFAULT))
+        self.assertIn("FINAL PREWHERE file_id IN ({f0:String}) WHERE (",sql)
+        self.assertEqual(args["f0"],"a"*64)
+        self.assertNotIn("remote_port",sql.split("PREWHERE ",1)[1].split(" WHERE ",1)[0])
+        self.assertEqual(m.SETTINGS["optimize_move_to_prewhere"],0)
+        self.assertEqual(m.SETTINGS["apply_prewhere_after_final"],0)
+        self.assertEqual(m.SETTINGS["use_skip_indexes_if_final_exact_mode"],1)
+        self.assertEqual(m.SETTINGS["max_execution_time"],35)

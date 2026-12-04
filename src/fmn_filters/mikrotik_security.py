@@ -19,7 +19,9 @@ DEFAULT=dict(zone="America/Bahia",tcp_horizontal=20,tcp_vertical=12,udp_horizont
     tcp_ports=[21,22,23,110,111,135,139,143,445,465,587,993,995,1433,1521,2323,3306,3389,5432,5900,6379,7547,8291,9200,11211,27017],
     udp_ports=[69,111,137,138,161,162,389,623,1434,1900,3702,5353,5355,5683,11211])
 SETTINGS=dict(max_execution_time=35,max_threads=2,max_memory_usage=768*1024**2,use_skip_indexes_if_final=1,
-    max_rows_to_group_by=150000,group_by_overflow_mode="throw",max_result_rows=100001,result_overflow_mode="throw")
+    max_rows_to_group_by=150000,group_by_overflow_mode="throw",max_result_rows=100001,result_overflow_mode="throw",
+    apply_prewhere_after_final=0,optimize_move_to_prewhere=0,do_not_merge_across_partitions_select_final=1,
+    use_skip_indexes_if_final_exact_mode=1)
 LABELS={"tcp_horizontal":"Possível varredura TCP horizontal","tcp_vertical":"Possível varredura TCP vertical",
     "udp_horizontal":"Possível varredura UDP horizontal","udp_vertical":"Possível varredura UDP vertical",
     "smtp25":"SMTP/25 para múltiplos destinos","c2":"Destino associado a lista C2/botnet"}
@@ -71,13 +73,17 @@ def cohort(done):
     slots,args=bound([r["file_id"] for r in done.values()],"f")
     return "file_id IN ("+slots+")",args
 
-def grouped(c,done,extra,params):
+def group_query(done,extra,params):
     where,args=cohort(done);args.update(params)
     sql=("SELECT exporter,export_sysid,private_ip,public_ip,remote_ip,remote_port,protocol,"
          "count() AS records,min(first_ms) AS observed_first_ms,max(last_ms) AS observed_last_ms,"
          "argMax(tuple(private_port,public_port,first_ms,last_ms),tuple(last_ms,file_id,row_no)) AS sample "
-         "FROM "+nat.TABLE+" FINAL WHERE "+where+" AND ("+extra+") "
+         "FROM "+nat.TABLE+" FINAL PREWHERE "+where+" WHERE ("+extra+") "
          "GROUP BY exporter,export_sysid,private_ip,public_ip,remote_ip,remote_port,protocol LIMIT "+str(LIMIT_GROUPS+1))
+    return sql,args
+
+def grouped(c,done,extra,params):
+    sql,args=group_query(done,extra,params)
     rows=c.query(sql,args,settings=SETTINGS)
     if len(rows)>LIMIT_GROUPS: raise RuntimeError("Limite de grupos excedido; nenhum resultado parcial")
     # ClickHouse substitutes SELECT aliases inside other aggregate arguments.
@@ -87,10 +93,14 @@ def grouped(c,done,extra,params):
         row["last_ms"]=row.pop("observed_last_ms")
     return rows
 
-def scan_rows(c,done,cfg):
+def scan_filter(cfg):
     tcp,a=bound(cfg["tcp_ports"],"t","UInt16")
     udp,b=bound(cfg["udp_ports"],"u","UInt16")
-    return grouped(c,done,"(protocol=6 AND (remote_port=25 OR remote_port IN ("+tcp+"))) OR (protocol=17 AND remote_port IN ("+udp+"))",{**a,**b})
+    return "(protocol=6 AND (remote_port=25 OR remote_port IN ("+tcp+"))) OR (protocol=17 AND remote_port IN ("+udp+"))",{**a,**b}
+
+def scan_rows(c,done,cfg):
+    extra,params=scan_filter(cfg)
+    return grouped(c,done,extra,params)
 
 def finding(kind,key,rows,threshold=None,extra=None):
     ordered=sorted(rows,key=lambda r:(-int(r["records"]),r["remote_ip"],int(r["remote_port"]),r["public_ip"]))
@@ -141,7 +151,7 @@ def fresh_index(now,cfg,folder=FEEDS):
 
 def threat_rows(c,done,idx):
     where,args=cohort(done)
-    rows=c.query("SELECT DISTINCT remote_ip FROM "+nat.TABLE+" FINAL WHERE "+where+" LIMIT "+str(LIMIT_REMOTES+1),args,settings=SETTINGS)
+    rows=c.query("SELECT DISTINCT remote_ip FROM "+nat.TABLE+" FINAL PREWHERE "+where+" LIMIT "+str(LIMIT_REMOTES+1),args,settings=SETTINGS)
     if len(rows)>LIMIT_REMOTES: raise RuntimeError("Limite de IPs remotos C2 excedido")
     matched={}
     for r in rows:
@@ -202,15 +212,22 @@ def save(out,folder=ROOT):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--commit",action="store_true");ap.add_argument("--dry-run",action="store_true")
+    mode=ap.add_mutually_exclusive_group()
+    mode.add_argument("--commit",action="store_true");mode.add_argument("--dry-run",action="store_true");mode.add_argument("--explain",action="store_true",help="Plano de leitura, sem executar a agregação")
     a=ap.parse_args()
-    if a.commit and a.dry_run: ap.error("Escolha um modo")
     cfg=policy()
     c=setup.client(setup.account_env("reader"))
     started=time.monotonic()
     # Lock also prevents overlapping manual runs.
     with Path("/run/lock/orbyflow-nat-security.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if a.explain:
+            names=names_for(*window(cfg));done=manifests(c,names)
+            if len(done)!=20: raise RuntimeError("Janela incompleta: %d/20 arquivos"%len(done))
+            sql,args=group_query(done,*scan_filter(cfg))
+            rows=c.query("EXPLAIN indexes=1 "+sql,args,settings=SETTINGS)
+            for row in rows: print(row.get("explain",""))
+            return
         out=analyze(c,cfg)
         if a.commit: save(out)
     counts={k:sum(f["kind"]==k for f in out["findings"]) for k in LABELS}
