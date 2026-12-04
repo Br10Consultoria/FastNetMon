@@ -1,7 +1,7 @@
 """Restricted, read-only NAT investigation. Exact tuple or bounded private-IP history."""
 from datetime import datetime,timezone,timedelta
 from ipaddress import ip_address
-from . import security
+from ..customers import Radius,RadiusError,CustomerError
 from .. import mikrotik_nat as nat
 from ..mikrotik_probe import inside
 from ..clickhouse import Client
@@ -75,3 +75,34 @@ def search(c,form,now=None):
         for key in ("first","last"):
             row[key+"_utc"]=datetime.fromtimestamp(int(row[key+"_ms"])/1000,timezone.utc).isoformat(timespec="milliseconds")
     return result
+
+def radius_candidates(result,form,radius_env):
+    """Only one observed private IP, exact public tuple, explicit user action."""
+    if form.get("mode")!="public":
+        return dict(state="unsupported",message="Identificação PPPoE exige consulta por tupla pública e instante exato.",rows=[])
+    ips=result["private_ips_in_returned_sample"]
+    if result["limited"] or len(ips)!=1:
+        return dict(state="ambiguous",message="Consulta NAT sem candidato único na amostra ou limitada; refine o destino antes de consultar o RADIUS.",rows=[])
+    # Do not conflate private address spaces across exporters.
+    exporters={(r["exporter"],r["export_sysid"]) for r in result["rows"]}
+    if len(exporters)!=1:
+        return dict(state="ambiguous",message="Mais de um exportador observado; não atribuir login sem validar domínio NAS.",rows=[])
+    radius=None
+    try:
+        radius=Radius(radius_env)
+        if not radius.enabled:
+            return dict(state="not_configured",message="Configure a fonte histórica em Clientes > Identificação de assinante.",rows=[])
+        when=parse_time(form["start"])
+        found=radius.sessions_exact(ips[0],when)
+        rows=[]
+        for r in found["rows"]:
+            row={k:r.get(k) for k in ("login","inicio","fim","nas","mac","cliente","contrato")}
+            for k in ("inicio","fim"):
+                if row[k] is not None: row[k]=row[k].replace(tzinfo=timezone.utc).isoformat(timespec="seconds")
+            rows.append(row)
+        state="no_candidate" if not rows else "ambiguous" if len(rows)>1 or found["source_limit_reached"] else "candidate"
+        return dict(state=state,rows=rows,ip=ips[0],when=when.isoformat(),limited=found["source_limit_reached"],message="Candidatos históricos retornados pela fonte. IP consultado pode ser reutilizado; não há verificação independente de NAS, completude ou sessão aberta desatualizada.")
+    except (RadiusError,CustomerError,ValueError,OSError):
+        return dict(state="unavailable",message="Fonte histórica indisponível, não configurada corretamente ou com horários inválidos.",rows=[])
+    finally:
+        if radius is not None: radius.close()

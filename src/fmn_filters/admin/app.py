@@ -858,7 +858,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
         from datetime import datetime, timezone
         now=datetime.now(timezone.utc)
         form=dict(mode="public",ip="",public_port="",protocol="tcp",start=now.isoformat(timespec="milliseconds"),end=now.isoformat(timespec="milliseconds"),remote="",remote_port="")
-        result,error=None,None
+        result,error,identity=None,None,None
         if request.method=="POST":
             form.update({k:request.form.get(k,"")[:100] for k in form})
             try:
@@ -866,13 +866,17 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                 audit("cgnat_consulta", "modo="+("private" if form["mode"]=="private" else "public"))
                 result=nat_view.search(nat_view.client(env),form,now)
                 audit("cgnat_resultado","linhas=%d limitado=%s"%(len(result["rows"]),result["limited"]))
+                if request.form.get("action")=="radius":
+                    audit("cgnat_radius_consulta","consulta histórica sob demanda")
+                    identity=nat_view.radius_candidates(result,form,config.radius())
+                    audit("cgnat_radius_resultado","estado="+identity["state"])
             except ValueError as exc:
                 result=None;error=str(exc)
             except Exception:
                 result=None
                 app.logger.warning("Consulta CGNAT indisponível")
                 error="Consulta indisponível ou limite atingido. Reduza a janela ou confira o serviço."
-        return render_template("mikrotik_nat.html",form=form,result=result,error=error)
+        return render_template("mikrotik_nat.html",form=form,result=result,error=error,identity=identity)
 
     @app.route("/evidencias-ip", methods=["GET","POST"])
     def ip_evidence_page():

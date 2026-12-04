@@ -290,18 +290,18 @@ def parse_when(value, tz):
     return parse_when(got, tz)
 
 
-def _path(obj, path):
+def _path(obj, path, missing=None):
     if not path:
         return obj
     for part in path.split("."):
         if isinstance(obj, list):
             if not part.isdigit() or int(part) >= len(obj):
-                return None
+                return missing
             obj = obj[int(part)]
         elif isinstance(obj, dict):
-            obj = obj.get(part)
+            obj = obj.get(part, missing)
         else:
-            return None
+            return missing
     return obj
 
 
@@ -357,7 +357,7 @@ class Radius:
         order = [m.group(1) for m in re.finditer(r"\{(ip|quando)\}", sql)]
         return re.sub(r"\{(ip|quando)\}", "%s", sql), tuple("ip" if o == "ip" else "q" for o in order)
 
-    def _from_db(self, ip, local):
+    def _from_db(self, ip, local, strict=False):
         sql, order = self._sql()
         db = self._conn()
         cur = db.cursor()
@@ -374,12 +374,15 @@ class Radius:
         out = []
         for r in rows:
             r = list(r) + [None] * 5
-            out.append({"login": str(r[0] or ""), "inicio": parse_when(r[1], self.tz), "fim": parse_when(r[2], self.tz),
+            start,stop=parse_when(r[1],self.tz),parse_when(r[2],self.tz)
+            if strict and (start is None or (stop is None and not self._open_stop(r[2]))):
+                raise RadiusError("Sessão retornada com horário ausente ou inválido")
+            out.append({"login": str(r[0] or ""), "inicio": start, "fim": stop,
                         "mac": str(r[3] or ""), "nas": str(r[4] or "")})
         return out
 
     # ---------- API HTTP
-    def _from_http(self, ip, when_utc, local):
+    def _from_http(self, ip, when_utc, local, strict=False):
         import json
         import ssl
         import urllib.parse
@@ -419,15 +422,22 @@ class Radius:
             doc = json.loads(raw)
         except ValueError:
             raise RadiusError("a API não respondeu JSON")
-        items = _path(doc, self.cfg["RADIUS_HTTP_LIST"])
+        missing=object()
+        items = _path(doc, self.cfg["RADIUS_HTTP_LIST"], missing)
+        if strict and (items is missing or not isinstance(items,(list,dict))):
+            raise RadiusError("Formato da resposta de sessões não reconhecido")
         items = items if isinstance(items, list) else ([items] if isinstance(items, dict) else [])
         out = []
         for it in items:
             login = _path(it, self.cfg["RADIUS_HTTP_LOGIN"])
             if login in (None, ""):
                 continue
-            start = parse_when(_path(it, self.cfg["RADIUS_HTTP_START"]), self.tz) if self.cfg["RADIUS_HTTP_START"] else None
-            stop = parse_when(_path(it, self.cfg["RADIUS_HTTP_STOP"]), self.tz) if self.cfg["RADIUS_HTTP_STOP"] else None
+            raw_start=_path(it,self.cfg["RADIUS_HTTP_START"],missing) if self.cfg["RADIUS_HTTP_START"] else missing
+            raw_stop=_path(it,self.cfg["RADIUS_HTTP_STOP"],missing) if self.cfg["RADIUS_HTTP_STOP"] else missing
+            start=parse_when(raw_start,self.tz) if raw_start is not missing else None
+            stop=parse_when(raw_stop,self.tz) if raw_stop is not missing else None
+            if strict and (start is None or raw_stop is missing or (stop is None and not self._open_stop(raw_stop))):
+                raise RadiusError("Sessão retornada com horário ausente ou inválido")
             if start and start > when_utc or stop and stop < when_utc:
                 continue                                # sessao fora do horario pedido
             opt = lambda key: str(_path(it, self.cfg[key]) or "") if self.cfg[key] else ""
@@ -435,6 +445,25 @@ class Radius:
                         "cliente": opt("RADIUS_HTTP_NAME"), "contrato": opt("RADIUS_HTTP_CONTRACT")})
         out.sort(key=lambda x: x["inicio"] or when_utc.replace(year=1), reverse=True)
         return out[:5]
+
+    @staticmethod
+    def _open_stop(value):
+        return value is None or (isinstance(value,str) and (not value.strip() or value.startswith("0000-00-00")))
+
+    def sessions_exact(self, ip, when_utc):
+        """Strict historical candidates; no minute cache or selection of the newest login."""
+        if not self.enabled: raise RadiusError("Fonte RADIUS não configurada")
+        if self.mode=="http" and not (self.cfg["RADIUS_HTTP_START"] and self.cfg["RADIUS_HTTP_STOP"]):
+            raise RadiusError("Configure campos de início e fim da sessão")
+        if when_utc.tzinfo is not None: when_utc=when_utc.astimezone(timezone.utc).replace(tzinfo=None)
+        local=when_utc.replace(tzinfo=timezone.utc).astimezone(self.tz).replace(tzinfo=None)
+        try:
+            rows=self._from_http(ip,when_utc,local,strict=True) if self.mode=="http" else self._from_db(ip,local,strict=True)
+        except Exception as exc:
+            raise RadiusError("Fonte histórica indisponível ou dados inválidos") from exc
+        # SQL and API may be capped; do not treat one returned candidate as proof of uniqueness.
+        valid=[r for r in rows if r.get("login") and r["inicio"] is not None and r["inicio"]<=when_utc and (r["fim"] is None or when_utc<r["fim"])]
+        return dict(rows=valid,source_limit_reached=len(rows)>=5)
 
     def sessions(self, ip, when_utc, limit=3):
         """Sessoes que tinham o IP no horario (UTC ingenuo). Mais recente primeiro; horarios devolvidos em UTC."""
