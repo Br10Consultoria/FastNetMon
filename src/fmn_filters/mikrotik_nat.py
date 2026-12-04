@@ -177,10 +177,27 @@ def lookup(client,ip,port,proto,at,remote=None,remote_port=None):
     rows=client.query("SELECT private_ip,private_port,public_ip,public_port,remote_ip,remote_port,protocol,first_ms,last_ms,exporter,export_sysid FROM "+TABLE+" FINAL WHERE "+where+" AND file_id IN (SELECT file_id FROM "+FILES+" FINAL) ORDER BY last_ms DESC LIMIT 101",args,settings={"max_execution_time":15,"max_threads":2})
     return dict(rows=rows[:100],limited=len(rows)>100,private_ips_in_returned_sample=sorted({r["private_ip"] for r in rows[:100]}),notice="Fluxos observados somente em arquivos concluídos; não prova vigência NAT fora do intervalo nem identidade PPPoE. Resultado vazio não exclui ocorrência. Piloto sem cobertura integral.")
 
+def verify_file(client,path):
+    path=Path(path);fid=identity(path,path.stat())
+    manifests=client.query("SELECT records,accepted FROM "+FILES+" FINAL WHERE file_id={fid:String}",{"fid":fid})
+    if len(manifests)!=1: raise RuntimeError("Manifesto concluído ausente")
+    m=manifests[0]
+    sample=client.query("SELECT private_ip,private_port,public_ip,public_port,remote_ip,remote_port,protocol,first_ms,last_ms FROM "+TABLE+" FINAL WHERE file_id={fid:String} ORDER BY row_no LIMIT 1",{"fid":fid},settings={"max_execution_time":30,"max_threads":2})
+    n=client.query("SELECT count() AS n FROM "+TABLE+" FINAL WHERE file_id={fid:String}",{"fid":fid},settings={"max_execution_time":30,"max_threads":2})[0]["n"]
+    if int(n)!=int(m["accepted"]): raise RuntimeError("Contagem divergente")
+    if not sample: raise RuntimeError("Arquivo sem tradução elegível para validar consulta")
+    r=sample[0]
+    at=datetime.fromtimestamp(int(r["last_ms"])/1000,timezone.utc).isoformat(timespec="milliseconds")
+    result=lookup(client,r["public_ip"],int(r["public_port"]),int(r["protocol"]),at,r["remote_ip"],int(r["remote_port"]))
+    matched=any(x["private_ip"]==r["private_ip"] and int(x["private_port"])==int(r["private_port"]) for x in result["rows"])
+    if not matched: raise RuntimeError("Consulta não recuperou o par privado da amostra")
+    return dict(records=int(m["records"]),accepted=int(m["accepted"]),stored=int(n),lookup_match=matched,lookup_limited=result["limited"],private_candidates_in_sample=len(result["private_ips_in_returned_sample"]),notice="Teste de consistência do importador; não comprova atribuição independente ao assinante.")
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest="action",required=True)
     sub.add_parser("init")
+    v=sub.add_parser("verify-file");v.add_argument("file")
     imp=sub.add_parser("import");imp.add_argument("file");imp.add_argument("--commit",action="store_true")
     look=sub.add_parser("lookup");look.add_argument("--ip",required=True);look.add_argument("--port",type=int,required=True);look.add_argument("--proto",type=int,choices=(6,17),required=True);look.add_argument("--at",required=True);look.add_argument("--remote");look.add_argument("--remote-port",type=int)
     a=p.parse_args()
@@ -191,5 +208,6 @@ def main():
     if a.action=="init":
         for sql in schema(client.database): client.execute(sql)
     elif a.action=="import": import_file(a.file,client,False)
+    elif a.action=="verify-file": print(json.dumps(verify_file(client,a.file),ensure_ascii=False,indent=2))
     else: print(json.dumps(lookup(client,a.ip,a.port,a.proto,a.at,a.remote,a.remote_port),ensure_ascii=False,indent=2))
 if __name__=="__main__": main()
