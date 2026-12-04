@@ -9,6 +9,11 @@ class Tests(unittest.TestCase):
         for ch in (False,True):
             d=build(ch,cfg,profile)
             self.assertEqual(len(d["panels"]),10)
+            self.assertEqual([p["type"] for p in d["panels"]],["timeseries","timeseries","table","table","table","table","timeseries","table","timeseries","table"])
+            self.assertEqual(len({p["id"] for p in d["panels"]}),10)
+            for idx,table in ((6,"orby_scan_findings"),(7,"orby_scan_findings"),(8,"orby_udp_findings"),(9,"orby_udp_findings")):
+                self.assertIn("FROM "+table+" WHERE",d["panels"][idx]["targets"][0]["rawSql"])
+                self.assertEqual(d["panels"][idx]["datasource"]["uid"],"orbyflow-mysql")
             self.assertEqual(d["panels"][0]["datasource"]["uid"],"orbyflow-clickhouse" if ch else "orbyflow-mysql")
             self.assertEqual(d["panels"][-1]["datasource"]["uid"],"orbyflow-mysql")
             self.assertIn("netflow_direction=1",d["panels"][0]["targets"][0]["rawSql"])

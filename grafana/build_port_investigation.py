@@ -10,8 +10,8 @@ def build(ch,cfg,profile):
     ds=CH if ch else MY
     groups=groups_for(cfg,profile)
     d=json.loads((ROOT/"grafana"/"dashboards"/"orbyflow-huawei-live.json").read_text())
-    series=next(p for p in d["panels"] if p["type"]=="timeseries")
-    table=next(p for p in d["panels"] if p["title"]=="Top portas TCP/UDP")
+    series_template=next(p for p in d["panels"] if p["type"]=="timeseries")
+    table_template=next(p for p in d["panels"] if p["title"]=="Top portas TCP/UDP")
     d.update(uid="orbyflow-portas-scans",title="Portas, scans e investigação",description="Tráfego observado nas bordas Huawei. Cadastro atual de prefixos; não são ataques confirmados.",version=1,refresh="1m",time={"from":"now-1h","to":"now"},panels=[])
     d["templating"]={"list":[variable("sentido","Sentido",[("Saída","out"),("Entrada","in")]),variable("rede","Rede",[("Todas monitoradas","all")]+[(n,str(i)) for i,(n,_) in enumerate(groups)]),variable("proto","Protocolo",[("TCP + UDP","all"),("TCP","tcp"),("UDP","udp")]),{"type":"textbox","name":"porta","label":"Porta destino (all ou número)","query":"all","current":{"text":"all","value":"all"},"hide":0,"skipUrlSync":False}]}
     pred=[]
@@ -31,7 +31,7 @@ def build(ch,cfg,profile):
     bucket="toStartOfMinute(bucket_utc) AS time" if ch else "$__timeGroupAlias(bucket_utc,'1m')"
     span="greatest(1,dateDiff('second',$__fromTime,least($__toTime,"+cutoff+")))" if ch else "GREATEST(1,LEAST($__unixEpochTo(),UNIX_TIMESTAMP("+cutoff+"))-$__unixEpochFrom())"
     def add(title,sql,graph=False,unit=None,source=ds):
-        p=copy.deepcopy(series if graph else table)
+        p=copy.deepcopy(series_template if graph else table_template)
         idx=len(d["panels"])
         p.update(id=idx+1,title=title,description="Dados observados; amostragem e retenção limitam a cobertura.",gridPos={"x":0,"y":sum(x["gridPos"]["h"] for x in d["panels"]),"w":24,"h":9 if graph else 14},datasource=source,targets=target(source,sql,graph))
         p["fieldConfig"]["overrides"]=[]
@@ -70,7 +70,7 @@ def build(ch,cfg,profile):
         return ("CASE "+column+" "+" ".join("WHEN _ascii'"+k+"' THEN "+lit(v) for k,v in mapping.items())
                 +" ELSE CONVERT("+column+" USING utf8mb4) COLLATE utf8mb4_unicode_ci END")
     direction_label=label("direction",{"in":"Recebido","out":"Originado"})
-    for protocol,table,graph_title,table_title in (
+    for protocol,event_table,graph_title,table_title in (
         ("TCP","orby_scan_findings","Achados TCP globais por janela — não filtrados","Achados TCP globais recentes — não filtrados"),
         ("UDP","orby_udp_findings","Possíveis scans UDP globais — não filtrados","Candidatos UDP recentes — não filtrados")):
         labels={"horizontal":"Possível scan horizontal "+protocol,"vertical":"Possível scan vertical "+protocol}
@@ -78,8 +78,8 @@ def build(ch,cfg,profile):
             labels.update(smtp25="SMTP TCP/25 observado",firewall="Auditoria de firewall")
         kind_label=label("kind",labels)
         metric="CONCAT("+direction_label+",_utf8mb4' / ' COLLATE utf8mb4_unicode_ci,"+kind_label+")"
-        add(graph_title,"SELECT "+event_time+","+metric+" AS metric,COUNT(*) AS value FROM "+table+" WHERE "+event_where+" GROUP BY bucket_end,metric ORDER BY time,metric",True,"short",MY)
-        add(table_title,"SELECT CAST(bucket_end AS CHAR) AS `Fim (UTC)`,"+direction_label+" AS Sentido,"+kind_label+" AS Tipo,src_ip AS Origem,target_key AS Alvo,destinations AS Destinos,ports AS Portas,records AS Registros FROM "+table+" WHERE "+event_where+" ORDER BY bucket_end DESC LIMIT 100",source=MY)
+        add(graph_title,"SELECT "+event_time+","+metric+" AS metric,COUNT(*) AS value FROM "+event_table+" WHERE "+event_where+" GROUP BY bucket_end,metric ORDER BY time,metric",True,"short",MY)
+        add(table_title,"SELECT CAST(bucket_end AS CHAR) AS `Fim (UTC)`,"+direction_label+" AS Sentido,"+kind_label+" AS Tipo,src_ip AS Origem,target_key AS Alvo,destinations AS Destinos,ports AS Portas,records AS Registros FROM "+event_table+" WHERE "+event_where+" ORDER BY bucket_end DESC LIMIT 100",source=MY)
     return d
 
 def main():
