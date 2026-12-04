@@ -108,22 +108,28 @@ def merge(groups,row):
 
 def read_files(client,done,cfg):
     """One bounded payload at a time; no raw-table scan and no unchecked partial window."""
-    scan={};threats={};subs={};missing=[];invalid=[];feed_states=defaultdict(set);c2_states=set();sub_ok=True
+    scan={};threats={};subs={};missing=[];invalid=[];feed_states=defaultdict(set);c2_states=set();sub_ok=True;c2_overflow=False
     # Fetch small batches to limit HTTP/JSON memory even if files are unusually large.
     for name,m in sorted(done.items()):
         rows=client.query("SELECT policy_hash,payload FROM "+TABLE+" FINAL WHERE file_id={f:String} AND file_name={n:String} LIMIT 2",
                           {"f":m["file_id"],"n":name},settings={"max_execution_time":10,"max_threads":1,"max_memory_usage":256*1024**2})
         if not rows: missing.append(name);continue
         if len(rows)!=1 or rows[0]["policy_hash"]!=fingerprint(cfg): invalid.append(name);continue
-        data=json.loads(rows[0]["payload"])
+        raw=rows[0]["payload"]
+        if len(raw.encode())>MAX_PAYLOAD: invalid.append(name);continue
+        data=json.loads(raw)
         if data.get("version")!=1 or data.get("accepted")!=int(m["accepted"]): invalid.append(name);continue
         if data["scan_state"]!="complete": invalid.append(name)
         else:
             for row in data["groups"]: merge(scan,row)
         c2_states.add(data["c2_state"])
         for k,v in data["feeds"].items(): feed_states[k].add(v)
-        for row in data["threats"]: merge(threats,row)
-        if data["subscriber_state"]!="complete": sub_ok=False
+        if not c2_overflow:
+            try:
+                for row in data["threats"]: merge(threats,row)
+            except OverflowError:
+                threats.clear();c2_overflow=True
+        if data["subscriber_state"]!="complete" or sum(r[4] for r in data["subscribers"])!=int(m["accepted"]): sub_ok=False
         else:
             for exporter,sysid,ip,proto,n,pk,by in data["subscribers"]:
                 k=(exporter,sysid,ip,proto)
@@ -132,7 +138,7 @@ def read_files(client,done,cfg):
                     subs[k]=[0,0,0]
                 a=subs[k];a[0]+=n;a[1]+=pk;a[2]+=by
     return dict(scan=list(scan.values()),threats=list(threats.values()),missing=missing,invalid=invalid,
-                feeds={k:sorted(v) for k,v in feed_states.items()},c2_states=sorted(c2_states),
+                feeds={k:sorted(v) for k,v in feed_states.items()},c2_states=sorted(c2_states),c2_overflow=c2_overflow,
                 subscriber_state="complete" if sub_ok and not missing and not invalid else "incomplete",
                 subscriber_groups=len(subs),subscriber_records=sum(x[0] for x in subs.values()))
 

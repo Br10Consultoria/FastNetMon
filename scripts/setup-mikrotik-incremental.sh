@@ -3,7 +3,7 @@ set -euo pipefail
 [[ $EUID -eq 0 ]]
 cd /opt/orbymon
 systemctl is-active --quiet orbymon-nat-ingest.service
-if systemctl is-active --quiet orbymon-nat-security.timer; then
+if systemctl is-active --quiet orbymon-nat-security.timer || systemctl is-active --quiet orbymon-nat-security.service; then
     echo "Desabilite o timer de segurança antes da migração"; exit 1
 fi
 PYTHONPATH=src .venv/bin/python - <<'PY'

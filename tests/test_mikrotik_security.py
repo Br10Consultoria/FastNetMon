@@ -23,7 +23,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(names[-1],"nfcapd.20261204155930")
         c=MagicMock();c.query.return_value=[]
         with patch.object(m,"scan_rows") as scan:
-            result=m.analyze(c,m.DEFAULT,now)
+            result=m.analyze(c,m.DEFAULT,now,incremental=False)
             self.assertEqual(result["state"],"incomplete")
             self.assertEqual(len(result["missing"]),20)
             scan.assert_not_called()
@@ -38,7 +38,7 @@ class Tests(unittest.TestCase):
         names=m.names_for(*m.window(m.DEFAULT,now))
         done={n:dict(file_id="%064x"%i,accepted=1,records=1) for i,n in enumerate(names)}
         with patch.object(m,"manifests",return_value=done),patch.object(m,"scan_rows",return_value=[row("8.8.8."+str(i),445) for i in range(1,21)]),patch.object(m,"fresh_index",side_effect=RuntimeError):
-            out=m.analyze(c,m.DEFAULT,now)
+            out=m.analyze(c,m.DEFAULT,now,incremental=False)
             self.assertEqual(out["state"],"complete");self.assertEqual(out["c2_state"],"unavailable");self.assertEqual(len(out["findings"]),1)
     def test_grouped_aliases_do_not_shadow_source_columns(self):
         c=MagicMock()

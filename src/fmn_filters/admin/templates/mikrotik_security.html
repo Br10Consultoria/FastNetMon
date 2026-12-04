@@ -9,7 +9,7 @@
 {% if report %}
 <section class="card"><h2>Cobertura da janela</h2><p>{{report.start}} até {{report.end}} · {{report.completed}}/{{report.expected}} arquivos concluídos.</p>
 {% if report.state!='complete' %}<p><strong>Janela incompleta. Nenhuma conclusão sobre ausência de ocorrências.</strong></p><p>Ausentes: {{report.missing|join(', ')}}{% if report.summary_missing %}<br>Sem resumo incremental: {{report.summary_missing|join(', ')}}{% endif %}{% if report.summary_invalid %}<br>Resumo incompatível/incompleto: {{report.summary_invalid|join(', ')}}{% endif %}</p>
-{% else %}<p>Registros aceitos nos manifestos: {{report.accepted}} · grupos de portas monitoradas: {{report.groups}}.</p><div class="grid">{% for k,v in labels.items() %}<div><strong>{{report.counts[k]}}</strong> {{v}}</div>{% endfor %}</div>{% endif %}
+{% else %}<p>Motor: {{report.engine or "legado"}} · Registros aceitos nos manifestos: {{report.accepted}} · grupos de portas monitoradas: {{report.groups}}.</p><div class="grid">{% for k,v in labels.items() %}<div><strong>{{report.counts[k]}}</strong> {{v}}</div>{% endfor %}</div>{% endif %}
 <p>C2: {{report.c2_state}}. {% if report.c2_state!='complete' %}Cobertura de fontes ou consulta limitada/indisponível; não significa ausência de C2.{% endif %}</p>
 {% if report.feeds %}<p>{% for k,v in report.feeds.items() %}{{k}}: {{v}} · {% endfor %}</p>{% endif %}
 </section>

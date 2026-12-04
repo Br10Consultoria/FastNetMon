@@ -220,8 +220,9 @@ def analyze(c,cfg,now=None,incremental=None):
     if len(findings)>LIMIT_FINDINGS: raise RuntimeError("Limite de ocorrências excedido")
     states=summary["c2_states"]
     hits=inc.c2_findings(summary["threats"])
-    if len(findings)+len(hits)>LIMIT_FINDINGS:
+    if summary["c2_overflow"] or len(findings)+len(hits)>LIMIT_FINDINGS:
         out["c2_state"]="unavailable"
+        out["c2_error"]="limit"
     else:
         findings.extend(hits)
         out["c2_state"]="complete" if states==["complete"] else "partial_feeds" if any(x in states for x in ("complete","partial_feeds")) else "unavailable"
@@ -255,6 +256,7 @@ def main():
         if a.explain:
             names=names_for(*window(cfg));done=manifests(c,names)
             if len(done)!=20: raise RuntimeError("Janela incompleta: %d/20 arquivos"%len(done))
+            print("Plano legado da tabela detalhada (diagnóstico, não usado pelo incremental):")
             sql,args=group_query(done,*scan_filter(cfg))
             rows=c.query("EXPLAIN indexes=1 "+sql,args,settings=SETTINGS)
             for row in rows: print(row.get("explain",""))

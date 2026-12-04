@@ -46,3 +46,15 @@ class Tests(unittest.TestCase):
         with patch.object(i,"MAX_GROUPS",1):
             a.add(row(),1);a.add(row("1.1.1.1",445),2)
         self.assertEqual(a.scan_state,"limit");self.assertEqual(a.groups,{})
+    def test_c2_overflow_does_not_discard_scans(self):
+        a=i.Accumulator(s.DEFAULT,index_factory=factory)
+        a.add(row(),1);a.add(row("1.1.1.1",4444),2)
+        data=json.loads(a.payload())
+        another=dict(data["threats"][0],remote_ip="1.1.1.2")
+        data["threats"].append(another)
+        c=MagicMock();c.query.return_value=[dict(policy_hash=i.fingerprint(s.DEFAULT),payload=json.dumps(data))]
+        with patch.object(i,"MAX_WINDOW_GROUPS",1):
+            got=i.read_files(c,{"a":dict(file_id="a"*64,accepted=2)},s.DEFAULT)
+        self.assertTrue(got["c2_overflow"])
+        self.assertEqual(len(got["scan"]),1)
+        self.assertEqual(got["threats"],[])
