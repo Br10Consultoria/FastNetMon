@@ -1,0 +1,168 @@
+"""Pilot: bounded streaming import of observed outbound MikroTik IPv4 NAT flows.
+No router changes, no raw Huawei changes. Only completed files exposed by lookup.
+"""
+import argparse,hashlib,json,os,re,subprocess,tempfile,time
+from collections import Counter
+from datetime import datetime,timezone
+from ipaddress import ip_address
+from pathlib import Path
+from .mikrotik_probe import inside
+from .models import timestamp
+from .clickhouse import Client,NAME
+
+TABLE="mikrotik_nat_observed"
+FILES="mikrotik_nat_files"
+MAX_FILE=256*1024**2
+MAX_RECORDS=2000000
+BATCH=20000
+COLS=("file_id","row_no","private_ip","private_port","public_ip","public_port","remote_ip","remote_port","translated_dst","translated_dst_port","protocol","first_ms","last_ms","exporter","export_sysid","input_if","output_if","packets","bytes","tcp_flags")
+def schema(db):
+    if not NAME.fullmatch(db): raise ValueError("Banco inválido")
+    return [
+        """CREATE TABLE IF NOT EXISTS %s.%s (
+file_id String,row_no UInt64,private_ip String,private_port UInt16,public_ip String,public_port UInt16,remote_ip String,remote_port UInt16,translated_dst String,translated_dst_port UInt16,protocol UInt8,first_ms UInt64,last_ms UInt64,exporter String,export_sysid UInt32,input_if UInt32,output_if UInt32,packets UInt64,bytes UInt64,tcp_flags String,
+INDEX ix_private private_ip TYPE bloom_filter(0.01) GRANULARITY 4,
+INDEX ix_remote remote_ip TYPE bloom_filter(0.01) GRANULARITY 4
+) ENGINE=ReplacingMergeTree
+PARTITION BY toDate(toDateTime(intDiv(last_ms,1000),'UTC'))
+ORDER BY (public_ip,public_port,protocol,last_ms,file_id,row_no)
+TTL toDateTime(intDiv(last_ms,1000),'UTC') + INTERVAL 2 DAY DELETE
+SETTINGS index_granularity=8192"""%(db,TABLE),
+        """CREATE TABLE IF NOT EXISTS %s.%s (
+file_id String,file_name String,file_size UInt64,mtime_ns UInt64,records UInt64,accepted UInt64,completed_at DateTime('UTC')
+) ENGINE=ReplacingMergeTree ORDER BY file_id
+TTL completed_at + INTERVAL 7 DAY DELETE"""%(db,FILES)]
+
+def stream_json(stream):
+    """Strict JSON array reader, bounded per object, without loading stdout in RAM."""
+    dec=json.JSONDecoder();buf="";eof=False
+    def fill():
+        nonlocal buf,eof
+        part=stream.read(65536)
+        if not part: eof=True
+        buf+=part
+    def trim():
+        nonlocal buf
+        while True:
+            buf=buf.lstrip()
+            if buf or eof: return
+            fill()
+    trim()
+    if not buf.startswith("["): raise ValueError("Saída nfdump não é lista JSON")
+    buf=buf[1:];trim()
+    if not buf.startswith("]"):
+        while True:
+            while True:
+                try: row,n=dec.raw_decode(buf);break
+                except json.JSONDecodeError:
+                    if eof or len(buf)>262144: raise ValueError("Registro JSON inválido ou acima do limite")
+                    fill()
+            if not isinstance(row,dict) or n>262144: raise ValueError("Registro JSON inválido")
+            yield row
+            buf=buf[n:];trim()
+            if buf.startswith("]"): break
+            if not buf.startswith(","): raise ValueError("Separador JSON inválido")
+            buf=buf[1:];trim()
+    buf=buf[1:];trim()
+    if buf or not eof: raise ValueError("Dados extras depois da lista JSON")
+
+def uint(v,maxval):
+    if isinstance(v,bool): raise ValueError("Número inválido")
+    n=int(v)
+    if not 0<=n<=maxval or (isinstance(v,float) and v!=n): raise ValueError("Número inválido")
+    return n
+
+def normalize(raw,now):
+    if raw.get("type")!="FLOW": return None,"not_flow"
+    if str(raw.get("proto")).lower() not in ("6","17","tcp","udp"): return None,"not_tcp_udp"
+    if not inside(raw.get("src4_addr")): return None,"not_private_ipv4"
+    try:
+        private=ip_address(raw["src4_addr"]);public=ip_address(raw["src4_xlt_ip"])
+        remote=ip_address(raw["dst4_addr"])
+        if any(x.version!=4 for x in (private,public,remote)) or not public.is_global or public.is_multicast or public.is_reserved: return None,"no_public_translation"
+        sp=uint(raw["src_port"],65535);xp=uint(raw["src_xlt_port"],65535);dp=uint(raw["dst_port"],65535)
+        if not min(sp,xp,dp): return None,"invalid_ports"
+        if uint(raw["sampled"],1)!=0: return None,"sampled"
+        first=round(timestamp(raw["first"],True)*1000);last=round(timestamp(raw["last"],True)*1000)
+        if first>last or last>(now+300)*1000 or last<(now-48*3600)*1000: return None,"invalid_time"
+        xd=ip_address(raw.get("dst4_xlt_ip") or "0.0.0.0")
+        if xd.version!=4: return None,"invalid_translation"
+        xdp=uint(raw.get("dst_xlt_port") or 0,65535)
+        exporter=ip_address(raw["ip4_router"])
+        if exporter.version!=4 or exporter.is_unspecified: return None,"invalid_exporter"
+        proto=6 if str(raw["proto"]).lower() in ("6","tcp") else 17
+        return (str(private),sp,str(public),xp,str(remote),dp,str(xd),xdp,proto,first,last,str(exporter),uint(raw["export_sysid"],2**32-1),uint(raw["input_snmp"],2**32-1),uint(raw["output_snmp"],2**32-1),uint(raw["in_packets"],2**64-1),uint(raw["in_bytes"],2**64-1),str(raw.get("tcp_flags") or "")[:16]),"accepted"
+    except (KeyError,ValueError,TypeError,OverflowError): return None,"invalid_fields"
+
+def identity(path,st):
+    return hashlib.sha256(("%s:%d:%d"%(path.name,st.st_size,st.st_mtime_ns)).encode()).hexdigest()
+
+def import_file(path,client=None,dry_run=True):
+    path=Path(path);before=path.stat();now=time.time()
+    if not re.fullmatch(r"nfcapd\.20\d+",path.name) or not path.is_file() or path.is_symlink(): raise ValueError("Arquivo rotacionado inválido")
+    if not 0<before.st_size<=MAX_FILE or now-before.st_mtime<60 or now-before.st_mtime>48*3600: raise ValueError("Arquivo fora de tamanho/idade do piloto")
+    if not dry_run and client is None: raise ValueError("ClickHouse indisponível")
+    fid=identity(path,before);stats=Counter();batch=[]
+    if not dry_run:
+        old=client.query("SELECT file_id FROM "+FILES+" FINAL WHERE file_name={name:String} LIMIT 2",{"name":path.name})
+        if old:
+            if len(old)!=1 or old[0]["file_id"]!=fid: raise RuntimeError("Nome reutilizado com outra identidade")
+            print("Arquivo já concluído:",path.name);return
+    started=time.monotonic()
+    def flush():
+        if batch and not dry_run: client.insert(TABLE,COLS,batch)
+        batch.clear()
+    with tempfile.TemporaryFile() as err:
+        proc=subprocess.Popen(["nfdump","-r",str(path),"-o","json"],stdout=subprocess.PIPE,stderr=err,text=True,encoding="utf-8",env=dict(os.environ,TZ="UTC"))
+        try:
+            with proc.stdout as stream:
+                for idx,raw in enumerate(stream_json(stream),1):
+                    if idx>MAX_RECORDS or time.monotonic()-started>180: raise RuntimeError("Limite piloto excedido; arquivo não publicado")
+                    stats["total"]+=1
+                    row,reason=normalize(raw,now);stats[reason]+=1
+                    if row is not None:
+                        if row[1]!=row[3]: stats["port_changed"]+=1
+                        if not dry_run: batch.append((fid,idx)+row)
+                        if len(batch)>=BATCH: flush()
+            if proc.wait(timeout=10)!=0: raise RuntimeError("nfdump falhou")
+            after=path.stat()
+            if (before.st_size,before.st_mtime_ns)!=(after.st_size,after.st_mtime_ns): raise RuntimeError("Arquivo alterado durante leitura")
+            flush()
+            if not dry_run:
+                # FINAL deduplicates identical file_id/row_no retries before publishing.
+                check=client.query("SELECT count() AS n FROM "+TABLE+" FINAL WHERE file_id={fid:String}",{"fid":fid},settings={"max_execution_time":30,"max_threads":2})
+                if len(check)!=1 or int(check[0]["n"])!=stats["accepted"]: raise RuntimeError("Contagem divergente; arquivo não publicado")
+                client.insert(FILES,("file_id","file_name","file_size","mtime_ns","records","accepted","completed_at"),[(fid,path.name,before.st_size,before.st_mtime_ns,stats["total"],stats["accepted"],datetime.now(timezone.utc))])
+        finally:
+            if proc.poll() is None: proc.kill();proc.wait()
+    print("Arquivo:",path.name,"MiB:",round(before.st_size/1048576,2),"segundos:",round(time.monotonic()-started,2),"dry_run:",dry_run)
+    print(json.dumps(dict(stats),sort_keys=True))
+
+def lookup(client,ip,port,proto,at,remote=None,remote_port=None):
+    ip=str(ip_address(ip));port=uint(port,65535)
+    if not port or proto not in (6,17): raise ValueError("Porta e protocolo obrigatórios")
+    ts=round(timestamp(at,False)*1000)
+    args=dict(ip=ip,port=port,proto=proto,ts=ts)
+    where="public_ip={ip:String} AND public_port={port:UInt16} AND protocol={proto:UInt8} AND first_ms<={ts:UInt64} AND last_ms>={ts:UInt64}"
+    if remote:
+        args["remote"]=str(ip_address(remote));where+=" AND remote_ip={remote:String}"
+    if remote_port is not None:
+        args["rp"]=uint(remote_port,65535);where+=" AND remote_port={rp:UInt16}"
+    rows=client.query("SELECT private_ip,private_port,public_ip,public_port,remote_ip,remote_port,protocol,first_ms,last_ms,exporter,export_sysid FROM "+TABLE+" FINAL WHERE "+where+" AND file_id IN (SELECT file_id FROM "+FILES+" FINAL) ORDER BY last_ms DESC LIMIT 101",args,settings={"max_execution_time":15,"max_threads":2})
+    return dict(rows=rows[:100],limited=len(rows)>100,private_ips=sorted({r["private_ip"] for r in rows}),notice="Fluxos observados somente em arquivos concluídos; não prova vigência NAT fora do intervalo nem identidade PPPoE. Resultado vazio não exclui ocorrência. Piloto sem cobertura integral.")
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    sub=p.add_subparsers(dest="action",required=True)
+    sub.add_parser("init")
+    imp=sub.add_parser("import");imp.add_argument("file");imp.add_argument("--commit",action="store_true")
+    look=sub.add_parser("lookup");look.add_argument("--ip",required=True);look.add_argument("--port",type=int,required=True);look.add_argument("--proto",type=int,choices=(6,17),required=True);look.add_argument("--at",required=True);look.add_argument("--remote");look.add_argument("--remote-port",type=int)
+    a=p.parse_args()
+    if a.action=="import" and not a.commit: import_file(a.file);return
+    client=Client.from_env(timeout=45)
+    if client is None: raise RuntimeError("Configure ambiente ClickHouse existente")
+    if a.action=="init":
+        for sql in schema(client.database): client.execute(sql)
+    elif a.action=="import": import_file(a.file,client,False)
+    else: print(json.dumps(lookup(client,a.ip,a.port,a.proto,a.at,a.remote,a.remote_port),ensure_ascii=False,indent=2))
+if __name__=="__main__": main()
