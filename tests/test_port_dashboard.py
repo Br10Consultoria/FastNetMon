@@ -18,3 +18,10 @@ class Tests(unittest.TestCase):
                 self.assertIn("GROUP BY bucket_end,metric ORDER BY time,metric",sql)
                 self.assertNotIn("$__timeGroupAlias",sql)
                 self.assertNotIn("${porta",sql)
+
+            for idx in (6,7,8,9):
+                sql=d["panels"][idx]["targets"][0]["rawSql"]
+                self.assertIn("CONVERT(kind USING utf8mb4) COLLATE utf8mb4_unicode_ci",sql)
+                self.assertIn("CONVERT(direction USING utf8mb4) COLLATE utf8mb4_unicode_ci",sql)
+                self.assertIn("_utf8mb4'Possível scan horizontal",sql)
+                self.assertNotIn("ELSE kind END",sql)

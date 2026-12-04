@@ -63,10 +63,23 @@ def build(ch,cfg,profile):
     # expansion in the MariaDB datasource; each finding already has a 10m bucket.
     event_time="TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',bucket_end) AS `time`"
     event_where="bucket_end >= TIMESTAMPADD(SECOND,$__unixEpochFrom(),'1970-01-01 00:00:00') AND bucket_end <= TIMESTAMPADD(SECOND,$__unixEpochTo(),'1970-01-01 00:00:00')"
-    add("Achados TCP globais por janela — não filtrados","SELECT "+event_time+",CONCAT(CASE direction WHEN 'in' THEN 'Recebido' ELSE 'Originado' END,' / ',CASE kind WHEN 'horizontal' THEN 'Possível scan horizontal' WHEN 'vertical' THEN 'Possível scan vertical' WHEN 'smtp25' THEN 'SMTP TCP/25' WHEN 'firewall' THEN 'Auditoria de firewall' ELSE kind END) AS metric,COUNT(*) AS value FROM orby_scan_findings WHERE "+event_where+" GROUP BY bucket_end,metric ORDER BY time,metric",True,"short",MY)
-    add("Achados TCP globais recentes — não filtrados","SELECT CAST(bucket_end AS CHAR) AS `Fim (UTC)`,CASE direction WHEN 'in' THEN 'Recebido' ELSE 'Originado' END AS Sentido,CASE kind WHEN 'horizontal' THEN 'Possível scan horizontal' WHEN 'vertical' THEN 'Possível scan vertical' WHEN 'smtp25' THEN 'SMTP TCP/25 observado' WHEN 'firewall' THEN 'Auditoria de firewall' ELSE kind END AS Tipo,src_ip AS Origem,target_key AS Alvo,destinations AS Destinos,ports AS Portas,records AS Registros FROM orby_scan_findings WHERE "+event_where+" ORDER BY bucket_end DESC LIMIT 100",source=MY)
-    add("Possíveis scans UDP globais — não filtrados","SELECT "+event_time+",CONCAT(CASE direction WHEN 'in' THEN 'Recebido' ELSE 'Originado' END,' / ',kind) AS metric,COUNT(*) AS value FROM orby_udp_findings WHERE "+event_where+" GROUP BY bucket_end,metric ORDER BY time,metric",True,"short",MY)
-    add("Candidatos UDP recentes — não filtrados","SELECT CAST(bucket_end AS CHAR) AS `Fim (UTC)`,CASE direction WHEN 'in' THEN 'Recebido' ELSE 'Originado' END AS Sentido,CASE kind WHEN 'horizontal' THEN 'Possível scan horizontal UDP' WHEN 'vertical' THEN 'Possível scan vertical UDP' ELSE kind END AS Tipo,src_ip AS Origem,target_key AS Alvo,destinations AS Destinos,ports AS Portas,records AS Registros FROM orby_udp_findings WHERE "+event_where+" ORDER BY bucket_end DESC LIMIT 100",source=MY)
+    def label(column, mapping):
+        # ASCII columns; explicit common UTF8 collation on every result branch.
+        def lit(value):
+            return "_utf8mb4'"+value.replace("'","''")+"' COLLATE utf8mb4_unicode_ci"
+        return ("CASE "+column+" "+" ".join("WHEN _ascii'"+k+"' THEN "+lit(v) for k,v in mapping.items())
+                +" ELSE CONVERT("+column+" USING utf8mb4) COLLATE utf8mb4_unicode_ci END")
+    direction_label=label("direction",{"in":"Recebido","out":"Originado"})
+    for protocol,table,graph_title,table_title in (
+        ("TCP","orby_scan_findings","Achados TCP globais por janela — não filtrados","Achados TCP globais recentes — não filtrados"),
+        ("UDP","orby_udp_findings","Possíveis scans UDP globais — não filtrados","Candidatos UDP recentes — não filtrados")):
+        labels={"horizontal":"Possível scan horizontal "+protocol,"vertical":"Possível scan vertical "+protocol}
+        if protocol=="TCP":
+            labels.update(smtp25="SMTP TCP/25 observado",firewall="Auditoria de firewall")
+        kind_label=label("kind",labels)
+        metric="CONCAT("+direction_label+",_utf8mb4' / ' COLLATE utf8mb4_unicode_ci,"+kind_label+")"
+        add(graph_title,"SELECT "+event_time+","+metric+" AS metric,COUNT(*) AS value FROM "+table+" WHERE "+event_where+" GROUP BY bucket_end,metric ORDER BY time,metric",True,"short",MY)
+        add(table_title,"SELECT CAST(bucket_end AS CHAR) AS `Fim (UTC)`,"+direction_label+" AS Sentido,"+kind_label+" AS Tipo,src_ip AS Origem,target_key AS Alvo,destinations AS Destinos,ports AS Portas,records AS Registros FROM "+table+" WHERE "+event_where+" ORDER BY bucket_end DESC LIMIT 100",source=MY)
     return d
 
 def main():
