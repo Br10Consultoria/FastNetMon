@@ -4,7 +4,7 @@ from ipaddress import ip_address,ip_network
 from time import monotonic
 import logging
 LOG=logging.getLogger(__name__)
-from . import scan_watch as sw,port_investigation as pi
+from . import scan_watch as sw,port_investigation as pi,evidence_triage
 
 CAP=100
 
@@ -104,20 +104,9 @@ def collect(q,cfg,profile,ip,hours,now=None):
     section("Comportamento 6/24h — janelas terminadas no período (podem começar antes)",
             ("Fim UTC","Horas","Protocolo","Sentido","Padrão","Rede","IP","Porta","Pares distintos","Intervalos","Registros"),
             "SELECT bucket_end,horizon,protocol,direction,kind,network,ip,port,peers,slices,records FROM orby_behavior_long_findings WHERE ip=%s AND bucket_end>%s AND bucket_end<=%s ORDER BY bucket_end DESC LIMIT 101",(ip,start,end))
-    # Prioritization, not an automated abuse verdict. SMTP audit is not a scan.
-    scan_windows=set()
-    for name in ("Varreduras TCP — IP como origem ou alvo vertical","Varreduras UDP — IP como origem ou alvo vertical"):
-        for r in sections[name]["rows"]:
-            if r[2] in ("horizontal","vertical") and r[3]==ip:
-                scan_windows.add(r[0])
-    reasons=[]
-    if len(scan_windows)>=2: reasons.append("Padrão de scan como origem em múltiplas janelas observadas.")
-    elif scan_windows: reasons.append("Padrão de scan como origem em uma janela observada.")
-    if sections["Blacklists ativas — estado atual"]["rows"]: reasons.append("Correspondência atual em lista local; pode ser um prefixo abrangente.")
-    for name in ("DDoS / regras bidirecionais — IP local ou assinante","DDoS BGP — IP como destino","Alertas passivos — IP de origem ou destino registrado","Reputação / C2 — comunicação registrada (saída)","Reputação / C2 — comunicação registrada (entrada)"):
-        if sections[name]["rows"]: reasons.append(name+": verificar papel e evidências.")
-    priority="Revisão prioritária" if len(scan_windows)>=2 else "Revisar evidências" if reasons else "Sem indicador adicional nas consultas disponíveis"
-    return dict(ip=ip,start=start,end=end,traffic_end=stop,owner=owner,sections=sections,priority=priority,reasons=reasons,incomplete=any(s["error"] or s["limited"] for s in sections.values()))
+    triage=evidence_triage.classify(ip,sections)
+    return dict(ip=ip,start=start,end=end,traffic_end=stop,owner=owner,sections=sections,**triage)
+
 
 def render_report(result,ptr=None):
     def clean(v):
@@ -133,6 +122,8 @@ def render_report(result,ptr=None):
            "C2: agregados primeiro/último registro sobrepostos ao período. Reputação: estado atual, não histórico."]
     if result["incomplete"]: lines.append("ATENÇÃO: uma ou mais seções indisponíveis ou limitadas.")
     lines.extend(result["reasons"])
+    if result.get("source_warnings"): lines.append("Fontes sem sucesso atual: "+", ".join(map(clean,result["source_warnings"])))
+    for role in result.get("roles",[]): lines.append("Papel observado: "+clean(role["label"])+" — "+clean(role["priority"]))
     if ptr: lines.append("PTR: "+clean(ptr["status"])+" — "+", ".join(clean(n) for n in ptr["names"]))
     for title,s in result["sections"].items():
         lines.extend(["",title])

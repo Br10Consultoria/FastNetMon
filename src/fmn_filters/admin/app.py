@@ -1551,6 +1551,31 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                                status=store.mitigation_status(), modes=mt.MODES, rule_names=rule_names)
 
     # ---------------------------------------------------------------- relatorio por cliente
+    @app.route("/seguranca-bgp")
+    def bgp_security_page():
+        from .. import bgp_security_report as br
+        clients=[];result=None;error=None
+        selected=request.args.get("cliente","");hours=24
+        try:
+            cfg=config.bidir();profile=config.profile(cfg)
+            clients=br.customers(cfg,profile)
+            hours=int(request.args.get("hours","24"))
+            if selected!="":
+                # Select by stable name+ASN, not an index supplied by a stale form.
+                idx=next((i for i,c in enumerate(clients) if "%s / AS%d"%(c["name"],c["asn"])==selected),None)
+                if idx is None: raise ValueError("Cliente BGP não encontrado")
+                result=br.collect(store._q,cfg,profile,idx,hours)
+                audit("relatorio_seguranca_bgp",selected+" "+str(hours)+"h")
+                fmt=request.args.get("formato")
+                if fmt in ("txt","csv"):
+                    data=br.render_text(result) if fmt=="txt" else br.render_csv(result)
+                    return Response(data,content_type=("text/plain" if fmt=="txt" else "text/csv")+"; charset=utf-8",headers={"Content-Disposition":"attachment; filename=orbyflow-seguranca-bgp."+fmt,"Cache-Control":"no-store"})
+        except ValueError as exc: error=str(exc)
+        except Exception:
+            app.logger.exception("Relatório de segurança BGP indisponível")
+            error="Relatório indisponível; confira os logs e a configuração."
+        return render_template("bgp_security.html",clients=clients,selected=selected,hours=hours,result=result,error=error,notes=br.NOTES)
+
     @app.route("/relatorio")
     def report_page():
         from datetime import timedelta as td, timezone as dt_timezone
