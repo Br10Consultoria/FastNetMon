@@ -564,6 +564,22 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(r.status_code, 302)
         self.assertEqual(self.c.get("/rede").status_code, 200)
 
+    def test_nat_requires_explicit_allowlist_and_csrf(self):
+        self.assertEqual(self.c.get("/cgnat-mikrotik").status_code,302)
+        user=self.login()
+        self.assertEqual(self.c.get("/cgnat-mikrotik").status_code,403)
+        self.env["ORBYMON_NAT_ALLOWED_UIDS"]=str(user["id"])
+        self.assertEqual(self.c.get("/cgnat-mikrotik").status_code,200)
+        self.assertEqual(self.c.post("/cgnat-mikrotik",data={}).status_code,400)
+        with mock.patch("fmn_filters.admin.nat_view.client"), mock.patch("fmn_filters.admin.nat_view.search",return_value=dict(rows=[],limited=False,private_ips_in_returned_sample=[])):
+            r=self.post("/cgnat-mikrotik",mode="public",ip="201.130.30.172")
+            self.assertEqual(r.status_code,200)
+            self.assertTrue(any(a[1]=="cgnat_consulta" for a in self.db.audits))
+            self.assertTrue(any(a[1]=="cgnat_resultado" for a in self.db.audits))
+            self.assertFalse(any("201.130.30.172" in a[2] for a in self.db.audits))
+        self.post("/usuarios",action="reset2fa",uid=str(user["id"]))
+        self.assertTrue(self.db.user(uid=user["id"])["totp_enabled"])
+
     # ----- paginas
     def test_status_page(self):
         self.login()
