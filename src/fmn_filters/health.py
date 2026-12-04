@@ -289,7 +289,7 @@ def check_nat_drop(cur, now):
                  "alocações %+.0f%% contra os 30 min anteriores" % (-drop), detail)]
 
 
-def check_db(cur, cfg, now, telegram_on=False, a10_on=True):
+def check_db(cur, cfg, now, telegram_on=False, a10_on=True, cgnat_vendor=None, mitigation_idle=False):
     src = cfg["source"]
     out = []
     last = _one(cur, "SELECT MAX(bucket_utc) FROM orby_flow_minute WHERE source=%s", (src,))
@@ -322,6 +322,9 @@ def check_db(cur, cfg, now, telegram_on=False, a10_on=True):
             st = WARN if pct < 50 else OK
             out.append(item("nat_resolve", "Fluxos de pool com assinante identificado (1 h)", st, "%.0f%%" % pct,
                             "" if st == OK else "o log NAT está incompleto ou atrasado em relação aos fluxos"))
+    if not a10_on and cgnat_vendor in ('mikrotik','hillstone','none'):
+        for key,label in (("nat","Log NAT do A10"),("nat_resolve","Fluxos de pool com assinante identificado (1 h)")):
+            out.append(item(key,label,OK,"Não aplicável ao perfil A10","CGNAT: "+cgnat_vendor+"; identificação de assinante não validada por este teste."))
     if a10_on:
         out += check_nat_ports(cur, now)
         out += check_nat_drop(cur, now)
@@ -367,7 +370,18 @@ def check_db(cur, cfg, now, telegram_on=False, a10_on=True):
         mit = {r[0]: (r[1], r[2]) for r in cur.fetchall()}
     except Exception:
         mit = {}
-    if mit.get("modo") and mit["modo"][0] != "off":
+    if mitigation_idle:
+        try:
+            pending=_one(cur,"SELECT COUNT(*) FROM orby_mitigations WHERE status IN ('active','approved','withdrawing')")
+        except Exception:
+            pending=None
+        if pending is None:
+            out.append(item("mitigation","Mitigação (controlador)",WARN,"Desativada; pendências não verificadas","Confira permissões e estado do controlador."))
+        elif int(pending)>0:
+            out.append(item("mitigation","Mitigação (controlador)",CRIT,"%d pendência(s) com controlador parado"%int(pending),"Revise manualmente; nenhuma ação automática."))
+        else:
+            out.append(item("mitigation","Mitigação (controlador)",OK,"Modo passivo — timer desativado","BGP desabilitado na configuração; sem registros ativos/aprovados/em retirada. Não verifica anúncios no roteador."))
+    elif mit.get("modo") and mit["modo"][0] != "off":
         age = _age(now, mit["modo"][1])
         bgp = (mit.get("bgp") or ("", None))[0]
         if age is None or age > 300:
@@ -520,13 +534,30 @@ def check_scan_windows(db,now,run=_systemctl):
     return out
 
 
+def mitigation_intentionally_idle(run=_systemctl, path=None):
+    # Do not hide a stopped controller when BGP is enabled or status is uncertain.
+    try:
+        from .mitigation import load
+        path=path or os.environ.get('ORBYMON_MITIGATION_CONFIG','/etc/orbymon/mitigation.json')
+        if not Path(path).is_file(): return False
+        cfg=load(path)
+        if cfg['bgp']['enabled'] or cfg['mode'] not in ('off','simulate'): return False
+        timer=parse_show(run(['show','orbymon-mitigation.timer','--property=LoadState,UnitFileState,ActiveState']) or '')
+        service=parse_show(run(['show','orbymon-mitigation.service','--property=ActiveState']) or '')
+        return timer.get('LoadState')=='loaded' and timer.get('UnitFileState')=='disabled' and timer.get('ActiveState')=='inactive' and service.get('ActiveState')=='inactive'
+    except Exception:
+        return False
+
+
 def collect(db, cfg, flow_root, now, telegram_on=False, run=_systemctl, now_ts=None, disks=DISK_PATHS,
-            backup_dir=BACKUP_DIR):
+            backup_dir=BACKUP_DIR, cgnat_vendor=None):
     items = _guard("nfcapd", "Coleta NetStream (nfcapd)", lambda: check_nfcapd(Path(flow_root) / cfg["source"], now_ts))
 
+    vendor=cgnat_vendor or os.environ.get("ORBYMON_HEALTH_CGNAT_VENDOR","unknown")
+    a10_on=(vendor=="a10" or (vendor not in ("mikrotik","hillstone","none") and bool(cfg.get("a10_sources") or cfg.get("nat_rules"))))
     def db_checks():
         with db.cursor() as cur:
-            return check_db(cur, cfg, now, telegram_on, a10_on=bool(cfg.get("a10_sources") or cfg.get("nat_rules")))
+            return check_db(cur,cfg,now,telegram_on,a10_on=a10_on,cgnat_vendor=vendor,mitigation_idle=mitigation_intentionally_idle(run))
     items += _guard("db", "Verificações no banco", db_checks)
     items += _guard("disk", "Disco", lambda: check_disks(disks))
     items += _guard("backup", "Backup diário", lambda: check_backup(backup_dir))

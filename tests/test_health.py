@@ -253,3 +253,32 @@ class NatCulpritTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PassiveProfileTests(unittest.TestCase):
+    def test_non_a10_and_pending_mitigation(self):
+        class Cur:
+            def execute(self,sql,params=()): self.sql=sql
+            def fetchone(self):
+                if 'COUNT(*) FROM orby_mitigations' in self.sql: return (self.pending,)
+                return (None,)
+            def fetchall(self): return []
+        cur=Cur();cur.pending=0
+        now=datetime(2026,12,4,12)
+        out={i['key']:i for i in h.check_db(cur,CFG,now,a10_on=False,cgnat_vendor='mikrotik',mitigation_idle=True)}
+        self.assertEqual(out['nat']['status'],h.OK)
+        self.assertIn('Não aplicável',out['nat_resolve']['value'])
+        self.assertEqual(out['mitigation']['status'],h.OK)
+        cur.pending=1
+        out={i['key']:i for i in h.check_db(cur,CFG,now,a10_on=False,cgnat_vendor='mikrotik',mitigation_idle=True)}
+        self.assertEqual(out['mitigation']['status'],h.CRIT)
+    def test_passive_requires_explicit_safe_state(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'mitigation.json'
+            p.write_text(json.dumps({'mode':'simulate','bgp':{'enabled':False}}))
+            def run(args):
+                if args[1].endswith('.timer'): return 'LoadState=loaded\nUnitFileState=disabled\nActiveState=inactive\n'
+                return 'ActiveState=inactive\n'
+            self.assertTrue(h.mitigation_intentionally_idle(run,str(p)))
+            p.write_text(json.dumps({'mode':'simulate','bgp':{'enabled':True}}))
+            self.assertFalse(h.mitigation_intentionally_idle(run,str(p)))
