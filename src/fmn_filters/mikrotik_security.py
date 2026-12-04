@@ -173,7 +173,7 @@ def threat_rows(c,done,idx):
         out.append(finding("c2",key,rs,extra=dict(sources=sources,listed_port=port,malware=malware)))
     return out,len(rows)
 
-def analyze(c,cfg,now=None):
+def analyze_legacy(c,cfg,now=None):
     now=now or datetime.now(timezone.utc)
     start,end=window(cfg,now)
     names=names_for(start,end);done=manifests(c,names)
@@ -199,6 +199,35 @@ def analyze(c,cfg,now=None):
     out.update(state="complete",findings=sorted(findings,key=lambda f:(f["kind"],-f["records"],f["private_ip"],f["target"])))
     return out
 
+def analyze(c,cfg,now=None,incremental=None):
+    from . import mikrotik_incremental as inc
+    if incremental is None: incremental=inc.ENABLE.is_file()
+    if not incremental: return analyze_legacy(c,cfg,now)
+    now=now or datetime.now(timezone.utc)
+    start,end=window(cfg,now)
+    names=names_for(start,end);done=manifests(c,names)
+    out=dict(start=start.isoformat(),end=end.isoformat(),checked_at=now.isoformat(),expected=20,completed=len(done),
+             missing=[n for n in names if n not in done],state="incomplete",c2_state="not_run",findings=[],policy=cfg,
+             engine="incremental_v1")
+    if len(done)!=20: return out
+    out["accepted"]=sum(int(r["accepted"]) for r in done.values())
+    summary=inc.read_files(c,done,cfg)
+    out.update(summary_missing=summary["missing"],summary_invalid=summary["invalid"],feeds=summary["feeds"],
+               subscriber_state=summary["subscriber_state"],subscriber_groups=summary["subscriber_groups"],
+               subscriber_records=summary["subscriber_records"])
+    if summary["missing"] or summary["invalid"]: return out
+    findings=detect(summary["scan"],cfg);out["groups"]=len(summary["scan"])
+    if len(findings)>LIMIT_FINDINGS: raise RuntimeError("Limite de ocorrências excedido")
+    states=summary["c2_states"]
+    hits=inc.c2_findings(summary["threats"])
+    if len(findings)+len(hits)>LIMIT_FINDINGS:
+        out["c2_state"]="unavailable"
+    else:
+        findings.extend(hits)
+        out["c2_state"]="complete" if states==["complete"] else "partial_feeds" if any(x in states for x in ("complete","partial_feeds")) else "unavailable"
+    out.update(state="complete",findings=sorted(findings,key=lambda f:(f["kind"],-f["records"],f["private_ip"],f["target"])))
+    return out
+
 def save(out,folder=ROOT):
     name=datetime.fromisoformat(out["end"]).astimezone(timezone.utc).strftime("%Y%m%dT%H%MZ")+".json"
     fd,tmp=tempfile.mkstemp(prefix=".nat-security-",dir=folder)
@@ -214,7 +243,9 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     mode=ap.add_mutually_exclusive_group()
     mode.add_argument("--commit",action="store_true");mode.add_argument("--dry-run",action="store_true");mode.add_argument("--explain",action="store_true",help="Plano de leitura, sem executar a agregação")
+    ap.add_argument("--legacy",action="store_true",help="Diagnóstico explícito pela tabela detalhada; sem gravação")
     a=ap.parse_args()
+    if a.legacy and a.commit: ap.error("Legacy somente diagnóstico")
     cfg=policy()
     c=setup.client(setup.account_env("reader"))
     started=time.monotonic()
@@ -228,7 +259,7 @@ def main():
             rows=c.query("EXPLAIN indexes=1 "+sql,args,settings=SETTINGS)
             for row in rows: print(row.get("explain",""))
             return
-        out=analyze(c,cfg)
+        out=analyze(c,cfg,incremental=False if a.legacy else None)
         if a.commit: save(out)
     counts={k:sum(f["kind"]==k for f in out["findings"]) for k in LABELS}
     print(json.dumps({**{k:v for k,v in out.items() if k not in ("findings","policy")},"counts":counts,"seconds":round(time.monotonic()-started,2),"dry_run":not a.commit},ensure_ascii=False))

@@ -133,6 +133,11 @@ def import_file(path,client=None,dry_run=True):
             if len(old)!=1 or old[0]["file_id"]!=fid: raise RuntimeError("Nome reutilizado com outra identidade")
             print("Arquivo já concluído:",path.name);return
     started=time.monotonic()
+    accumulator=None
+    from . import mikrotik_incremental as inc
+    if inc.ENABLE.is_file():
+        try: accumulator=inc.Accumulator()
+        except Exception as exc: print("Resumo incremental indisponível:",type(exc).__name__,flush=True)
     def flush():
         if batch and not dry_run: client.insert(TABLE,COLS,batch)
         batch.clear()
@@ -146,6 +151,10 @@ def import_file(path,client=None,dry_run=True):
                     row,reason=normalize(raw,now);stats[reason]+=1
                     if row is not None:
                         if row[1]!=row[3]: stats["port_changed"]+=1
+                        if accumulator is not None:
+                            try: accumulator.add(row,idx)
+                            except Exception as exc:
+                                print("Resumo incremental interrompido:",type(exc).__name__,flush=True);accumulator=None
                         if not dry_run: batch.append((fid,idx)+row)
                         if len(batch)>=BATCH: flush()
             if proc.wait(timeout=10)!=0: raise RuntimeError("nfdump falhou")
@@ -156,11 +165,16 @@ def import_file(path,client=None,dry_run=True):
                 # FINAL deduplicates identical file_id/row_no retries before publishing.
                 check=client.query("SELECT count() AS n FROM "+TABLE+" FINAL WHERE file_id={fid:String}",{"fid":fid},settings={"max_execution_time":30,"max_threads":2,"use_skip_indexes_if_final":1})
                 if len(check)!=1 or int(check[0]["n"])!=stats["accepted"]: raise RuntimeError("Contagem divergente; arquivo não publicado")
+                if accumulator is not None:
+                    try: accumulator.publish(client,fid,path.name)
+                    except Exception as exc: print("Resumo incremental não publicado:",type(exc).__name__,flush=True)
                 client.insert(FILES,("file_id","file_name","file_size","mtime_ns","records","accepted","completed_at"),[(fid,path.name,before.st_size,before.st_mtime_ns,stats["total"],stats["accepted"],datetime.now(timezone.utc))])
         finally:
             if proc.poll() is None: proc.kill();proc.wait()
     print("Arquivo:",path.name,"MiB:",round(before.st_size/1048576,2),"segundos:",round(time.monotonic()-started,2),"dry_run:",dry_run)
     print(json.dumps(dict(stats),sort_keys=True))
+    if accumulator is not None:
+        print("Resumo incremental:",json.dumps(dict(scan_groups=len(accumulator.groups),c2_groups=len(accumulator.threats),subscriber_groups=len(accumulator.subscribers),scan_state=accumulator.scan_state,c2_state=accumulator.c2_state)),flush=True)
 
 def lookup(client,ip,port,proto,at,remote=None,remote_port=None):
     ip=str(ip_address(ip));port=uint(port,65535)
