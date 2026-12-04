@@ -30,3 +30,16 @@ class Tests(unittest.TestCase):
         from unittest.mock import MagicMock
         for at in ("2026-12-04T14:35:44.528","1234567890"):
             with self.assertRaises(ValueError): n.lookup(MagicMock(),"201.130.30.172",12907,6,at)
+
+    def test_stream_chunk_boundaries(self):
+        import json
+        rows=[{"text":"a"*1100,"n":i} for i in range(130)]
+        self.assertEqual(list(n.stream_json(io.StringIO(json.dumps(rows)))),rows)
+        with self.assertRaises(ValueError):
+            list(n.stream_json(io.StringIO('[{"x":"'+("a"*270000)+'"}]')))
+        for bad in ("[", "[1]", "[{},", "[{}] []"):
+            with self.assertRaises(ValueError): list(n.stream_json(io.StringIO(bad)))
+    def test_cache_repeated_values(self):
+        n.cached_ip.cache_clear()
+        self.assertEqual(n.cached_ip("8.8.8.8"),n.cached_ip("8.8.8.8"))
+        self.assertEqual(n.cached_ip.cache_info().hits,1)

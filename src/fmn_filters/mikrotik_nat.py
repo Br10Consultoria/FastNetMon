@@ -3,6 +3,7 @@ No router changes, no raw Huawei changes. Only completed files exposed by lookup
 """
 import argparse,hashlib,json,os,re,subprocess,tempfile,time
 from collections import Counter
+from functools import lru_cache
 from datetime import datetime,timezone
 from ipaddress import ip_address
 from pathlib import Path
@@ -34,37 +35,59 @@ file_id String,file_name String,file_size UInt64,mtime_ns UInt64,records UInt64,
 TTL completed_at + INTERVAL 7 DAY DELETE"""%(db,FILES)]
 
 def stream_json(stream):
-    """Strict JSON array reader, bounded per object, without loading stdout in RAM."""
-    dec=json.JSONDecoder();buf="";eof=False
+    """Strict bounded JSON array parser; cursor avoids copying buffer per record."""
+    dec=json.JSONDecoder();buf="";pos=0;eof=False
+    ws=re.compile(r"[ \t\r\n]*")
     def fill():
-        nonlocal buf,eof
+        nonlocal buf,pos,eof
+        if pos:
+            buf=buf[pos:];pos=0
         part=stream.read(65536)
         if not part: eof=True
         buf+=part
-    def trim():
-        nonlocal buf
+    def peek():
+        nonlocal pos
         while True:
-            buf=buf.lstrip()
-            if buf or eof: return
+            pos=ws.match(buf,pos).end()
+            if pos<len(buf): return buf[pos]
+            if eof: return ""
             fill()
-    trim()
-    if not buf.startswith("["): raise ValueError("Saída nfdump não é lista JSON")
-    buf=buf[1:];trim()
-    if not buf.startswith("]"):
+    if peek()!="[": raise ValueError("Saída nfdump não é lista JSON")
+    pos+=1
+    if peek()!="]":
         while True:
+            if peek()!="{": raise ValueError("Registro JSON inválido")
             while True:
-                try: row,n=dec.raw_decode(buf);break
+                try: row,n=dec.raw_decode(buf,pos);break
                 except json.JSONDecodeError:
-                    if eof or len(buf)>262144: raise ValueError("Registro JSON inválido ou acima do limite")
+                    if eof or len(buf)-pos>262144: raise ValueError("Registro JSON inválido ou acima do limite")
                     fill()
-            if not isinstance(row,dict) or n>262144: raise ValueError("Registro JSON inválido")
+            if not isinstance(row,dict) or n-pos>262144: raise ValueError("Registro JSON inválido")
+            pos=n
             yield row
-            buf=buf[n:];trim()
-            if buf.startswith("]"): break
-            if not buf.startswith(","): raise ValueError("Separador JSON inválido")
-            buf=buf[1:];trim()
-    buf=buf[1:];trim()
-    if buf or not eof: raise ValueError("Dados extras depois da lista JSON")
+            token=peek()
+            if token=="]": break
+            if token!=",": raise ValueError("Separador JSON inválido")
+            pos+=1
+    pos+=1
+    if peek(): raise ValueError("Dados extras depois da lista JSON")
+
+@lru_cache(maxsize=32768)
+def cached_ip(value):
+    return ip_address(value)
+
+@lru_cache(maxsize=32768)
+def cached_inside(value):
+    return inside(value)
+
+@lru_cache(maxsize=32768)
+def cached_public(value):
+    a=cached_ip(value)
+    return a.version==4 and a.is_global and not a.is_multicast and not a.is_reserved
+
+@lru_cache(maxsize=8192)
+def cached_ms(value):
+    return round(timestamp(value,True)*1000)
 
 def uint(v,maxval):
     if isinstance(v,bool): raise ValueError("Número inválido")
@@ -75,20 +98,20 @@ def uint(v,maxval):
 def normalize(raw,now):
     if raw.get("type")!="FLOW": return None,"not_flow"
     if str(raw.get("proto")).lower() not in ("6","17","tcp","udp"): return None,"not_tcp_udp"
-    if not inside(raw.get("src4_addr")): return None,"not_private_ipv4"
     try:
-        private=ip_address(raw["src4_addr"]);public=ip_address(raw["src4_xlt_ip"])
-        remote=ip_address(raw["dst4_addr"])
-        if any(x.version!=4 for x in (private,public,remote)) or not public.is_global or public.is_multicast or public.is_reserved: return None,"no_public_translation"
+        if not cached_inside(raw.get("src4_addr")): return None,"not_private_ipv4"
+        private=cached_ip(raw["src4_addr"]);public=cached_ip(raw["src4_xlt_ip"])
+        remote=cached_ip(raw["dst4_addr"])
+        if private.version!=4 or remote.version!=4 or not cached_public(raw["src4_xlt_ip"]): return None,"no_public_translation"
         sp=uint(raw["src_port"],65535);xp=uint(raw["src_xlt_port"],65535);dp=uint(raw["dst_port"],65535)
         if not min(sp,xp,dp): return None,"invalid_ports"
         if uint(raw["sampled"],2**32-1)!=0: return None,"sampled"
-        first=round(timestamp(raw["first"],True)*1000);last=round(timestamp(raw["last"],True)*1000)
+        first=cached_ms(raw["first"]);last=cached_ms(raw["last"])
         if first>last or last>(now+300)*1000 or last<(now-48*3600)*1000: return None,"invalid_time"
-        xd=ip_address(raw.get("dst4_xlt_ip") or "0.0.0.0")
+        xd=cached_ip(raw.get("dst4_xlt_ip") or "0.0.0.0")
         if xd.version!=4: return None,"invalid_translation"
         xdp=uint(raw.get("dst_xlt_port") or 0,65535)
-        exporter=ip_address(raw["ip4_router"])
+        exporter=cached_ip(raw["ip4_router"])
         if exporter.version!=4 or exporter.is_unspecified: return None,"invalid_exporter"
         proto=6 if str(raw["proto"]).lower() in ("6","tcp") else 17
         return (str(private),sp,str(public),xp,str(remote),dp,str(xd),xdp,proto,first,last,str(exporter),uint(raw["export_sysid"],2**32-1),uint(raw["input_snmp"],2**32-1),uint(raw["output_snmp"],2**32-1),uint(raw["in_packets"],2**64-1),uint(raw["in_bytes"],2**64-1),str(raw.get("tcp_flags") or "")[:16]),"accepted"
@@ -164,6 +187,7 @@ def main():
     if a.action=="import" and not a.commit: import_file(a.file);return
     client=Client.from_env(timeout=45)
     if client is None: raise RuntimeError("Configure ambiente ClickHouse existente")
+    if client.database!="orbyflow_nat": raise RuntimeError("Piloto NAT exige banco isolado orbyflow_nat; não use credenciais do banco de telemetria compartilhado")
     if a.action=="init":
         for sql in schema(client.database): client.execute(sql)
     elif a.action=="import": import_file(a.file,client,False)
