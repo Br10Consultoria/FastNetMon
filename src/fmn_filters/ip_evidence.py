@@ -101,6 +101,9 @@ def collect(q,cfg,profile,ip,hours,now=None):
     section("Comportamento horário — IP de origem persistente ou destino concentrado",
             ("Fim UTC","Protocolo","Sentido","Padrão","Rede","IP","Porta","Pares distintos","Intervalos","Registros"),
             "SELECT bucket_end,protocol,direction,kind,network,ip,port,peers,slices,records FROM orby_behavior_findings WHERE ip=%s AND bucket_end>%s AND bucket_end<=%s ORDER BY bucket_end DESC LIMIT 101",(ip,start,end))
+    section("Comportamento 6/24h — janelas terminadas no período (podem começar antes)",
+            ("Fim UTC","Horas","Protocolo","Sentido","Padrão","Rede","IP","Porta","Pares distintos","Intervalos","Registros"),
+            "SELECT bucket_end,horizon,protocol,direction,kind,network,ip,port,peers,slices,records FROM orby_behavior_long_findings WHERE ip=%s AND bucket_end>%s AND bucket_end<=%s ORDER BY bucket_end DESC LIMIT 101",(ip,start,end))
     # Prioritization, not an automated abuse verdict. SMTP audit is not a scan.
     scan_windows=set()
     for name in ("Varreduras TCP — IP como origem ou alvo vertical","Varreduras UDP — IP como origem ou alvo vertical"):

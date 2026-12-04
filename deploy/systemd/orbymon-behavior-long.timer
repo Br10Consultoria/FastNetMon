@@ -1,0 +1,9 @@
+[Unit]
+Description=OrbyFlow - correlacao comportamental de periodos maiores
+[Timer]
+OnCalendar=*-*-* *:13:40
+AccuracySec=10s
+Persistent=true
+Unit=orbymon-behavior-long.service
+[Install]
+WantedBy=timers.target

@@ -744,7 +744,15 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
     @app.route("/comportamento")
     def behavior_page():
         windows,events,error=[],[],None
+        horizon=1;long_windows=[]
         try:
+            horizon=int(request.args.get("hours","1"))
+            if horizon not in (1,6,24): raise ValueError("Período inválido")
+            if horizon!=1:
+                long_windows=store._q("SELECT bucket_end,state,available,observed,signals,reason,checked_at FROM orby_behavior_long_windows WHERE horizon=%s ORDER BY bucket_end DESC LIMIT 24",(horizon,))
+                raw=store._q("SELECT bucket_end,detail FROM orby_behavior_long_findings WHERE horizon=%s AND bucket_end>UTC_TIMESTAMP()-INTERVAL 24 HOUR ORDER BY bucket_end DESC,peers DESC LIMIT 101",(horizon,))
+                events=[(t,json.loads(d)) for t,d in raw]
+                return render_template("behavior_long.html",horizon=horizon,windows=long_windows,events=events[:100],limited=len(events)>100,error=None,timedelta=timedelta)
             windows=store._q("SELECT bucket_end,observed,signals,checked_at FROM orby_behavior_windows ORDER BY bucket_end DESC LIMIT 24",())
             raw=store._q("SELECT bucket_end,detail FROM orby_behavior_findings WHERE bucket_end>UTC_TIMESTAMP()-INTERVAL 24 HOUR ORDER BY bucket_end DESC,peers DESC LIMIT 101",())
             events=[(t,json.loads(d)) for t,d in raw]

@@ -534,6 +534,42 @@ def check_scan_windows(db,now,run=_systemctl):
     return out
 
 
+def check_behavior(db,now,run=_systemctl):
+    from .behavior_watch import end_hour
+    out=[]
+    for key,unit,delay in (("behavior:1h","orbymon-behavior-watch.timer",3),("behavior:long","orbymon-behavior-long.timer",8)):
+        props=parse_show(run(["show",unit,"--property=LoadState,ActiveState,UnitFileState"]) or "")
+        if props.get("LoadState")=="not-found" or not props: continue
+        label="Comportamento "+("1h" if key.endswith("1h") else "6/24h")
+        if props.get("ActiveState")!="active":
+            disabled=props.get("UnitFileState")=="disabled" and props.get("ActiveState")=="inactive"
+            out.append(item(key,label,UNKNOWN if disabled else CRIT,"Não habilitado" if disabled else "Timer não ativo",unit));continue
+        end=end_hour((now-timedelta(minutes=delay)).replace(tzinfo=timezone.utc))
+        try:
+            with db.cursor() as cur:
+                if key.endswith("1h"):
+                    cur.execute("SELECT bucket_end FROM orby_behavior_windows WHERE bucket_end>%s AND bucket_end<=%s",(end-timedelta(hours=6),end))
+                    seen={r[0] for r in cur.fetchall()}
+                    cur.execute("SELECT MIN(bucket_end) FROM orby_behavior_windows")
+                    first=cur.fetchone()[0]
+                    expected={end-timedelta(hours=i) for i in range(6) if first is not None and end-timedelta(hours=i)>=first}
+                    missing=expected-seen
+                    status=CRIT if len(missing)>=2 else WARN if missing or not first else OK
+                    out.append(item(key,label,status,"%d/%d horas recentes"%(len(expected&seen),len(expected)),"Fim esperado UTC: "+str(end)))
+                else:
+                    cur.execute("SELECT horizon,state,available FROM orby_behavior_long_windows WHERE bucket_end=%s",(end,))
+                    rows={int(r[0]):(r[1],int(r[2])) for r in cur.fetchall()}
+                    status=OK
+                    if set(rows)!={6,24}: status=WARN
+                    elif any(s in ("gap","limit") for s,a in rows.values()): status=WARN
+                    elif any(s!="complete" for s,a in rows.values()): status=UNKNOWN
+                    detail="; ".join("%dh %s %d/%d"%(h,s,a,h) for h,(s,a) in sorted(rows.items()))
+                    out.append(item(key,label,status,detail or "Execução esperada ausente","Fim esperado UTC: "+str(end)))
+        except Exception as exc:
+            out.append(item(key,label,WARN,"Consulta indisponível",type(exc).__name__))
+    return out
+
+
 def mitigation_intentionally_idle(run=_systemctl, path=None):
     # Do not hide a stopped controller when BGP is enabled or status is uncertain.
     try:
@@ -565,6 +601,7 @@ def collect(db, cfg, flow_root, now, telegram_on=False, run=_systemctl, now_ts=N
     items += _guard("runtime", "Tempo de execução", lambda: check_runtimes(run=run))
     if cfg.get("source")=="huawei":
         items += _guard("scan_windows", "Janelas TCP/UDP", lambda: check_scan_windows(db,now,run))
+        items += _guard("behavior_windows", "Janelas comportamentais", lambda: check_behavior(db,now,run))
     items += _guard("clickhouse", "ClickHouse (fluxos)", lambda: check_clickhouse(now_ts=now_ts))
     return items
 
