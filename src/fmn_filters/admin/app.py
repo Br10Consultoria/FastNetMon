@@ -704,7 +704,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
 
     @app.route("/politica-varreduras", methods=["GET","POST"])
     def scan_policy_page():
-        from .. import scan_policy as sp
+        from .. import scan_policy as sp, udp_policy as up
         import fcntl
         error=None
         try:
@@ -713,7 +713,10 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                     fcntl.flock(lock,fcntl.LOCK_EX)
                     p=sp.load()
                     action=request.form.get("action")
-                    if action=="thresholds":
+                    if action=="udp":
+                        udp=up.validate(dict(horizontal_min=int(request.form.get("udp_horizontal","")),vertical_min=int(request.form.get("udp_vertical","")),ports=[int(x.strip()) for x in request.form.get("udp_ports","").split(",") if x.strip()]))
+                        config._write(up.PATH,json.dumps(udp,ensure_ascii=False,indent=2)+"\n")
+                    elif action=="thresholds":
                         p["horizontal_min"]=int(request.form.get("horizontal_min",""))
                         p["vertical_min"]=int(request.form.get("vertical_min",""))
                         p["extra_ports"]=[int(x.strip()) for x in request.form.get("extra_ports","").split(",") if x.strip()]
@@ -724,7 +727,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                         if not 0<=idx<len(p["known"]): raise ValueError("Atividade inválida")
                         p["known"].pop(idx)
                     else: raise ValueError("Ação inválida")
-                    config._write(sp.PATH,json.dumps(sp.validate(p),ensure_ascii=False,indent=2)+"\n")
+                    if action!="udp": config._write(sp.PATH,json.dumps(sp.validate(p),ensure_ascii=False,indent=2)+"\n")
                 audit("politica_varreduras",action)
                 flash("Política salva. Nenhuma ACL alterada; atividades conhecidas não ocultam achados.")
                 return redirect(url_for("scan_policy_page"))
@@ -733,13 +736,30 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
             error=str(exc)
             try: p=sp.load()
             except (ValueError,OSError): p=sp.validate({})
-        return render_template("scan_policy.html",policy=p,error=error)
+        try: udp=up.load()
+        except (ValueError,OSError):
+            udp=up.validate({});error=error or "Política UDP inválida ou indisponível; revise antes de salvar."
+        return render_template("scan_policy.html",policy=p,udp=udp,error=error)
+
+    @app.route("/comportamento")
+    def behavior_page():
+        windows,events,error=[],[],None
+        try:
+            windows=store._q("SELECT bucket_end,observed,signals,checked_at FROM orby_behavior_windows ORDER BY bucket_end DESC LIMIT 24",())
+            raw=store._q("SELECT bucket_end,detail FROM orby_behavior_findings WHERE bucket_end>UTC_TIMESTAMP()-INTERVAL 24 HOUR ORDER BY bucket_end DESC,peers DESC LIMIT 101",())
+            events=[(t,json.loads(d)) for t,d in raw]
+        except Exception:
+            app.logger.exception("Análise comportamental indisponível")
+            error="Histórico indisponível; verifique instalação e serviço."
+        return render_template("behavior.html",windows=windows,events=events[:100],limited=len(events)>100,error=error,timedelta=timedelta)
 
     @app.route("/varreduras-udp")
     def udp_watch_page():
-        from .. import udp_watch as uw
+        from .. import udp_watch as uw, udp_policy as up
+        policy=up.validate({})
         windows,events,missing,error=[],[],[],None
         try:
+            policy=up.load()
             end=uw.closed_end()
             first=end-timedelta(hours=24)+timedelta(minutes=10)
             windows=store._q("SELECT bucket_end,observed_in,observed_out,signals,checked_at FROM orby_udp_windows WHERE bucket_end>=%s AND bucket_end<=%s ORDER BY bucket_end DESC",(first,end))
@@ -750,7 +770,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
         except Exception:
             app.logger.exception("Detector UDP indisponível")
             error="Histórico UDP indisponível; confira instalação e serviço."
-        return render_template("udp_watch.html",windows=windows,events=events,missing=missing,error=error,ports=uw.PORTS,hmin=uw.HORIZONTAL_MIN,vmin=uw.VERTICAL_MIN,timedelta=timedelta)
+        return render_template("udp_watch.html",windows=windows,events=events,missing=missing,error=error,ports=policy["ports"],hmin=policy["horizontal_min"],vmin=policy["vertical_min"],timedelta=timedelta)
 
     @app.route("/varreduras", methods=["GET", "POST"])
     def scan_watch_page():

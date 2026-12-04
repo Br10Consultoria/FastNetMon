@@ -3,31 +3,34 @@ Independent of TCP and mitigation; one face per direction, closed ten-minute win
 """
 from collections import defaultdict
 from datetime import timedelta,datetime,timezone
-from . import scan_watch as sw
+from . import scan_watch as sw, udp_policy as up
 import argparse,json
 
 # Common high-volume DNS, NTP, QUIC, VPN and media ports deliberately not used
 # as automatic scan candidates. They remain available in manual investigation.
-PORTS=(69,111,137,138,161,162,389,623,1434,1900,3702,5353,5355,5683,11211)
+PORTS=up.PORTS
 HORIZONTAL_MIN=12
 VERTICAL_MIN=6
 MAX_ROWS=50000
 
-def query(cfg,nets,begin,end,direction):
+def query(cfg,nets,begin,end,direction,policy=None):
+    ports=tuple((policy or up.DEFAULT)["ports"])
     sql,args=sw.query(cfg,nets,begin,end,direction,automatic=False,port=1)
     # Reuse the exact same observation face, prefix constraints and bound parameters.
     sql=sql.replace("protocol IN ('tcp','6')","protocol IN ('udp','17')")
-    sql=sql.replace("dst_port=%s","dst_port IN ("+",".join(["%s"]*len(PORTS))+")")
-    return sql,tuple(args[:-2])+PORTS+(MAX_ROWS+1,)
+    sql=sql.replace("dst_port=%s","dst_port IN ("+",".join(["%s"]*len(ports))+")")
+    return sql,tuple(args[:-2])+ports+(MAX_ROWS+1,)
 
-def findings(rows,direction):
+def findings(rows,direction,policy=None):
+    policy=policy or up.DEFAULT
+    ports=set(policy["ports"])
     horizontal,vertical=defaultdict(list),defaultdict(list)
     for r in rows:
-        if r["dst_port"] not in PORTS or r["records"]<=0 or not r.get("network"): continue
+        if r["dst_port"] not in ports or r["records"]<=0 or not r.get("network"): continue
         horizontal[(r["src_ip"],str(r["dst_port"]))].append(r)
         vertical[(r["src_ip"],r["dst_ip"])].append(r)
     out=[]
-    for kind,groups,threshold in (("horizontal",horizontal,HORIZONTAL_MIN),("vertical",vertical,VERTICAL_MIN)):
+    for kind,groups,threshold in (("horizontal",horizontal,policy["horizontal_min"]),("vertical",vertical,policy["vertical_min"])):
         for (src,key),group in groups.items():
             nd=len({r["dst_ip"] for r in group});np=len({r["dst_port"] for r in group})
             if (nd if kind=="horizontal" else np)<threshold: continue
@@ -35,25 +38,26 @@ def findings(rows,direction):
             out.append(dict(protocol="udp",kind=kind,direction=direction,src_ip=src,target_key=key,
                             destinations=nd,ports=np,records=sum(int(r["records"]) for r in group),
                             networks=sorted({r["network"] for r in group}),evidence=[sw.evidence(r) for r in ordered[:sw.MAX_EVIDENCE]],
-                            truncated=len(ordered)>sw.MAX_EVIDENCE,threshold=threshold))
+                            truncated=len(ordered)>sw.MAX_EVIDENCE,threshold=threshold,udp_criteria=policy))
     return sorted(out,key=lambda r:(r["kind"],r["src_ip"],r["target_key"]))
 
 def closed_end(now=None):
     return sw.closed_end((now or datetime.now(timezone.utc))-timedelta(minutes=3))
 
-def run(db,cfg,profile,end=None,dry_run=False):
+def run(db,cfg,profile,end=None,dry_run=False,policy=None):
+    policy=policy or up.load()
     end=end or closed_end();begin=end-timedelta(minutes=sw.WINDOW)
     nets=sw.networks(cfg,profile)
     counts={};signals=[]
     try:
         with db.cursor() as cur:
             for direction in ("in","out"):
-                sql,args=query(cfg,nets,begin,end,direction)
+                sql,args=query(cfg,nets,begin,end,direction,policy)
                 cur.execute(sql,args)
                 raw=cur.fetchall()
                 if len(raw)>MAX_ROWS: raise RuntimeError("Limite UDP excedido; janela não analisada parcialmente")
                 counts[direction]=len(raw)
-                signals.extend(findings(sw.annotate((dict(zip(sw.FIELDS,r)) for r in raw),nets,direction),direction))
+                signals.extend(findings(sw.annotate((dict(zip(sw.FIELDS,r)) for r in raw),nets,direction),direction,policy))
             if not dry_run:
                 cur.execute("DELETE FROM orby_udp_findings WHERE bucket_end=%s",(end,))
                 for f in signals:

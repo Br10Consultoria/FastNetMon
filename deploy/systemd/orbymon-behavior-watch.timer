@@ -1,0 +1,9 @@
+[Unit]
+Description=OrbyFlow - análise comportamental horária
+[Timer]
+OnCalendar=*-*-* *:08:40
+AccuracySec=10s
+Persistent=true
+Unit=orbymon-behavior-watch.service
+[Install]
+WantedBy=timers.target
