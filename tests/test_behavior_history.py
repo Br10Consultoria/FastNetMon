@@ -44,3 +44,12 @@ class Tests(unittest.TestCase):
             self.assertEqual(long.run(db,end=datetime(2026,12,4,12),dry_run=True),[(6,"warming",1,0),(24,"warming",1,0)])
         db.commit.assert_not_called()
         db.cursor.return_value.__enter__.return_value.execute.assert_not_called()
+
+    def test_oversized_snapshot_keeps_metadata_only(self):
+        from unittest.mock import MagicMock
+        cur=MagicMock()
+        h.write_snapshot(cur,datetime(2026,12,4,12),[],"a",5,12,row_count=h.MAX_ROWS+1)
+        calls=cur.execute.call_args_list
+        self.assertFalse(any("INSERT INTO orby_behavior_chunks" in c.args[0] for c in calls))
+        meta=next(c.args[1] for c in calls if "INSERT INTO orby_behavior_snapshots" in c.args[0])
+        self.assertEqual(meta[-2:],(h.MAX_ROWS+1,0))

@@ -759,6 +759,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
         except Exception:
             app.logger.exception("Análise comportamental indisponível")
             error="Histórico indisponível; verifique instalação e serviço."
+        if horizon in (6,24): return render_template("behavior_long.html",horizon=horizon,windows=long_windows,events=[],limited=False,error=error,timedelta=timedelta)
         return render_template("behavior.html",windows=windows,events=events[:100],limited=len(events)>100,error=error,timedelta=timedelta)
 
     @app.route("/varreduras-udp")

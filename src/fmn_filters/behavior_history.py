@@ -18,12 +18,15 @@ def compact(rows,proto,direction):
             groups[(proto,direction,r["network"],r["src_ip"],r["dst_ip"],int(r["dst_port"]),int(r["slice"]))]+=int(r["records"])
     return [list(k)+[v] for k,v in sorted(groups.items())]
 
-def write_snapshot(cur,end,rows,signature,tcp_min,udp_min):
+def write_snapshot(cur,end,rows,signature,tcp_min,udp_min,row_count=None):
+    row_count=len(rows) if row_count is None else row_count
+    if row_count>MAX_ROWS: rows=[]  # preserve hourly findings, mark oversized input without storing partial pairs
+    elif row_count!=len(rows): raise RuntimeError("Snapshot incompleto")
     # Metadata and chunks are in the same transaction as the hourly findings.
     cur.execute("DELETE FROM orby_behavior_chunks WHERE bucket_end=%s",(end,))
     for i in range(0,len(rows),CHUNK):
         cur.execute("INSERT INTO orby_behavior_chunks(bucket_end,chunk_no,payload) VALUES (%s,%s,%s)",(end,i//CHUNK,json.dumps(rows[i:i+CHUNK],ensure_ascii=False,separators=(",",":"))))
-    cur.execute("INSERT INTO orby_behavior_snapshots(bucket_end,policy_hash,tcp_min,udp_min,row_count,chunk_count) VALUES (%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE policy_hash=VALUES(policy_hash),tcp_min=VALUES(tcp_min),udp_min=VALUES(udp_min),row_count=VALUES(row_count),chunk_count=VALUES(chunk_count)",(end,signature,tcp_min,udp_min,len(rows),(len(rows)+CHUNK-1)//CHUNK))
+    cur.execute("INSERT INTO orby_behavior_snapshots(bucket_end,policy_hash,tcp_min,udp_min,row_count,chunk_count) VALUES (%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE policy_hash=VALUES(policy_hash),tcp_min=VALUES(tcp_min),udp_min=VALUES(udp_min),row_count=VALUES(row_count),chunk_count=VALUES(chunk_count)",(end,signature,tcp_min,udp_min,row_count,(len(rows)+CHUNK-1)//CHUNK))
     for table in ("orby_behavior_chunks","orby_behavior_snapshots"):
         cur.execute("DELETE FROM "+table+" WHERE bucket_end<%s",(end-timedelta(hours=72),))
 
@@ -73,7 +76,12 @@ def analyze(rows,hours,thresholds):
         for peer,s,records in entries:
             per_slice[s].add(peer);peer_records[peer]+=records
         peak=max(map(len,per_slice.values()))
+        hourly_peers=defaultdict(set);hourly_slices=defaultdict(set)
+        for peer,s,_ in entries:
+            hourly_peers[s//6].add(peer);hourly_slices[s//6].add(s)
+        hourly_min=(12 if proto=="tcp" else 20) if kind=="persistent" else 12
+        hourly_qualified=sum(len(p)>=hourly_min and len(hourly_slices[hour])>=3 for hour,p in hourly_peers.items())
         horizontal=thresholds[0] if proto=="tcp" else thresholds[1]
-        result.append(dict(protocol=proto,direction=direction,network=network,kind=kind,ip=ip,port=port,peers=len(peers),slices=len(slices),active_hours=active_hours,records=sum(peer_records.values()),peak_slice_peers=peak,horizontal_min=horizontal,low_volume=kind=="persistent" and peak<horizontal,horizon=hours,evidence=[dict(peer=p,records=r) for p,r in sorted(peer_records.items(),key=lambda x:(-x[1],x[0]))[:30]],truncated=len(peers)>30))
+        result.append(dict(protocol=proto,direction=direction,network=network,kind=kind,ip=ip,port=port,peers=len(peers),slices=len(slices),active_hours=active_hours,hourly_qualified=hourly_qualified,records=sum(peer_records.values()),peak_slice_peers=peak,horizontal_min=horizontal,low_volume=kind=="persistent" and peak<horizontal,horizon=hours,evidence=[dict(peer=p,records=r) for p,r in sorted(peer_records.items(),key=lambda x:(-x[1],x[0]))[:30]],truncated=len(peers)>30))
         if len(result)>MAX_SIGNALS: raise OverflowError("Limite de candidatos excedido")
     return sorted(result,key=lambda f:(f["protocol"],f["direction"],f["network"],f["kind"],f["ip"],f["port"]))

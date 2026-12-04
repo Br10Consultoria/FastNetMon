@@ -62,7 +62,7 @@ def run(db,cfg,profile,end=None,dry_run=False,tcp_policy=None,udp_policy=None):
     tcp_policy=tcp_policy or sp.load();udp_policy=udp_policy or up.load()
     # SMTP is audited separately; DNS/QUIC/NTP are not automatic UDP candidates.
     ports={"tcp":tuple(sorted((set(sw.RISK_PORTS)|set(tcp_policy["extra_ports"]))-{25})), "udp":tuple(udp_policy["ports"])}
-    counts={};signals=[];snapshot=[]
+    counts={};signals=[];snapshot=[];snapshot_count=0
     try:
         with db.cursor() as cur:
             for proto in ("tcp","udp"):
@@ -72,11 +72,15 @@ def run(db,cfg,profile,end=None,dry_run=False,tcp_policy=None,udp_policy=None):
                     if len(raw)>MAX_ROWS: raise RuntimeError("Limite de grupos excedido; nenhuma janela parcial será registrada")
                     counts[proto+":"+direction]=len(raw)
                     rows=list(sw.annotate((dict(zip(sw.FIELDS+("slice",),r)) for r in raw),nets,direction))
-                    if not dry_run: snapshot.extend(bh.compact(rows,proto,direction))
+                    if not dry_run:
+                        part=bh.compact(rows,proto,direction)
+                        snapshot_count+=len(part)
+                        if snapshot_count<=bh.MAX_ROWS: snapshot.extend(part)
+                        else: snapshot.clear()
                     signals.extend(analyze(rows,proto,direction,(tcp_policy if proto=="tcp" else udp_policy)["horizontal_min"]))
                     if len(signals)>MAX_SIGNALS: raise RuntimeError("Limite total de candidatos excedido; janela não registrada parcialmente")
             if not dry_run:
-                bh.write_snapshot(cur,end,snapshot,bh.fingerprint(cfg,nets,ports,tcp_policy["horizontal_min"],udp_policy["horizontal_min"]),tcp_policy["horizontal_min"],udp_policy["horizontal_min"])
+                bh.write_snapshot(cur,end,snapshot,bh.fingerprint(cfg,nets,ports,tcp_policy["horizontal_min"],udp_policy["horizontal_min"]),tcp_policy["horizontal_min"],udp_policy["horizontal_min"],row_count=snapshot_count)
                 cur.execute("DELETE FROM orby_behavior_findings WHERE bucket_end=%s",(end,))
                 for f in signals:
                     cur.execute("INSERT INTO orby_behavior_findings(bucket_end,protocol,direction,kind,network,ip,port,peers,slices,records,detail) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",(end,f["protocol"],f["direction"],f["kind"],f["network"],f["ip"],f["port"],f["peers"],f["slices"],f["records"],json.dumps(f,ensure_ascii=False)))
