@@ -495,6 +495,8 @@ def check_scan_windows(db,now,run=_systemctl):
         unit="orbymon-"+("scan" if proto=="tcp" else "udp")+"-watch.timer"
         props=parse_show(run(["show",unit,"--property=LoadState,ActiveState"]) or "")
         if props.get("LoadState")=="not-found": continue
+        if not props.get("ActiveState"):
+            out.append(item("scan:"+proto,label,UNKNOWN,"estado do timer indisponível","Verifique "+unit));continue
         if props.get("ActiveState")!="active":
             out.append(item("scan:"+proto,label,CRIT,"timer não ativo","Verifique "+unit));continue
         try:
