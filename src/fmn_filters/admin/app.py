@@ -393,7 +393,13 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                           "ORBYMON_NOTIFY_REMINDER_MIN": reminder, "ORBYMON_NOTIFY_CLOSE_AFTER_MIN": close,
                           "ORBYMON_GRAFANA_URL": grafana, "ORBYMON_TZ": current.get("ORBYMON_TZ", "America/Bahia"),
                           "ORBYMON_SITE_NAME": f.get("site", "").strip()[:60]}
-                config.save_telegram(values)
+                scan_reminder=int(f.get("scan_reminder","60"))
+                if not 30<=scan_reminder<=1440: raise ValueError("Intervalo de scans entre 30 e 1440 minutos")
+                values.update(ORBYMON_NOTIFY_SCAN_TCP="1" if f.get("scan_tcp")=="1" else "0",
+                              ORBYMON_NOTIFY_SCAN_UDP="1" if f.get("scan_udp")=="1" else "0",
+                              ORBYMON_NOTIFY_SCAN_AUDIT="1" if f.get("scan_audit")=="1" else "0",
+                              ORBYMON_NOTIFY_SCAN_REMINDER_MIN=str(scan_reminder))
+                config.save_telegram({**current,**values})
                 shown = dict(values, TELEGRAM_BOT_TOKEN="(alterado)" if f.get("token", "").strip() else "(mantido)")
                 return shown
             safe("telegram_alterado", apply, "Telegram salvo. Vale a partir da próxima verificação (30 s).")
@@ -849,27 +855,30 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
         from ..scan_watch import KINDS
         result,error,rows,limited,selected=None,None,[],False,None
         coverage=None
+        protocol="tcp"
         hours=24
         try:
             hours=int(request.args.get("hours","24"))
+            protocol=(request.form if request.method=="POST" else request.args).get("protocol","tcp")
+            ic.tables(protocol)
             if request.method=="POST":
                 selected=ic.key(request.form)
                 state,msg=ic.note(request.form)
-                ic.add_note(store._q,selected,state,msg,g.user["username"])
-                audit("validacao_investigacao","%s %s %s %s: %s"%(*selected,state))
-                return redirect(url_for("investigation_center",ip=selected[0],direction=selected[1],kind=selected[2],target=selected[3]))
-            rows,limited=ic.list_cases(store._q,hours)
+                ic.add_note(store._q,selected,state,msg,g.user["username"],protocol)
+                audit("validacao_investigacao",protocol+" "+"%s %s %s %s: %s"%(*selected,state))
+                return redirect(url_for("investigation_center",ip=selected[0],direction=selected[1],kind=selected[2],target=selected[3],protocol=protocol))
+            rows,limited=ic.list_cases(store._q,hours,protocol)
             from ..scan_coverage import coverage as get_coverage
-            coverage=get_coverage(store._q,hours)
+            coverage=get_coverage(store._q,hours) if protocol=="tcp" else None
             if request.args.get("ip"):
                 selected=ic.key(request.args)
-                result=ic.detail(store._q,selected)
+                result=ic.detail(store._q,selected,protocol)
         except ValueError as exc:
             error=str(exc)
         except Exception:
             app.logger.exception("Central de investigação indisponível")
             error="Central indisponível; confira instalação das tabelas e log do painel."
-        return render_template("investigation_center.html",rows=rows,limited=limited,selected=selected,result=result,error=error,hours=hours,kinds=KINDS,states=ic.STATES,coverage=coverage,timedelta=timedelta)
+        return render_template("investigation_center.html",rows=rows,limited=limited,selected=selected,result=result,error=error,hours=hours,kinds=KINDS,states=ic.STATES,coverage=coverage,timedelta=timedelta,protocol=protocol)
 
     @app.route("/trafego-portas", methods=["GET", "POST"])
     def ports_investigation():

@@ -23,7 +23,9 @@ if [[ ! -e "$RULES" ]]; then
     printf '%s\n' '{"horizontal_min":5,"vertical_min":8,"extra_ports":[],"known":[]}' | install -o orbymon-admin -g orbymon -m 0640 /dev/stdin "$RULES"
 fi
 mariadb orbymon < "$BASE/sql/investigation_cases.sql"
+mariadb orbymon < "$BASE/sql/security_operations.sql"
 mariadb -e "GRANT SELECT, INSERT ON orbymon.orby_investigation_notes TO 'orbymon_admin'@'127.0.0.1'"
+mariadb -e "GRANT SELECT, INSERT ON orbymon.orby_udp_investigation_notes TO 'orbymon_admin'@'127.0.0.1'"
 systemctl restart orbymon-admin.service
 systemctl is-active orbymon-admin.service
 echo "Somente investigação; nenhuma alteração em mitigação, roteador ou coleta."

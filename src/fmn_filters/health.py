@@ -486,6 +486,38 @@ def _guard(key, label, fn):
         return [item(key, label, UNKNOWN, "verificação falhou", "%s: %s" % (type(exc).__name__, str(exc)[:200]))]
 
 
+def check_scan_windows(db,now,run=_systemctl):
+    from .scan_watch import closed_end as tcp_end
+    from .udp_watch import closed_end as udp_end
+    out=[]
+    for proto,table,end_fn in (("tcp","orby_scan_windows",tcp_end),("udp","orby_udp_windows",udp_end)):
+        label="Detector "+proto.upper()+" — janelas"
+        unit="orbymon-"+("scan" if proto=="tcp" else "udp")+"-watch.timer"
+        props=parse_show(run(["show",unit,"--property=LoadState,ActiveState"]) or "")
+        if props.get("LoadState")=="not-found": continue
+        if props.get("ActiveState")!="active":
+            out.append(item("scan:"+proto,label,CRIT,"timer não ativo","Verifique "+unit));continue
+        try:
+            # Allow 2 min for the service to finish; compare actual closed windows in UTC.
+            end=end_fn((now-timedelta(minutes=2)).replace(tzinfo=timezone.utc))
+            with db.cursor() as cur:
+                cur.execute("SELECT MIN(bucket_end),MAX(bucket_end) FROM "+table)
+                first,last=cur.fetchone()
+                if not first:
+                    out.append(item("scan:"+proto,label,WARN,"nenhuma janela registrada","Aguarde a primeira execução ou confira logs"));continue
+                start=max(first,end-timedelta(minutes=50))
+                cur.execute("SELECT bucket_end FROM "+table+" WHERE bucket_end>=%s AND bucket_end<=%s",(start,end))
+                observed={r[0] for r in cur.fetchall()}
+            expected={start+timedelta(minutes=10*i) for i in range(6) if start+timedelta(minutes=10*i)<=end}
+            missing=expected-observed
+            lag=max(0,(end-last).total_seconds())
+            status=CRIT if lag>=1200 or len(missing)>=3 else WARN if missing or lag>=600 else OK
+            out.append(item("scan:"+proto,label,status,"%d/%d janelas recentes"%(len(expected)-len(missing),len(expected)),"Última UTC: "+str(last)+("; ausentes: "+", ".join(t.strftime("%H:%M") for t in sorted(missing)) if missing else "")))
+        except Exception as exc:
+            out.append(item("scan:"+proto,label,WARN,"consulta indisponível",type(exc).__name__))
+    return out
+
+
 def collect(db, cfg, flow_root, now, telegram_on=False, run=_systemctl, now_ts=None, disks=DISK_PATHS,
             backup_dir=BACKUP_DIR):
     items = _guard("nfcapd", "Coleta NetStream (nfcapd)", lambda: check_nfcapd(Path(flow_root) / cfg["source"], now_ts))
@@ -498,6 +530,8 @@ def collect(db, cfg, flow_root, now, telegram_on=False, run=_systemctl, now_ts=N
     items += _guard("backup", "Backup diário", lambda: check_backup(backup_dir))
     items += _guard("services", "Serviços", lambda: check_failed_units(run))
     items += _guard("runtime", "Tempo de execução", lambda: check_runtimes(run=run))
+    if cfg.get("source")=="huawei":
+        items += _guard("scan_windows", "Janelas TCP/UDP", lambda: check_scan_windows(db,now,run))
     items += _guard("clickhouse", "ClickHouse (fluxos)", lambda: check_clickhouse(now_ts=now_ts))
     return items
 

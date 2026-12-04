@@ -20,19 +20,27 @@ def note(form):
     if state not in STATES or not 5<=len(msg)<=2000: raise ValueError("Informe situação e justificativa (5 a 2000 caracteres)")
     return state,msg
 
-def list_cases(q,hours):
+def tables(protocol):
+    if protocol=="tcp": return "orby_scan_findings","orby_investigation_notes"
+    if protocol=="udp": return "orby_udp_findings","orby_udp_investigation_notes"
+    raise ValueError("Protocolo inválido")
+
+def list_cases(q,hours,protocol="tcp"):
+    findings,notes=tables(protocol)
     if hours not in (1,6,24): raise ValueError("Período inválido")
     sql=("SELECT f.src_ip,f.direction,f.kind,f.target_key,COUNT(*),MIN(f.bucket_end),MAX(f.bucket_end),SUM(f.records),MAX(f.destinations),"
          "(SELECT n.status FROM orby_investigation_notes n WHERE n.src_ip=f.src_ip AND n.direction=f.direction AND n.kind=f.kind AND n.target_key=f.target_key ORDER BY n.id DESC LIMIT 1), "
          "(SELECT n.created_at FROM orby_investigation_notes n WHERE n.src_ip=f.src_ip AND n.direction=f.direction AND n.kind=f.kind AND n.target_key=f.target_key ORDER BY n.id DESC LIMIT 1) "
          "FROM orby_scan_findings f WHERE f.bucket_end>=UTC_TIMESTAMP()-INTERVAL %s HOUR GROUP BY f.src_ip,f.direction,f.kind,f.target_key ORDER BY MAX(f.bucket_end) DESC LIMIT 201")
+    sql=sql.replace("orby_scan_findings",findings).replace("orby_investigation_notes",notes)
     rows=q(sql,(hours,))
     return [(*r[:-2], (r[-2] + ":new" if r[-2] and r[-1] and r[6]>r[-1] else r[-2])) for r in rows[:200]],len(rows)>200
 
-def detail(q,k):
+def detail(q,k,protocol="tcp"):
+    findings,notes_table=tables(protocol)
     w="src_ip=%s AND direction=%s AND kind=%s AND target_key=%s"
-    raw=q("SELECT bucket_end,destinations,ports,records,detail FROM orby_scan_findings WHERE "+w+" AND bucket_end>=UTC_TIMESTAMP()-INTERVAL 30 DAY ORDER BY bucket_end DESC LIMIT 201",k)
-    notes=q("SELECT created_at,status,note,actor FROM orby_investigation_notes WHERE "+w+" ORDER BY id DESC LIMIT 100",k)
+    raw=q("SELECT bucket_end,destinations,ports,records,detail FROM "+findings+" WHERE "+w+" AND bucket_end>=UTC_TIMESTAMP()-INTERVAL 30 DAY ORDER BY bucket_end DESC LIMIT 201",k)
+    notes=q("SELECT created_at,status,note,actor FROM "+notes_table+" WHERE "+w+" ORDER BY id DESC LIMIT 100",k)
     events=[]
     for t,d,p,r,detail in raw[:200]:
         data=json.loads(detail) if isinstance(detail,str) else detail
@@ -52,7 +60,9 @@ def detail(q,k):
     except Exception: rep_error=True
     return dict(events=events,notes=notes,reputation=found,rep_error=rep_error,truncated=len(raw)>200)
 
-def add_note(q,k,state,msg,actor):
-    if not q("SELECT 1 FROM orby_scan_findings WHERE src_ip=%s AND direction=%s AND kind=%s AND target_key=%s LIMIT 1",k):
+def add_note(q,k,state,msg,actor,protocol="tcp"):
+    findings,notes=tables(protocol)
+    if protocol=="udp" and k[2] not in ("horizontal","vertical"): raise ValueError("Tipo UDP inválido")
+    if not q("SELECT 1 FROM "+findings+" WHERE src_ip=%s AND direction=%s AND kind=%s AND target_key=%s LIMIT 1",k):
         raise ValueError("Ocorrência não encontrada na retenção")
-    q("INSERT INTO orby_investigation_notes(src_ip,direction,kind,target_key,status,note,actor) VALUES (%s,%s,%s,%s,%s,%s,%s)",k+(state,msg,actor),fetch=False)
+    q("INSERT INTO "+notes+"(src_ip,direction,kind,target_key,status,note,actor,created_at) VALUES (%s,%s,%s,%s,%s,%s,%s,UTC_TIMESTAMP())",k+(state,msg,actor),fetch=False)

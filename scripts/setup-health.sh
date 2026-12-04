@@ -12,7 +12,7 @@ DB_USER=$(sed -n 's/^ORBYMON_DB_USER=//p' /etc/orbymon/pipeline.env | tr -d '"'"
 for host in $(mariadb -NBe "SELECT Host FROM mysql.user WHERE User='$DB_USER'"); do
   mariadb -e "GRANT SELECT, INSERT, UPDATE, DELETE ON orbymon.orby_health TO '$DB_USER'@'$host'"
   # leituras usadas nas verificacoes (sem escrita)
-  for table in orby_filter_rules orby_filter_rule_state orby_bidir_checks orby_flow_ingested_files; do
+  for table in orby_filter_rules orby_filter_rule_state orby_bidir_checks orby_flow_ingested_files orby_scan_windows orby_udp_windows; do
     mariadb -e "GRANT SELECT ON orbymon.$table TO '$DB_USER'@'$host'" 2>/dev/null || true
   done
   echo "permissoes concedidas a $DB_USER@$host"

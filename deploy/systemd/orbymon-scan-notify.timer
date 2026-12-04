@@ -1,0 +1,9 @@
+[Unit]
+Description=OrbyFlow - avisos passivos agrupados
+[Timer]
+OnCalendar=*-*-* *:02/5:20
+AccuracySec=10s
+Persistent=true
+Unit=orbymon-scan-notify.service
+[Install]
+WantedBy=timers.target

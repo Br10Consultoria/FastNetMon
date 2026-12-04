@@ -15,6 +15,13 @@
     <label>URL do Grafana (links nos alertas) <input name="grafana_url" value="{{ t.get('ORBYMON_GRAFANA_URL', '') }}" placeholder="https://orbyflow.exemplo:3000"></label>
     <label>Nome do site nos alertas <input name="site" value="{{ t.get('ORBYMON_SITE_NAME', '') }}" maxlength="60"></label>
   </div>
+  <h2>Investigação passiva — avisos adicionais</h2>
+  <p class="muted">Opt-in. Enviados aos mesmos chats do bot, somente se habilitados. Dados amostrados e suspeitas, nunca confirmação de abuso.</p>
+  <label><input type="checkbox" name="scan_tcp" value="1" {{'checked' if t.get('ORBYMON_NOTIFY_SCAN_TCP')=='1'}}> Possíveis scans TCP</label>
+  <label><input type="checkbox" name="scan_udp" value="1" {{'checked' if t.get('ORBYMON_NOTIFY_SCAN_UDP')=='1'}}> Possíveis scans UDP</label>
+  <label><input type="checkbox" name="scan_audit" value="1" {{'checked' if t.get('ORBYMON_NOTIFY_SCAN_AUDIT')=='1'}}> SMTP TCP/25 e auditoria de firewall</label>
+  <label>Intervalo mínimo por IP / tipo / alvo / chat (min)<input type="number" min="30" max="1440" name="scan_reminder" value="{{t.get('ORBYMON_NOTIFY_SCAN_REMINDER_MIN','60')}}"></label>
+  <p class="muted">Resumo das últimas 60 min, avisos somente com ocorrência nova nas últimas 20 min. Até 5 mensagens por rodada (somando chats). Não silencia a coleta. Sem envio retroativo de histórico antigo.</p>
   <button>Salvar</button>
 </form>
 <section class="card inline">
