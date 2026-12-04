@@ -23,7 +23,8 @@ def schema(db):
         """CREATE TABLE IF NOT EXISTS %s.%s (
 file_id String,row_no UInt64,private_ip String,private_port UInt16,public_ip String,public_port UInt16,remote_ip String,remote_port UInt16,translated_dst String,translated_dst_port UInt16,protocol UInt8,first_ms UInt64,last_ms UInt64,exporter String,export_sysid UInt32,input_if UInt32,output_if UInt32,packets UInt64,bytes UInt64,tcp_flags String,
 INDEX ix_private private_ip TYPE bloom_filter(0.01) GRANULARITY 4,
-INDEX ix_remote remote_ip TYPE bloom_filter(0.01) GRANULARITY 4
+INDEX ix_remote remote_ip TYPE bloom_filter(0.01) GRANULARITY 4,
+INDEX ix_file_id file_id TYPE bloom_filter(0.01) GRANULARITY 1
 ) ENGINE=ReplacingMergeTree
 PARTITION BY toDate(toDateTime(intDiv(last_ms,1000),'UTC'))
 ORDER BY (public_ip,public_port,protocol,last_ms,file_id,row_no)
@@ -153,7 +154,7 @@ def import_file(path,client=None,dry_run=True):
             flush()
             if not dry_run:
                 # FINAL deduplicates identical file_id/row_no retries before publishing.
-                check=client.query("SELECT count() AS n FROM "+TABLE+" FINAL WHERE file_id={fid:String}",{"fid":fid},settings={"max_execution_time":30,"max_threads":2})
+                check=client.query("SELECT count() AS n FROM "+TABLE+" FINAL WHERE file_id={fid:String}",{"fid":fid},settings={"max_execution_time":30,"max_threads":2,"use_skip_indexes_if_final":1})
                 if len(check)!=1 or int(check[0]["n"])!=stats["accepted"]: raise RuntimeError("Contagem divergente; arquivo não publicado")
                 client.insert(FILES,("file_id","file_name","file_size","mtime_ns","records","accepted","completed_at"),[(fid,path.name,before.st_size,before.st_mtime_ns,stats["total"],stats["accepted"],datetime.now(timezone.utc))])
         finally:

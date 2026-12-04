@@ -1,5 +1,5 @@
 """Permanent passive MikroTik NAT ingestion, durable cursor and fail-closed backlog."""
-import argparse,fcntl,json,os,stat,tempfile,time
+import argparse,fcntl,json,os,shutil,stat,tempfile,time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from . import mikrotik_nat as nat,mikrotik_nat_batch as batch,mikrotik_nat_continuous as trial,mikrotik_nat_setup as setup
@@ -76,7 +76,7 @@ def run():
             floor=min(now-OVERLAP,pending[0][0] if pending else now)
             state=dict(version=1,from_ts=max(state["from_ts"],floor),last_scan=now,pending=current)
             atomic(CURSOR,state,0o600)
-            report=dict(files=count,records=records,accepted=accepted,pending=len(pending),oldest_age_seconds=lag,disk_free_gib=round(batch.shutil.disk_usage("/").free/1024**3,2))
+            report=dict(files=count,records=records,accepted=accepted,pending=len(pending),oldest_age_seconds=lag,disk_free_gib=round(shutil.disk_usage("/").free/1024**3,2))
             status("running",**report)
             if now-last_report>=60:
                 print(json.dumps(dict(report,storage=batch.storage(reader)),ensure_ascii=False),flush=True);last_report=now

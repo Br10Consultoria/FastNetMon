@@ -12,6 +12,8 @@ class Tests(unittest.TestCase):
             self.assertTrue(user.findtext("grants/query").endswith("ON orbyflow_nat.*"))
             self.assertNotIn("a"*48,E.tostring(user,encoding="unicode"))
         self.assertIsNone(x.find("users/default"))
+        self.assertIn("ALTER ADD INDEX ON orbyflow_nat.mikrotik_nat_observed",x.findtext("users/orbyflow_nat_admin/grants/query[2]"))
+        self.assertNotIn("ALTER ADD INDEX",n.xml_text(env,with_index=False))
     def test_isolation_requires_denial(self):
         c=MagicMock()
         c.query.side_effect=ClickHouseError("ClickHouse 500: Code: 497. ACCESS_DENIED")

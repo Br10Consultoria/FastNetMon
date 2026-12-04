@@ -36,11 +36,12 @@ def account_env(role):
     if e.get("ORBYMON_CH_USER")!=user or e.get("ORBYMON_CH_DATABASE")!=DB or e.get("ORBYMON_CH_URL")!="http://127.0.0.1:8123" or not re.fullmatch("[0-9a-f]{48}",e.get("ORBYMON_CH_PASSWORD","")): raise RuntimeError("Credencial NAT inesperada")
     return e
 
-def xml_text(envs):
+def xml_text(envs,with_index=True):
     parts=["<clickhouse><profiles><orbyflow_nat_pilot><max_threads>2</max_threads><max_memory_usage>1500000000</max_memory_usage><max_execution_time>45</max_execution_time></orbyflow_nat_pilot></profiles><users>"]
     for role,(user,grant) in ACCOUNTS.items():
         h=hashlib.sha256(envs[role]["ORBYMON_CH_PASSWORD"].encode()).hexdigest()
-        parts.append("<"+user+"><password_sha256_hex>"+h+"</password_sha256_hex><networks><ip>127.0.0.1</ip></networks><profile>orbyflow_nat_pilot</profile><quota>default</quota><grants><query>"+grant+"</query></grants></"+user+">")
+        extra="<query>GRANT ALTER ADD INDEX ON orbyflow_nat.mikrotik_nat_observed</query>" if role=="admin" and with_index else ""
+        parts.append("<"+user+"><password_sha256_hex>"+h+"</password_sha256_hex><networks><ip>127.0.0.1</ip></networks><profile>orbyflow_nat_pilot</profile><quota>default</quota><grants><query>"+grant+"</query>"+extra+"</grants></"+user+">")
     return "\n".join(parts+["</users></clickhouse>",""])
 
 def client(env,bootstrap=False):
@@ -75,7 +76,19 @@ def run():
     expected=xml_text(envs)
     if XML.exists():
         st=XML.lstat()
-        if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or stat.S_IMODE(st.st_mode)!=0o640 or XML.read_text()!=expected: raise RuntimeError("Config NAT existente diverge; não substituída")
+        if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or stat.S_IMODE(st.st_mode)!=0o640: raise RuntimeError("Config NAT existente insegura")
+        current=XML.read_text()
+        if current!=expected:
+            if current!=xml_text(envs,with_index=False): raise RuntimeError("Config NAT existente diverge; não substituída")
+            backup=XML.with_suffix(".xml.pre-index.bak")
+            if not backup.exists(): atomic_new(backup,current,0o600)
+            fd,tmp=tempfile.mkstemp(prefix=".nat-index-",dir=XML.parent)
+            try:
+                with os.fdopen(fd,"w") as f:
+                    os.fchmod(f.fileno(),0o640);os.fchown(f.fileno(),0,grp.getgrnam("clickhouse").gr_gid)
+                    f.write(expected);f.flush();os.fsync(f.fileno())
+                os.replace(tmp,XML)
+            finally: Path(tmp).unlink(missing_ok=True)
     else: atomic_new(XML,expected,0o640,grp.getgrnam("clickhouse").gr_gid)
     admin=client(envs["admin"],bootstrap=True)
     for i in range(30):
@@ -85,6 +98,13 @@ def run():
             time.sleep(1)
     admin.execute("CREATE DATABASE IF NOT EXISTS "+DB)
     for sql in schema(DB): admin.execute(sql)
+    for i in range(30):
+        try:
+            admin.execute("ALTER TABLE "+DB+"."+TABLE+" ADD INDEX IF NOT EXISTS ix_file_id file_id TYPE bloom_filter(0.01) GRANULARITY 1")
+            break
+        except ClickHouseError as exc:
+            if i==29 or ("ACCESS_DENIED" not in str(exc) and "Code: 497" not in str(exc)): raise
+            time.sleep(1)
     verify_shared()
     for role in ("writer","reader"):
         c=client(envs[role]);c.query("SELECT count() FROM "+TABLE+" WHERE 0")
