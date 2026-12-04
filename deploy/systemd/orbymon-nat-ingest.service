@@ -1,0 +1,25 @@
+[Unit]
+Description=OrbyFlow - importador NAT MikroTik contínuo passivo
+After=network-online.target clickhouse-server.service
+Wants=network-online.target
+Conflicts=orbymon-nat-pilot.service orbymon-ip-mikrotik.service
+[Service]
+Type=simple
+WorkingDirectory=/opt/orbymon
+Environment=PYTHONPATH=/opt/orbymon/src
+ExecStart=/opt/orbymon/.venv/bin/python -m fmn_filters.mikrotik_nat_daemon
+Restart=no
+KillMode=control-group
+TimeoutStopSec=20s
+Nice=10
+CPUQuota=400%
+MemoryMax=768M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/run/lock /var/lib/orbymon/nat-ingest-state
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077
+[Install]
+WantedBy=multi-user.target

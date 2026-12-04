@@ -585,6 +585,28 @@ def mitigation_intentionally_idle(run=_systemctl, path=None):
         return False
 
 
+def check_mikrotik_nat(run=_systemctl,now_ts=None,path=None):
+    import json
+    label="CGNAT MikroTik: importação NAT"
+    unit="orbymon-nat-ingest.service"
+    props=parse_show(run(["show",unit,"--property=LoadState,ActiveState,UnitFileState"]) or "")
+    if not props or props.get("LoadState")=="not-found":
+        return item("mikrotik_nat",label,UNKNOWN,"Não instalado")
+    if props.get("ActiveState")!="active":
+        disabled=props.get("UnitFileState")=="disabled" and props.get("ActiveState")=="inactive"
+        return item("mikrotik_nat",label,UNKNOWN if disabled else CRIT,"Não habilitado" if disabled else "Serviço não ativo",unit)
+    try:
+        v=json.loads(Path(path or "/var/lib/orbymon/nat-ingest-state/status.json").read_text())
+        age=(now_ts if now_ts is not None else time.time())-float(v["updated_at"])
+        lag=float(v["oldest_age_seconds"])
+        if v["state"]!="running" or age< -5 or age>=300 or lag>=600: st=CRIT
+        elif age>=180 or lag>=180: st=WARN
+        else: st=OK
+        return item("mikrotik_nat",label,st,"%s pendentes; idade %s"%(int(v["pending"]),fmt_age(lag)),"Último estado há "+fmt_age(age))
+    except Exception:
+        return item("mikrotik_nat",label,WARN,"Estado indisponível",unit)
+
+
 def collect(db, cfg, flow_root, now, telegram_on=False, run=_systemctl, now_ts=None, disks=DISK_PATHS,
             backup_dir=BACKUP_DIR, cgnat_vendor=None):
     items = _guard("nfcapd", "Coleta NetStream (nfcapd)", lambda: check_nfcapd(Path(flow_root) / cfg["source"], now_ts))
@@ -602,6 +624,8 @@ def collect(db, cfg, flow_root, now, telegram_on=False, run=_systemctl, now_ts=N
     if cfg.get("source")=="huawei":
         items += _guard("scan_windows", "Janelas TCP/UDP", lambda: check_scan_windows(db,now,run))
         items += _guard("behavior_windows", "Janelas comportamentais", lambda: check_behavior(db,now,run))
+    if vendor=="mikrotik":
+        items += _guard("mikrotik_nat", "CGNAT MikroTik: importação NAT", lambda: check_mikrotik_nat(run,now_ts))
     items += _guard("clickhouse", "ClickHouse (fluxos)", lambda: check_clickhouse(now_ts=now_ts))
     return items
 
