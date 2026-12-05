@@ -99,6 +99,41 @@ def init(anchor,reader,now=None,recover=False):
     atomic(CURSOR,state,0o600)
     print("Cursor inicializado a partir de arquivo concluído:",anchor,flush=True)
 
+def recent_state(old,completed,folder,now):
+    # Explicit test-mode cutover. Retain a short recent overlap, never reset NAT tables.
+    cutoff=max(float(old["from_ts"]),now-180)
+    pending,large,changed,latest=trial.queue(folder,completed,cutoff,now)
+    if large or changed or not latest or now-latest>150 or not pending:
+        raise RuntimeError("Retomada recente exige arquivo novo fechado, válido e recente")
+    skipped=[]
+    for p in Path(folder).glob("nfcapd.20*"):
+        if p.is_symlink() or not p.is_file(): continue
+        try: st=p.stat();file_slot(p.name)
+        except (FileNotFoundError,ValueError): continue
+        if old["from_ts"]<=st.st_mtime<cutoff and p.name not in completed:
+            skipped.append(p.name)
+    abandoned=sorted(name for name,fid in old["pending"].items()
+                     if completed.get(name)!=fid and name not in {p.name for _,p in pending})
+    gap=dict(previous_from_ts=old["from_ts"],previous_last_scan=old["last_scan"],
+             resume_from_ts=cutoff,recorded_at=now,raw_unimported_count=len(skipped),
+             raw_first=min(skipped) if skipped else None,raw_last=max(skipped) if skipped else None,
+             abandoned_pending=abandoned,notice="Contagem de arquivos brutos ainda presentes, não garantia de cobertura")
+    state=dict(version=1,from_ts=cutoff,last_scan=now,pending=reconcile({"pending":{}},pending,completed),
+               test_cutover=gap)
+    return state,gap
+
+def resume_recent(reader):
+    trial.guard()
+    old=read_cursor()
+    now=time.time()
+    state,gap=recent_state(old,trial.load_completed(reader),batch.ROOT,now)
+    backup=STATE/("cursor.before-test-cutover.%d.json"%time.time_ns())
+    atomic(backup,old,0o600)
+    atomic(CURSOR,state,0o600)
+    status("prepared",test_cutover=gap)
+    print("CURSOR ANTERIOR PRESERVADO:",backup,flush=True)
+    print("LACUNA DE TESTE REGISTRADA:",json.dumps(gap,ensure_ascii=False),flush=True)
+
 def status(state,**kw):
     atomic(STATUS,dict(state=state,updated_at=time.time(),**kw),0o644)
 
@@ -155,6 +190,7 @@ def main():
     group=p.add_mutually_exclusive_group()
     group.add_argument("--init-from",help="Nome de arquivo já concluído (somente primeira ativação)")
     group.add_argument("--recover-from",help="Recuperar intervalo de até 24h a partir de arquivo concluído, sem ignorar lacunas")
+    group.add_argument("--resume-recent-accept-gap",action="store_true",help="Somente homologação: preservar cursor anterior e iniciar dos arquivos recentes, aceitando lacuna registrada")
     a=p.parse_args()
     if os.geteuid()!=0: raise RuntimeError("Execute como root")
     STATE.mkdir(mode=0o755,parents=True,exist_ok=True)
@@ -165,8 +201,10 @@ def main():
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if a.init_from or a.recover_from:
             init(a.init_from or a.recover_from,setup.client(setup.account_env("reader")),recover=bool(a.recover_from));return
+        if a.resume_recent_accept_gap:
+            resume_recent(setup.client(setup.account_env("reader")));return
         try: run()
-        except Exception:
-            status("failed")
+        except Exception as exc:
+            status("failed",error_type=type(exc).__name__)
             raise
 if __name__=="__main__": main()

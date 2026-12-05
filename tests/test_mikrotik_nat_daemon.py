@@ -36,3 +36,17 @@ class Tests(unittest.TestCase):
     def test_recovery_rotation_names(self):
         for name in ("nfcapd.20261204143615","nfcapd.202612041436","nfcapd.20261204149900"):
             with self.assertRaises(ValueError): d.file_slot(name)
+    def test_recent_cutover_records_gap_and_keeps_new_files(self):
+        import os,time
+        now=time.time()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            names=["nfcapd.20261204202700","nfcapd.20261204210900","nfcapd.20261204210930"]
+            for name,age in zip(names,(2600,120,90)):
+                p=root/name;p.write_bytes(b"x");os.utime(p,(now-age,now-age))
+            old=dict(version=1,from_ts=now-2800,last_scan=now-2600,pending={names[0]:n.identity(root/names[0],(root/names[0]).stat())})
+            state,gap=d.recent_state(old,{},root,now)
+            self.assertEqual(set(state["pending"]),set(names[1:]))
+            self.assertEqual(gap["raw_unimported_count"],1)
+            self.assertEqual(gap["abandoned_pending"],[names[0]])
+            self.assertEqual(old["pending"].keys(),{names[0]})

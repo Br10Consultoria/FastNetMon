@@ -1,5 +1,5 @@
 """Manual bounded parallel NAT pilot, no timers or automatic backlog replay."""
-import argparse,fcntl,json,os,re,shutil,signal,subprocess,sys,time
+import argparse,fcntl,json,os,re,shutil,signal,subprocess,sys,time,tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from . import mikrotik_nat as nat
@@ -33,28 +33,43 @@ def choose(folder,completed,now):
 def run_one(path,env):
     started=time.monotonic()
     cmd=[sys.executable,"-m","fmn_filters.mikrotik_nat","import",str(path),"--commit"]
-    proc=subprocess.Popen(cmd,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
-    try:
-        code=proc.wait(timeout=240)
-    except subprocess.TimeoutExpired:
-        os.killpg(proc.pid,signal.SIGKILL);proc.wait()
-        code=124
-    finally:
-        if proc.poll() is None:
+    # Keep diagnostics in temporary files, not an unbounded PIPE or shared log.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        proc=subprocess.Popen(cmd,env=env,stdout=out,stderr=err,start_new_session=True)
+        try:
+            code=proc.wait(timeout=240)
+        except subprocess.TimeoutExpired:
             os.killpg(proc.pid,signal.SIGKILL);proc.wait()
-    return dict(file=path.name,exit_code=code,seconds=round(time.monotonic()-started,2))
+            code=124
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid,signal.SIGKILL);proc.wait()
+        def tail(f):
+            f.seek(0,os.SEEK_END);f.seek(max(0,f.tell()-4096))
+            value=f.read().decode("utf-8","replace")
+            for k in ("ORBYMON_CH_PASSWORD","ORBYMON_DB_PASSWORD"):
+                if env.get(k): value=value.replace(env[k],"[redacted]")
+            return value.strip()
+        result=dict(file=path.name,exit_code=code,seconds=round(time.monotonic()-started,2))
+        if code:
+            result["stderr_tail"]=tail(err)
+            result["stdout_tail"]=tail(out)
+        else:
+            # Importer prints aggregate counters only, never subscriber tuples.
+            result["summary"]=tail(out)
+        return result
 
 def disk_guard():
     if shutil.disk_usage("/").free<RESERVE: raise RuntimeError("Reserva mínima de 100 GiB livres atingida; piloto interrompido")
 
 def storage(client):
     try:
-        rows=client.query("SELECT table,sum(rows) AS physical_rows,sum(bytes_on_disk) AS bytes_on_disk,count() AS parts FROM system.parts WHERE active AND database='orbyflow_nat' AND table IN ('mikrotik_nat_observed','mikrotik_nat_files') GROUP BY table")
+        rows=client.query("SELECT table,sum(rows) AS physical_rows,sum(bytes_on_disk) AS bytes_on_disk,count() AS parts FROM system.parts WHERE active AND database='orbyflow_nat' AND table IN ('mikrotik_nat_observed','mikrotik_nat_files','mikrotik_security_files_v1') GROUP BY table")
         if rows: return rows
     except Exception:
         pass
     try:
-        rows=client.query("SELECT name AS table,total_rows AS physical_rows,total_bytes AS bytes_on_disk FROM system.tables WHERE database=\'orbyflow_nat\' AND name IN (\'mikrotik_nat_observed\',\'mikrotik_nat_files\')")
+        rows=client.query("SELECT name AS table,total_rows AS physical_rows,total_bytes AS bytes_on_disk FROM system.tables WHERE database=\'orbyflow_nat\' AND name IN (\'mikrotik_nat_observed\',\'mikrotik_nat_files\',\'mikrotik_security_files_v1\')")
         return rows or None
     except Exception:
         return None

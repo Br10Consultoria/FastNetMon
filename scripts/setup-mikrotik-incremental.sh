@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $EUID -eq 0 ]]
+[[ $EUID -eq 0 ]] || { echo "Execute como root"; exit 1; }
 cd /opt/orbymon
-systemctl is-active --quiet orbymon-nat-ingest.service
 if systemctl is-active --quiet orbymon-nat-security.timer || systemctl is-active --quiet orbymon-nat-security.service; then
     echo "Desabilite o timer de segurança antes da migração"; exit 1
 fi
@@ -22,4 +21,4 @@ print("Tabela incremental pronta e isolada")
 PY
 install -o root -g root -m 0644 /dev/null /etc/orbymon/nat-incremental.enabled
 systemctl restart orbymon-admin.service
-echo "Ativado para novos arquivos; importador não reiniciado. Aguarde cobertura de 20 novos resumos."
+echo "Ativado para novos arquivos; importador não reiniciado. Se parado, prepare a retomada antes de iniciar."

@@ -31,3 +31,12 @@ class Tests(unittest.TestCase):
     def test_storage_failure_explicit(self):
         c=MagicMock();c.query.side_effect=RuntimeError()
         self.assertIsNone(b.storage(c))
+    def test_worker_reports_error_tail_and_redacts_password(self):
+        from unittest.mock import patch
+        import sys
+        real=b.subprocess.Popen
+        with patch.object(b.subprocess,"Popen",side_effect=lambda cmd,**kw: real([sys.executable,"-c","import sys; print('secret',file=sys.stderr);sys.exit(1)"],**kw)):
+            result=b.run_one(Path("nfcapd.20261204202700"),dict(os.environ,ORBYMON_CH_PASSWORD="secret"))
+        self.assertEqual(result["exit_code"],1)
+        self.assertIn("[redacted]",result["stderr_tail"])
+        self.assertNotIn("secret",result["stderr_tail"])

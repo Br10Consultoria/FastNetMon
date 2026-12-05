@@ -163,7 +163,7 @@ def import_file(path,client=None,dry_run=True):
             flush()
             if not dry_run:
                 # FINAL deduplicates identical file_id/row_no retries before publishing.
-                check=client.query("SELECT count() AS n FROM "+TABLE+" FINAL WHERE file_id={fid:String}",{"fid":fid},settings={"max_execution_time":30,"max_threads":2,"use_skip_indexes_if_final":1})
+                check=client.query("SELECT count() AS n FROM "+TABLE+" FINAL PREWHERE file_id={fid:String}",{"fid":fid},settings={"max_execution_time":30,"max_threads":2,"use_skip_indexes_if_final":1,"apply_prewhere_after_final":0,"optimize_move_to_prewhere":0,"do_not_merge_across_partitions_select_final":1,"use_skip_indexes_if_final_exact_mode":1})
                 if len(check)!=1 or int(check[0]["n"])!=stats["accepted"]: raise RuntimeError("Contagem divergente; arquivo não publicado")
                 if accumulator is not None:
                     try: accumulator.publish(client,fid,path.name)
