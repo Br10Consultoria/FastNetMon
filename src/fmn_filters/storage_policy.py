@@ -26,7 +26,7 @@ def guard():
     if not bad: return
     print("PROTECAO DE DISCO: coleta suspensa; retomada manual. "+", ".join(bad),flush=True)
     failed=[]
-    for unit in WRITERS+COLLECTORS:
+    for unit in COLLECTORS+WRITERS:
         if subprocess.run(["systemctl","is-active","--quiet",unit]).returncode==0:
             r=subprocess.run(["systemctl","stop",unit],timeout=35)
             if r.returncode: failed.append(unit)
@@ -42,7 +42,36 @@ def delete_batch(table,column,days,source=None):
                    "DELETE FROM "+table+" WHERE "+prefix+column+
                    " < UTC_TIMESTAMP() - INTERVAL "+str(days)+" DAY ORDER BY "+column+" LIMIT 5000;"
                    "SELECT ROW_COUNT();"))
+def maintain_partitions():
+    rows=sql("SELECT PARTITION_NAME,PARTITION_DESCRIPTION FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA='orbymon' AND TABLE_NAME='orby_ip_pairs_minute' AND PARTITION_NAME IS NOT NULL ORDER BY PARTITION_ORDINAL_POSITION")
+    if not rows: return
+    parts=[line.split("\t",1) for line in rows.splitlines()]
+    if not all(len(r)==2 and re.fullmatch(r"p(?:_old|_future|\d{8})",r[0]) for r in parts):
+        raise RuntimeError("Particoes nao gerenciadas; revisar manualmente")
+    today=dt.datetime.now(dt.timezone.utc).date()
+    cutoff=today-dt.timedelta(days=7)
+    expired=[]
+    last=None
+    for name,desc in parts:
+        if name=="p_future": continue
+        if not re.fullmatch(r"'\d{4}-\d{2}-\d{2}(?: 00:00:00)?'",desc):
+            raise RuntimeError("Limite de particao inesperado")
+        upper=dt.date.fromisoformat(desc.strip("'")[:10])
+        last=upper if last is None else max(last,upper)
+        if upper<=cutoff: expired.append(name)
+    if expired:
+        sql("SET SESSION lock_wait_timeout=3; ALTER TABLE orby_ip_pairs_minute DROP PARTITION "+",".join(expired))
+        print("Particoes expiradas removidas:",",".join(expired),flush=True)
+    if last and last<today+dt.timedelta(days=3) and parts[-1][0]=="p_future":
+        new=[]
+        while last<today+dt.timedelta(days=8):
+            upper=last+dt.timedelta(days=1)
+            new.append("PARTITION p"+last.strftime("%Y%m%d")+" VALUES LESS THAN ('"+str(upper)+"')")
+            last=upper
+        new.append("PARTITION p_future VALUES LESS THAN (MAXVALUE)")
+        sql("SET SESSION lock_wait_timeout=3; ALTER TABLE orby_ip_pairs_minute REORGANIZE PARTITION p_future INTO ("+",".join(new)+")")
 def prune(budget=55):
+    maintain_partitions()
     # One bounded transaction per table per pass, rotating through all sources.
     available=set(sql("SHOW TABLES").splitlines())
     jobs=[]
@@ -90,7 +119,13 @@ def clickhouse_ttl():
                            ("mikrotik_nat_files","completed_at + INTERVAL 8 DAY"),
                            ("mikrotik_security_files_v1","created_at + INTERVAL 7 DAY")):
             if not c.query("SELECT name FROM system.tables WHERE database='orbyflow_nat' AND name='"+table+"'"): continue
-            c.execute("ALTER TABLE orbyflow_nat."+table+" MODIFY TTL "+expr+" DELETE",settings=settings)
+            for attempt in range(15):
+                try:
+                    c.execute("ALTER TABLE orbyflow_nat."+table+" MODIFY TTL "+expr+" DELETE",settings=settings)
+                    break
+                except ch.ClickHouseError as exc:
+                    if attempt==14 or ("ACCESS_DENIED" not in str(exc) and "Code: 497" not in str(exc)): raise
+                    time.sleep(1)
             print("TTL: orbyflow_nat."+table,flush=True)
 def main():
     p=argparse.ArgumentParser()
