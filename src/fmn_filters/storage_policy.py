@@ -11,8 +11,16 @@ BUCKET_TABLES=("orby_ip_pairs_minute","orby_flow_minute","orby_flow_agg_minute",
                "orby_nat_user_minute")
 MANIFESTS=("orby_ip_ingested_files","orby_flow_ingested_files")
 def sql(statement,timeout=25):
-    result=subprocess.run(["mariadb","--batch","--skip-column-names","orbymon","-e",statement],
-                          text=True,capture_output=True,timeout=timeout,check=True)
+    try:
+        result=subprocess.run(["mariadb","--connect-timeout=5","--batch","--skip-column-names","orbymon","-e",statement],
+                              text=True,capture_output=True,timeout=timeout,check=True)
+    except subprocess.CalledProcessError as exc:
+        # Statements here are generated from fixed identifiers and contain no credentials.
+        print("RETENCAO SQL ERRO:",(exc.stderr or "").strip()[-500:],flush=True)
+        raise
+    except subprocess.TimeoutExpired:
+        print("RETENCAO SQL TIMEOUT:",statement[:180],flush=True)
+        raise
     return result.stdout.strip()
 def pressure(u):
     pct=100*u.used/(u.used+u.free) if u.used+u.free else 100
@@ -31,16 +39,17 @@ def guard():
             r=subprocess.run(["systemctl","stop",unit],timeout=35)
             if r.returncode: failed.append(unit)
     if failed: raise RuntimeError("Nao foi possivel suspender: "+",".join(failed))
-def delete_batch(table,column,days,source=None):
+def delete_batch(table,column,days,source=None,batch=5000):
     if table not in BUCKET_TABLES+MANIFESTS or column not in ("bucket_utc","ingested_at"):
         raise ValueError("tabela/coluna nao permitida")
+    if batch not in (500,1000,5000): raise ValueError("lote invalido")
     prefix=""
     if source is not None:
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,32}",source): raise ValueError("fonte invalida")
         prefix="source='"+source+"' AND "
     return int(sql("SET SESSION innodb_lock_wait_timeout=3; SET SESSION max_statement_time=12;"
                    "DELETE FROM "+table+" WHERE "+prefix+column+
-                   " < UTC_TIMESTAMP() - INTERVAL "+str(days)+" DAY ORDER BY "+column+" LIMIT 5000;"
+                   " < UTC_TIMESTAMP() - INTERVAL "+str(days)+" DAY ORDER BY "+column+" LIMIT "+str(batch)+";"
                    "SELECT ROW_COUNT();"))
 def maintain_partitions():
     rows=sql("SELECT PARTITION_NAME,PARTITION_DESCRIPTION FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA='orbymon' AND TABLE_NAME='orby_ip_pairs_minute' AND PARTITION_NAME IS NOT NULL ORDER BY PARTITION_ORDINAL_POSITION")
@@ -77,7 +86,7 @@ def prune(budget=55):
     jobs=[]
     for table in BUCKET_TABLES:
         if table not in available: continue
-        sources=[None] if table=="orby_nat_user_minute" else sql("SELECT DISTINCT source FROM "+table).splitlines()
+        sources=[None] if table=="orby_nat_user_minute" else ("huawei","mikrotik")
         jobs.extend((table,"bucket_utc",DAYS,s) for s in sources)
     jobs.extend((t,"ingested_at",DAYS+1,None) for t in MANIFESTS if t in available)
     if jobs:
@@ -94,10 +103,12 @@ def prune(budget=55):
                 # persistently via minute offset at next execution.
                 break
             try:
-                n=delete_batch(*job);removed+=n
-                if n==5000: remaining.append(job)
+                # Smaller batches limit lock time and random IO on mechanical disks.
+                n=delete_batch(*job,batch=1000);removed+=n
+                if n==1000: remaining.append(job)
             except (subprocess.SubprocessError,ValueError) as exc:
                 errors.append(job[0]+":"+type(exc).__name__)
+                print("RETENCAO FALHA:",job[0],job[3],type(exc).__name__,flush=True)
             time.sleep(.15)
         jobs=remaining
     print("RETENCAO SQL: removidos=%d; erros=%s"%(removed,",".join(errors) or "nenhum"),flush=True)

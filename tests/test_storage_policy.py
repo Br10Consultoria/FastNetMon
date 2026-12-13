@@ -19,3 +19,8 @@ class Tests(unittest.TestCase):
     def test_reject_unknown(self):
         with self.assertRaises(ValueError): s.delete_batch("orby_admin_users","bucket_utc",7)
         with self.assertRaises(ValueError): s.delete_batch("orby_ip_pairs_minute","bucket_utc",7,"bad'query")
+
+    def test_small_batch(self):
+        with patch.object(s,"sql",return_value="1000") as query:
+            self.assertEqual(s.delete_batch("orby_ip_pairs_minute","bucket_utc",7,"huawei",batch=1000),1000)
+            self.assertIn("LIMIT 1000",query.call_args.args[0])
