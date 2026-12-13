@@ -40,17 +40,37 @@ def guard():
             if r.returncode: failed.append(unit)
     if failed: raise RuntimeError("Nao foi possivel suspender: "+",".join(failed))
 def delete_batch(table,column,days,source=None,batch=5000):
-    if table not in BUCKET_TABLES+MANIFESTS or column not in ("bucket_utc","ingested_at"):
+    # Use the leading columns of the primary key to find a single expired bucket.
+    # Manifests use their ingested_at index. Never sort a large DELETE range.
+    if table in BUCKET_TABLES and column=="bucket_utc":
+        index="PRIMARY"
+        if (table=="orby_nat_user_minute") != (source is None):
+            raise ValueError("fonte obrigatoria para tabelas por fonte")
+    elif table in MANIFESTS and column=="ingested_at" and source is None:
+        index={"orby_ip_ingested_files":"ix_ip_ingested_at",
+               "orby_flow_ingested_files":"ix_flow_ingested_at"}[table]
+    else:
         raise ValueError("tabela/coluna nao permitida")
-    if batch not in (500,1000,5000): raise ValueError("lote invalido")
+    if batch not in (50,250,500,1000,5000): raise ValueError("lote invalido")
+    if type(days) is not int or days not in (DAYS,DAYS+1): raise ValueError("retencao invalida")
     prefix=""
     if source is not None:
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,32}",source): raise ValueError("fonte invalida")
         prefix="source='"+source+"' AND "
-    return int(sql("SET SESSION innodb_lock_wait_timeout=3; SET SESSION max_statement_time=12;"
-                   "DELETE FROM "+table+" WHERE "+prefix+column+
-                   " < UTC_TIMESTAMP() - INTERVAL "+str(days)+" DAY ORDER BY "+column+" LIMIT "+str(batch)+";"
-                   "SELECT ROW_COUNT();"))
+    expired=prefix+column+" < @retention_cutoff"
+    return int(sql("SET SESSION time_zone='+00:00';"
+                   "SET SESSION innodb_lock_wait_timeout=3; SET SESSION max_statement_time=6;"
+                   "SET @retention_cutoff=UTC_TIMESTAMP() - INTERVAL "+str(days)+" DAY;"
+                   "SET @oldest_bucket=(SELECT "+column+" FROM "+table+" FORCE INDEX ("+index+")"
+                   " WHERE "+expired+" ORDER BY "+column+" LIMIT 1);"
+                   "DELETE FROM "+table+" WHERE "+expired+" AND "+column+"=@oldest_bucket"
+                   " LIMIT "+str(batch)+"; SELECT ROW_COUNT();",timeout=18))
+
+def retryable_delete(exc):
+    # Retry only known transient DB errors, not missing tables, syntax or grants.
+    return isinstance(exc,subprocess.CalledProcessError) and bool(
+        re.search(r"ERROR (?:1969|1205|1213)\b",exc.stderr or ""))
+
 def maintain_partitions():
     rows=sql("SELECT PARTITION_NAME,PARTITION_DESCRIPTION FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA='orbymon' AND TABLE_NAME='orby_ip_pairs_minute' AND PARTITION_NAME IS NOT NULL ORDER BY PARTITION_ORDINAL_POSITION")
     if not rows: return
@@ -92,26 +112,29 @@ def prune(budget=55):
     if jobs:
         offset=int(time.time()//300)%len(jobs)
         jobs=jobs[offset:]+jobs[:offset]
+    from collections import deque
+    queue=deque((job,1000) for job in jobs)
     deadline=time.monotonic()+budget
     removed=0
     errors=[]
-    while jobs and time.monotonic()<deadline:
-        remaining=[]
-        for i,job in enumerate(jobs):
-            if time.monotonic()>=deadline:
-                # Next timer starts with first tables; avoid starvation by rotating
-                # persistently via minute offset at next execution.
-                break
-            try:
-                # Smaller batches limit lock time and random IO on mechanical disks.
-                n=delete_batch(*job,batch=1000);removed+=n
-                if n==1000: remaining.append(job)
-            except (subprocess.SubprocessError,ValueError) as exc:
+    while queue and time.monotonic()<deadline:
+        job,batch=queue.popleft()
+        try:
+            n=delete_batch(*job,batch=batch);removed+=n
+            # Even a short bucket may be followed by more expired buckets.
+            if n>0:
+                queue.append((job,batch))
+        except (subprocess.SubprocessError,ValueError) as exc:
+            if retryable_delete(exc) and batch>50:
+                smaller=250 if batch>250 else 50
+                print("RETENCAO RETRY:",job[0],job[3],"lote",smaller,flush=True)
+                queue.append((job,smaller))
+            else:
                 errors.append(job[0]+":"+type(exc).__name__)
                 print("RETENCAO FALHA:",job[0],job[3],type(exc).__name__,flush=True)
-            time.sleep(.15)
-        jobs=remaining
-    print("RETENCAO SQL: removidos=%d; erros=%s"%(removed,",".join(errors) or "nenhum"),flush=True)
+        time.sleep(.15)
+    print("RETENCAO SQL: removidos=%d; pendentes=%d; erros=%s"%
+          (removed,len(queue),",".join(errors) or "nenhum"),flush=True)
     if errors: raise RuntimeError("Limpeza parcial; veja consultas e locks")
 def clickhouse_ttl():
     from . import clickhouse as ch
