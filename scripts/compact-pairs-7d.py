@@ -5,6 +5,7 @@ import datetime as dt
 import os
 import shutil
 import subprocess
+import time
 import pymysql
 
 TABLE="orby_ip_pairs_minute"
@@ -31,6 +32,7 @@ def main():
     try:
         with db.cursor() as c:
             c.execute("SET SESSION lock_wait_timeout=10")
+            c.execute("SET SESSION time_zone='+00:00'")
             c.execute("SELECT DATA_LENGTH+INDEX_LENGTH FROM information_schema.TABLES WHERE TABLE_SCHEMA='orbymon' AND TABLE_NAME=%s",(TABLE,))
             row=c.fetchone()
             if not row: raise RuntimeError("Tabela ausente")
@@ -55,9 +57,15 @@ def main():
             c.execute("SELECT COUNT(*) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA='orbymon' AND TABLE_NAME=%s AND PARTITION_NAME IS NOT NULL",(TABLE,))
             if c.fetchone()[0]: raise RuntimeError("Tabela ja particionada")
             running=[u for u in TIMERS if active(u)]
+            print("Timers ativos antes da manutencao:", " ".join(running),flush=True)
             for u in running: ctl("stop",u)
+            # Wait for in-flight imports to commit instead of killing them.
+            deadline=time.monotonic()+300
             for u in SERVICES:
-                if active(u): ctl("stop",u)
+                while active(u):
+                    if time.monotonic()>=deadline:
+                        raise RuntimeError("Servico ainda ativo; timers suspensos: "+u)
+                    time.sleep(2)
             # Leave writers stopped on any failure. No automatic recovery.
             now=dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
             cutoff=now-dt.timedelta(days=7)
@@ -69,8 +77,8 @@ def main():
                 parts.append("PARTITION p%s VALUES LESS THAN ('%s')"%(d.strftime("%Y%m%d"),d+dt.timedelta(days=1)))
             parts.append("PARTITION p_future VALUES LESS THAN (MAXVALUE)")
             c.execute("ALTER TABLE "+NEW+" PARTITION BY RANGE COLUMNS(bucket_utc) ("+",".join(parts)+")")
-            # Prevent concurrent writes during copying and swapping.
-            c.execute("LOCK TABLES "+TABLE+" WRITE, "+NEW+" WRITE")
+            # Keep the original readable while preventing writes during copying.
+            c.execute("LOCK TABLES "+TABLE+" READ, "+NEW+" WRITE")
             try:
                 c.execute("SELECT DISTINCT source FROM "+TABLE)
                 sources=[x[0] for x in c.fetchall()]
@@ -90,9 +98,13 @@ def main():
                     n=c.rowcount
                     c.execute("SELECT COUNT(*) FROM "+TABLE+" WHERE source=%s AND bucket_utc >= %s",(source,now))
                     if c.fetchone()[0]!=n: raise RuntimeError("Contagem futura divergente")
-                c.execute("RENAME TABLE "+TABLE+" TO "+OLD+", "+NEW+" TO "+TABLE)
             finally:
                 c.execute("UNLOCK TABLES")
+            # MariaDB can reject RENAME TABLE while explicit table locks are held.
+            # All managed writers remain stopped through this atomic cutover.
+            for u in TIMERS+SERVICES:
+                if active(u): raise RuntimeError("Escritor reativado durante manutencao: "+u)
+            c.execute("RENAME TABLE "+TABLE+" TO "+OLD+", "+NEW+" TO "+TABLE)
             print("Troca concluida; tabela anterior preservada. Retome os timers manualmente:", " ".join(running),flush=True)
     finally:
         db.close()
