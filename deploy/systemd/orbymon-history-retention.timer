@@ -1,6 +1,7 @@
 [Unit]
 Description=OrbyFlow - history-retention
 [Timer]
+Unit=orbymon-history-retention.service
 OnBootSec=30s
 OnUnitInactiveSec=5min
 AccuracySec=5s

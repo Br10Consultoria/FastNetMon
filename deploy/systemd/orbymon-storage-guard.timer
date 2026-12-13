@@ -1,6 +1,7 @@
 [Unit]
 Description=OrbyFlow - storage-guard
 [Timer]
+Unit=orbymon-storage-guard.service
 OnBootSec=30s
 OnUnitInactiveSec=1min
 AccuracySec=5s
