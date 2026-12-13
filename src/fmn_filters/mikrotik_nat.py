@@ -28,12 +28,12 @@ INDEX ix_file_id file_id TYPE bloom_filter(0.01) GRANULARITY 1
 ) ENGINE=ReplacingMergeTree
 PARTITION BY toDate(toDateTime(intDiv(last_ms,1000),'UTC'))
 ORDER BY (public_ip,public_port,protocol,last_ms,file_id,row_no)
-TTL toDateTime(intDiv(last_ms,1000),'UTC') + INTERVAL 2 DAY DELETE
+TTL toDateTime(intDiv(last_ms,1000),'UTC') + INTERVAL 7 DAY DELETE
 SETTINGS index_granularity=8192"""%(db,TABLE),
         """CREATE TABLE IF NOT EXISTS %s.%s (
 file_id String,file_name String,file_size UInt64,mtime_ns UInt64,records UInt64,accepted UInt64,completed_at DateTime('UTC')
 ) ENGINE=ReplacingMergeTree ORDER BY file_id
-TTL completed_at + INTERVAL 7 DAY DELETE"""%(db,FILES)]
+TTL completed_at + INTERVAL 8 DAY DELETE"""%(db,FILES)]
 
 def stream_json(stream):
     """Strict bounded JSON array parser; cursor avoids copying buffer per record."""

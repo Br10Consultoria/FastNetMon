@@ -8,6 +8,7 @@ Type=oneshot
 User=orbymon
 Group=orbymon
 WorkingDirectory=/opt/orbymon
+Environment=ORBYMON_EXTERNAL_RETENTION=1
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=/etc/orbymon/pipeline.env
 EnvironmentFile=-/etc/orbymon/clickhouse.env

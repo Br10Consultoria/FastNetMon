@@ -14,7 +14,7 @@
   "settle_minutes": 2,
   "cooldown_minutes": 15,
   "max_query_rows": 500000,
-  "retention_days": 2,
+  "retention_days": 7,
   "rules": [
     {"name": "IN UDP volumetrico", "enabled": true, "severity": "high", "direction": "in", "protocols": ["udp"], "consecutive_minutes": 2,
       "limits": {

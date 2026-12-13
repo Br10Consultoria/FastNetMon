@@ -1,0 +1,10 @@
+[Unit]
+Description=OrbyFlow - storage-guard
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/orbymon
+Environment=PYTHONPATH=/opt/orbymon/src
+ExecStart=/opt/orbymon/.venv/bin/python -m fmn_filters.storage_policy guard
+TimeoutStartSec=300
+Nice=10
+IOSchedulingClass=idle

@@ -31,7 +31,7 @@ class FileChecks(unittest.TestCase):
     def test_disks_dedupe_and_thresholds(self):
         U = namedtuple("U", "total used free")
         S = namedtuple("S", "st_dev")
-        usage = {"/": U(100, 50, 50), "/var/lib/orbymon": U(100, 90, 10), "/var/log/orbymon": U(100, 95, 5)}
+        usage = {"/": U(100, 50, 50), "/var/lib/orbymon": U(100, 75, 25), "/var/log/orbymon": U(100, 95, 5)}
         devs = {"/": 1, "/var/lib/orbymon": 2, "/var/log/orbymon": 3, "/var/lib/mysql": 1}
         out = h.check_disks(usage=lambda p: usage[p], stat=lambda p: S(devs[p]))
         self.assertEqual([(i["key"], i["status"]) for i in out],
@@ -45,7 +45,7 @@ class FileChecks(unittest.TestCase):
             paths=("/",),
             usage=lambda p: U(100, 80, 10),
             stat=lambda p: S(1))
-        self.assertEqual(out[0]["status"], h.WARN)
+        self.assertEqual(out[0]["status"], h.CRIT)
         self.assertIn("89% usado", out[0]["value"])
 
 

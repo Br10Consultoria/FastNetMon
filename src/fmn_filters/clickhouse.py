@@ -8,7 +8,7 @@ Ligado somente se ORBYMON_CH_URL estiver definido (arquivo /etc/orbymon/clickhou
 scripts/setup-clickhouse.sh e lido pelo systemd como dado). Falha do ClickHouse nunca para o rollup: o lote vai para
 um spool em disco e e reenviado depois, com o mesmo token (o ClickHouse descarta a repeticao).
 
-  python -m fmn_filters.clickhouse --init --ttl-days 30     (cria/ajusta o banco; usuario administrador)
+  python -m fmn_filters.clickhouse --init --ttl-days 7     (cria/ajusta o banco; usuario administrador)
   python -m fmn_filters.clickhouse --status                 (linhas, periodo e tamanho)
 """
 from __future__ import annotations
@@ -53,7 +53,7 @@ SPOOL_MAX_BYTES = 2 * 1024 ** 3
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 
 
-def schema(ttl_days=30, database=DATABASE):
+def schema(ttl_days=7, database=DATABASE):
     if not 1 <= int(ttl_days) <= 3650:
         raise ValueError("ttl_days entre 1 e 3650")
     if not NAME.match(database):
@@ -375,7 +375,7 @@ def status(client):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="OrbyFlow: banco ClickHouse de fluxos")
     ap.add_argument("--init", action="store_true", help="cria o banco/tabela e ajusta a retencao")
-    ap.add_argument("--ttl-days", type=int, default=30)
+    ap.add_argument("--ttl-days", type=int, default=7)
     ap.add_argument("--status", action="store_true")
     a = ap.parse_args(argv)
     try:

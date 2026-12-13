@@ -53,7 +53,7 @@ else
 fi
 "$PY" -m fmn_filters.bidir_detector --config /etc/orbymon/bidir.json --validate
 
-echo "=== Diretorio de logs NAT (retencao em /etc/orbymon/retention.env, padrao 15 dias) ==="
+echo "=== Diretorio de logs NAT (retencao em /etc/orbymon/retention.env, padrao 7 dias) ==="
 install -d -o orbymon -g orbymon -m 0750 /var/log/orbymon/a10nat
 install -d -o orbymon -g orbymon -m 0750 /var/lib/orbymon/calibration
 
@@ -73,8 +73,8 @@ chmod 0755 "$BASE/scripts/orbymon-retention.sh"
 if [[ ! -e /etc/orbymon/retention.env ]]; then
   install -o root -g orbymon -m 0640 /dev/stdin /etc/orbymon/retention.env <<'ENV'
 # Dias de retencao (apaga depois disso). Envio a nuvem: /etc/orbymon/retention-archive.conf
-ORBYMON_LOG_RETENTION_DAYS='15'
-ORBYMON_FLOW_RETENTION_DAYS='15'
+ORBYMON_LOG_RETENTION_DAYS='7'
+ORBYMON_FLOW_RETENTION_DAYS='7'
 ENV
 fi
 if [[ ! -e /etc/orbymon/retention-archive.conf ]]; then

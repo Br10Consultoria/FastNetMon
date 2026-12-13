@@ -1,0 +1,8 @@
+[Unit]
+Description=OrbyFlow - history-retention
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=5min
+AccuracySec=5s
+[Install]
+WantedBy=timers.target

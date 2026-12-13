@@ -238,7 +238,7 @@ def save(out,folder=ROOT):
         os.replace(tmp,Path(folder)/name)
     finally: Path(tmp).unlink(missing_ok=True)
     for p in Path(folder).glob("20??????T????Z.json"):
-        if p.is_file() and time.time()-p.stat().st_mtime>30*86400: p.unlink()
+        if p.is_file() and time.time()-p.stat().st_mtime>7*86400: p.unlink()
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)

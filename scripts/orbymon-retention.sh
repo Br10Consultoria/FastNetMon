@@ -6,8 +6,8 @@
 #    (ex.: "rclone copy {} remoto:orbymon/"); se o envio falhar, o arquivo NAO e apagado.
 # Configuracao (lida como dados; os arquivos nunca sao executados):
 #   /etc/orbymon/retention.env (editavel pelo painel web)
-#     ORBYMON_LOG_RETENTION_DAYS=15     (logs NAT e spool A10)
-#     ORBYMON_FLOW_RETENTION_DAYS=15    (arquivos nfcapd)
+#     ORBYMON_LOG_RETENTION_DAYS=7      (logs NAT e spool A10)
+#     ORBYMON_FLOW_RETENTION_DAYS=7     (arquivos nfcapd)
 #   /etc/orbymon/retention-archive.conf (somente root; nunca pelo painel, pois roda como root)
 #     ORBYMON_ARCHIVE_CMD=rclone copy {} remoto:orbymon/    (vazio = nao envia; {} = caminho)
 set -euo pipefail
@@ -19,8 +19,8 @@ env_value() {   # env_value <arquivo> <CHAVE>: valor sem aspas, ou vazio
   sed -n "s/^$2=//p" "$1" | tail -n 1 | sed -e "s/^'\(.*\)'\$/\1/" -e 's/^"\(.*\)"$/\1/'
 }
 
-LOG_DAYS="$(env_value "$RET_ENV" ORBYMON_LOG_RETENTION_DAYS)"; LOG_DAYS="${LOG_DAYS:-15}"
-FLOW_DAYS="$(env_value "$RET_ENV" ORBYMON_FLOW_RETENTION_DAYS)"; FLOW_DAYS="${FLOW_DAYS:-15}"
+LOG_DAYS="$(env_value "$RET_ENV" ORBYMON_LOG_RETENTION_DAYS)"; LOG_DAYS="${LOG_DAYS:-7}"
+FLOW_DAYS="$(env_value "$RET_ENV" ORBYMON_FLOW_RETENTION_DAYS)"; FLOW_DAYS="${FLOW_DAYS:-7}"
 ARCHIVE=""
 if [[ -f "$ARCHIVE_CONF" && ! -L "$ARCHIVE_CONF" ]]; then
   # o comando roda como root: so vale se o arquivo for do root e ninguem mais puder escrever
@@ -53,7 +53,7 @@ expire() {   # expire <arquivo>: arquiva (se configurado) e apaga
 # 1) compactar logs NAT de horas ja encerradas
 if [[ -d "$NAT_DIR" ]]; then
   find "$NAT_DIR" -maxdepth 1 -type f -name 'nat-events-*.tsv' -mmin +65 -print0 |
-    xargs -0 -r gzip -9
+    xargs -0 -r gzip -1
   find "$NAT_DIR" -maxdepth 1 -type f -name 'nat-events-*.tsv.gz' -mtime +"$((LOG_DAYS - 1))" -print0 |
     while IFS= read -r -d '' f; do expire "$f"; done
 fi
@@ -66,7 +66,7 @@ fi
 
 # 3) arquivos nfcapd de cada coletor
 if [[ -d "$FLOW_DIR" ]]; then
-  find "$FLOW_DIR" -mindepth 2 -maxdepth 2 -type f -name 'nfcapd.20*' -mtime +"$((FLOW_DAYS - 1))" -delete
+  find "$FLOW_DIR" -mindepth 2 -maxdepth 2 -type f -regextype posix-extended -regex '.*/nfcapd\.20[0-9]{12}' -mmin +"$((FLOW_DAYS * 1440 - 1))" -delete
 fi
 
 df -h "$NAT_DIR" "$FLOW_DIR" 2>/dev/null | tail -n +2 || true

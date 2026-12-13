@@ -36,11 +36,13 @@ def account_env(role):
     if e.get("ORBYMON_CH_USER")!=user or e.get("ORBYMON_CH_DATABASE")!=DB or e.get("ORBYMON_CH_URL")!="http://127.0.0.1:8123" or not re.fullmatch("[0-9a-f]{48}",e.get("ORBYMON_CH_PASSWORD","")): raise RuntimeError("Credencial NAT inesperada")
     return e
 
-def xml_text(envs,with_index=True):
+def xml_text(envs,with_index=True,with_ttl=True):
     parts=["<clickhouse><profiles><orbyflow_nat_pilot><max_threads>2</max_threads><max_memory_usage>1500000000</max_memory_usage><max_execution_time>45</max_execution_time></orbyflow_nat_pilot></profiles><users>"]
     for role,(user,grant) in ACCOUNTS.items():
         h=hashlib.sha256(envs[role]["ORBYMON_CH_PASSWORD"].encode()).hexdigest()
         extra="<query>GRANT ALTER ADD INDEX ON orbyflow_nat.mikrotik_nat_observed</query>" if role=="admin" and with_index else ""
+        if role=="admin" and with_ttl:
+            extra+="".join("<query>GRANT ALTER TTL ON orbyflow_nat."+table+"</query>" for table in (TABLE,FILES,"mikrotik_security_files_v1"))
         parts.append("<"+user+"><password_sha256_hex>"+h+"</password_sha256_hex><networks><ip>127.0.0.1</ip></networks><profile>orbyflow_nat_pilot</profile><quota>default</quota><grants><query>"+grant+"</query>"+extra+"</grants></"+user+">")
     return "\n".join(parts+["</users></clickhouse>",""])
 
@@ -79,7 +81,7 @@ def run():
         if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or stat.S_IMODE(st.st_mode)!=0o640: raise RuntimeError("Config NAT existente insegura")
         current=XML.read_text()
         if current!=expected:
-            if current!=xml_text(envs,with_index=False): raise RuntimeError("Config NAT existente diverge; não substituída")
+            if current not in (xml_text(envs,with_index=False,with_ttl=False),xml_text(envs,with_ttl=False)): raise RuntimeError("Config NAT existente diverge; não substituída")
             backup=XML.with_suffix(".xml.pre-index.bak")
             if not backup.exists(): atomic_new(backup,current,0o600)
             fd,tmp=tempfile.mkstemp(prefix=".nat-index-",dir=XML.parent)

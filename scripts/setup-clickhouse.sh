@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ClickHouse para os fluxos (retencao longa e consultas rapidas por IP), ao lado do MariaDB.
-#   sudo bash scripts/setup-clickhouse.sh [--ttl-days 30] [--memory-ratio 0.25]
+#   sudo bash scripts/setup-clickhouse.sh [--ttl-days 7] [--memory-ratio 0.25]
 # - instala o clickhouse-server (repositorio oficial, canal LTS) se faltar
 # - escuta so em 127.0.0.1; limita a memoria; desliga logs internos que gastam disco
 # - cria 3 usuarios locais: administrador (so este script), gravacao (rollup) e leitura (painel, 30 s/2 GB por consulta)
@@ -11,7 +11,7 @@
 set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "Execute com sudo" >&2; exit 1; }
 BASE="$(cd "$(dirname "$0")/.." && pwd)"
-TTL=30
+TTL=7
 RATIO=0.25
 STATUS=0
 while [[ $# -gt 0 ]]; do

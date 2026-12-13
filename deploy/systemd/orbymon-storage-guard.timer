@@ -1,0 +1,8 @@
+[Unit]
+Description=OrbyFlow - storage-guard
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=1min
+AccuracySec=5s
+[Install]
+WantedBy=timers.target

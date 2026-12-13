@@ -1,0 +1,10 @@
+[Unit]
+Description=OrbyFlow - history-retention
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/orbymon
+Environment=PYTHONPATH=/opt/orbymon/src
+ExecStart=/opt/orbymon/.venv/bin/python -m fmn_filters.storage_policy prune
+TimeoutStartSec=100
+Nice=10
+IOSchedulingClass=idle

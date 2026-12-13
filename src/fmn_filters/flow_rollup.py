@@ -47,8 +47,8 @@ bytes=bytes+VALUES(bytes),zero_port_packets=zero_port_packets+VALUES(zero_port_p
 VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE packets=packets+VALUES(packets),bytes=bytes+VALUES(bytes),
 flows=flows+VALUES(flows),locals=GREATEST(locals,VALUES(locals))""",
 }
-AGG_RETENTION_DAYS = {"orby_flow_agg_minute": 90, "orby_flow_ip_minute": 4, "orby_flow_port_5m": 30,
-                      "orby_flow_remote_5m": 4}
+AGG_RETENTION_DAYS = {"orby_flow_agg_minute": 7, "orby_flow_ip_minute": 7, "orby_flow_port_5m": 7,
+                      "orby_flow_remote_5m": 7}
 
 
 def aggregates(rows):
@@ -411,7 +411,7 @@ def run(cfg, *, max_files=40, max_age_hours=2, min_age=45, dry_run=False, folder
                     failed += 1
                     print("ERRO %s: %s" % (path.name, exc), file=sys.stderr, flush=True)
                     break
-        if db and not dry_run:
+        if db and not dry_run and os.environ.get("ORBYMON_EXTERNAL_RETENTION") != "1":
             prune(db, cfg["retention_days"])
     finally:
         if db:

@@ -12,7 +12,7 @@ Environment=PATH=/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=/etc/orbymon/pipeline.env
 EnvironmentFile=-/etc/orbymon/ip-analytics.env
 EnvironmentFile=-/etc/orbymon/clickhouse.env
-ExecStart=/opt/orbymon/.venv/bin/python -m fmn_filters.ip_analytics --source mikrotik
+ExecStart=/opt/orbymon/.venv/bin/python -m fmn_filters.ip_analytics --source mikrotik --retention-hours 0
 TimeoutStartSec=240
 NoNewPrivileges=true
 PrivateTmp=true

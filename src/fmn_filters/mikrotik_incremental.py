@@ -18,7 +18,7 @@ def schema(db):
     return """CREATE TABLE IF NOT EXISTS orbyflow_nat.mikrotik_security_files_v1 (
 file_id String,file_name String,policy_hash String,payload String,created_at DateTime('UTC')
 ) ENGINE=ReplacingMergeTree(created_at) ORDER BY file_id
-TTL created_at + INTERVAL 2 DAY DELETE SETTINGS index_granularity=128"""
+TTL created_at + INTERVAL 7 DAY DELETE SETTINGS index_granularity=128"""
 
 def fingerprint(cfg):
     return hashlib.sha256(json.dumps(cfg,sort_keys=True,separators=(",",":")).encode()).hexdigest()

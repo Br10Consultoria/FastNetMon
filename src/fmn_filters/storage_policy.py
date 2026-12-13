@@ -1,0 +1,101 @@
+"""Seven-day data policy; root-only bounded housekeeping, independent disk guard."""
+import argparse, datetime as dt, json, os, re, shutil, subprocess, time
+from pathlib import Path
+
+DAYS=7
+GIB=1024**3
+COLLECTORS=("orbymon-nfcapd@mikrotik.service","orbymon-nfcapd@huawei.service")
+WRITERS=("orbymon-nat-ingest.service","orbymon-ip-huawei.timer","orbymon-ip-mikrotik.timer","orbymon-flow-rollup-huawei.timer")
+BUCKET_TABLES=("orby_ip_pairs_minute","orby_flow_minute","orby_flow_agg_minute",
+               "orby_flow_ip_minute","orby_flow_port_5m","orby_flow_remote_5m",
+               "orby_nat_user_minute")
+MANIFESTS=("orby_ip_ingested_files","orby_flow_ingested_files")
+def sql(statement,timeout=25):
+    result=subprocess.run(["mariadb","--batch","--skip-column-names","orbymon","-e",statement],
+                          text=True,capture_output=True,timeout=timeout,check=True)
+    return result.stdout.strip()
+def pressure(u):
+    pct=100*u.used/(u.used+u.free) if u.used+u.free else 100
+    # 100 GiB reserve for this large store, proportional on small installations.
+    reserve=min(100*GIB,u.total//5)
+    return pct>=85 or u.free<=reserve
+def guard():
+    bad=[]
+    for path in ("/","/var/lib/orbymon/flows","/var/lib/mysql","/var/lib/clickhouse"):
+        if Path(path).exists() and pressure(shutil.disk_usage(path)): bad.append(path)
+    if not bad: return
+    print("PROTECAO DE DISCO: coleta suspensa; retomada manual. "+", ".join(bad),flush=True)
+    failed=[]
+    for unit in WRITERS+COLLECTORS:
+        if subprocess.run(["systemctl","is-active","--quiet",unit]).returncode==0:
+            r=subprocess.run(["systemctl","stop",unit],timeout=35)
+            if r.returncode: failed.append(unit)
+    if failed: raise RuntimeError("Nao foi possivel suspender: "+",".join(failed))
+def delete_batch(table,column,days,source=None):
+    if table not in BUCKET_TABLES+MANIFESTS or column not in ("bucket_utc","ingested_at"):
+        raise ValueError("tabela/coluna nao permitida")
+    prefix=""
+    if source is not None:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,32}",source): raise ValueError("fonte invalida")
+        prefix="source='"+source+"' AND "
+    return int(sql("SET SESSION innodb_lock_wait_timeout=3; SET SESSION max_statement_time=12;"
+                   "DELETE FROM "+table+" WHERE "+prefix+column+
+                   " < UTC_TIMESTAMP() - INTERVAL "+str(days)+" DAY ORDER BY "+column+" LIMIT 5000;"
+                   "SELECT ROW_COUNT();"))
+def prune(budget=55):
+    # One bounded transaction per table per pass, rotating through all sources.
+    available=set(sql("SHOW TABLES").splitlines())
+    jobs=[]
+    for table in BUCKET_TABLES:
+        if table not in available: continue
+        sources=[None] if table=="orby_nat_user_minute" else sql("SELECT DISTINCT source FROM "+table).splitlines()
+        jobs.extend((table,"bucket_utc",DAYS,s) for s in sources)
+    jobs.extend((t,"ingested_at",DAYS+1,None) for t in MANIFESTS if t in available)
+    if jobs:
+        offset=int(time.time()//300)%len(jobs)
+        jobs=jobs[offset:]+jobs[:offset]
+    deadline=time.monotonic()+budget
+    removed=0
+    errors=[]
+    while jobs and time.monotonic()<deadline:
+        remaining=[]
+        for i,job in enumerate(jobs):
+            if time.monotonic()>=deadline:
+                # Next timer starts with first tables; avoid starvation by rotating
+                # persistently via minute offset at next execution.
+                break
+            try:
+                n=delete_batch(*job);removed+=n
+                if n==5000: remaining.append(job)
+            except (subprocess.SubprocessError,ValueError) as exc:
+                errors.append(job[0]+":"+type(exc).__name__)
+            time.sleep(.15)
+        jobs=remaining
+    print("RETENCAO SQL: removidos=%d; erros=%s"%(removed,",".join(errors) or "nenhum"),flush=True)
+    if errors: raise RuntimeError("Limpeza parcial; veja consultas e locks")
+def clickhouse_ttl():
+    from . import clickhouse as ch
+    from . import mikrotik_nat_setup as ns
+    shared=Path("/etc/orbymon/clickhouse-admin.env")
+    settings={"materialize_ttl_after_modify":0}
+    if shared.exists():
+        c=ns.client(ns.read_env(shared))
+        for table,col in (("flow_minute","bucket"),("orby_ip_pairs_minute","bucket_utc")):
+            c.execute("ALTER TABLE orbyflow."+table+" MODIFY TTL "+col+" + INTERVAL 7 DAY DELETE",settings=settings)
+            print("TTL 7d: orbyflow."+table,flush=True)
+    if (ns.BASE/"clickhouse-nat-admin.env").exists():
+        ns.run()
+        c=ns.client(ns.account_env("admin"))
+        for table,expr in (("mikrotik_nat_observed","toDateTime(intDiv(last_ms,1000),'UTC') + INTERVAL 7 DAY"),
+                           ("mikrotik_nat_files","completed_at + INTERVAL 8 DAY"),
+                           ("mikrotik_security_files_v1","created_at + INTERVAL 7 DAY")):
+            if not c.query("SELECT name FROM system.tables WHERE database='orbyflow_nat' AND name='"+table+"'"): continue
+            c.execute("ALTER TABLE orbyflow_nat."+table+" MODIFY TTL "+expr+" DELETE",settings=settings)
+            print("TTL: orbyflow_nat."+table,flush=True)
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("action",choices=("guard","prune","ttl"))
+    a=p.parse_args()
+    if os.geteuid()!=0: raise SystemExit("Execute como root")
+    {"guard":guard,"prune":prune,"ttl":clickhouse_ttl}[a.action]()
+if __name__=="__main__": main()

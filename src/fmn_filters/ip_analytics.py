@@ -176,7 +176,7 @@ def sync_dimensions(client,db):
 
 
 def run(source="huawei",*,max_files=20,max_age_hours=1,min_age=45,
-        dry_run=False,folder=None,enricher=None,retention_hours=72,time_budget=150):
+        dry_run=False,folder=None,enricher=None,retention_hours=168,time_budget=150):
     directory=folder if folder is not None else ROOT/source
     eligible=candidates(directory,time.time(),min_age,max_age_hours*3600)
     db=None if dry_run or not eligible else connection_from_env()
@@ -261,7 +261,7 @@ def main(argv=None):
     ap.add_argument("--dry-run",action="store_true")
     ap.add_argument("--time-budget",type=int,default=150,
                     help="segundos de importacao por execucao (abaixo do TimeoutStartSec=240)")
-    ap.add_argument("--retention-hours",type=int,default=72,
+    ap.add_argument("--retention-hours",type=int,default=168,
                     help="apaga pares IP mais antigos que N horas (0 = nunca)")
     a=ap.parse_args(argv)
     if min(a.max_files,a.max_age_hours,a.min_age)<1 or a.retention_hours<0:
