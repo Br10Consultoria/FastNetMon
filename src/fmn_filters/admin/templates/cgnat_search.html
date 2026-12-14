@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% block title %}Pesquisa CGNAT{% endblock %}{% block body %}
+<h1>Pesquisa de evidências CGNAT — Huawei</h1>
+<p><a href="{{url_for('cgnat_outbound_page')}}">Voltar às janelas e aos contadores SNMP</a></p>
+<p>Pesquisa somente nas evidências de portas de origem já salvas pelo detector rápido (até 20 tuplas por origem/protocolo e janela). Janelas móveis sobrepostas podem repetir fluxos; não some as taxas. Sem associação automática de assinante. Ausência de resultado não comprova ausência de tráfego. Horários dos resultados em UTC; período personalizado no fuso configurado.</p>
+{% if error %}<p class="flash">{{error}}</p>{% endif %}
+<form method="get" class="card">
+<label>Período <select name="period">{% for key in presets %}<option value="{{key}}" {% if f.period==key %}selected{% endif %}>{{key}}</option>{% endfor %}<option value="custom" {% if f.period=='custom' %}selected{% endif %}>Personalizado</option></select></label>
+<label>Início local <input name="start" type="datetime-local" value="{{f.start}}"></label><label>Fim local <input name="end" type="datetime-local" value="{{f.end}}"></label>
+<label>IP origem <input name="src" value="{{f.src}}" placeholder="201.130.30.131"></label>
+<label>IP destino <input name="dst" value="{{f.dst}}"></label>
+<label>Porta origem / intervalo <input name="sport" value="{{f.sport}}" placeholder="13120-14127"></label>
+<label>Porta destino / intervalo <input name="dport" value="{{f.dport}}"></label>
+<label>Protocolo <select name="proto">{% for key,label in [('','Todos'),('tcp','TCP'),('udp','UDP')] %}<option value="{{key}}" {% if f.proto==key %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
+<label>Suspeita <select name="severity">{% for key,label in [('','Todos'),('high','Alta'),('review','Investigar'),('observed','Observado')] %}<option value="{{key}}" {% if f.severity==key %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
+<label>Interface (ifIndex) <input name="iface" value="{{f.iface}}" inputmode="numeric"></label>
+<button type="submit">Pesquisar</button> <button type="submit" name="format" value="csv">Exportar CSV (até 500)</button>
+</form>
+<section class="card"><h2>Resultados: {{rows|length}}</h2>{% if limited %}<p>Limite de 500 resultados atingido. Reduza o intervalo ou acrescente filtros.</p>{% endif %}
+<div class="scroll"><table><tr><th>Janela UTC</th><th>ifIndex</th><th>Estado</th><th>Origem</th><th>Proto</th><th>Suspeita</th><th>Porta origem</th><th>Destino</th><th>Porta destino</th><th>Mbps médios</th><th>PPS médios</th><th>Primeiro UTC</th><th>Último UTC</th></tr>
+{% for r in rows %}<tr><td>{{r.window_utc}}</td><td>{{r.if_index}}</td><td>{{r.state}}</td><td>{{r.src_ip}}</td><td>{{r.protocol}}</td><td>{{r.severity}}</td><td>{{r.src_port}}</td><td>{{r.dst_ip}}</td><td>{{r.dst_port}}</td><td>{{r.mbps}}</td><td>{{r.pps}}</td><td>{{r.first_utc}}</td><td>{{r.last_utc}}</td></tr>{% else %}<tr><td colspan="13">Sem evidência correspondente armazenada.</td></tr>{% endfor %}</table></div></section>{% endblock %}

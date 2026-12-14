@@ -73,3 +73,15 @@ class Tests(unittest.TestCase):
         self.assertEqual(x["severity"],"high")
         rows=[row("192.0.2.1","198.51.100."+str(i),"udp",443,.01,pps=10) for i in range(1,31)]
         self.assertEqual(c.analyze(rows,FACE,c.LIMITS)["rank"][0]["signals"],[])
+
+    def test_summary_public_signals_only(self):
+        cfg=c.validate({"interfaces":[FACE],"cgnat_pools":["201.130.30.128/25"]})
+        face=cfg["interfaces"][0]
+        r=c.analyze([row("201.130.30.131","198.51.100.1","udp",80,300),
+                     row("100.80.6.3","198.51.100.1","udp",80,300)],face,c.LIMITS,pools=cfg["cgnat_pools"])
+        r.update(interface=face,state="observed")
+        rows=c.summary_rows(r,T)
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0][2],"201.130.30.131")
+        self.assertEqual(len(rows[0]),9)
+        self.assertEqual(c.summary_rows({**r,"state":"incomplete"},T),[])

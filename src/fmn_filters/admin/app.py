@@ -866,6 +866,32 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
             error="Resultados indisponíveis; confira o serviço de segurança NAT."
         return render_template("mikrotik_security.html",report=report,names=names,selected=selected,kind=kind,labels=view.LABELS,error=error,fmt=view.fmt)
 
+    @app.route("/cgnat-pesquisa")
+    def cgnat_search_page():
+        if not g.nat_access:
+            abort(403)
+        from . import cgnat_search as search
+        from ..cgnat_outbound import load
+        from zoneinfo import ZoneInfo
+        f={k:request.args.get(k,"")[:80] for k in ("src","dst","sport","dport","proto","severity","iface","start","end")}
+        f["period"]=request.args.get("period","1h")[:12]
+        rows=[];limited=False;error=None
+        try:
+            f,begin,end=search.filters(f,ZoneInfo(load()["zone"]))
+            rows,limited=search.search(store,f,begin,end)
+            audit("cgnat_saida_consulta","pesquisa evidencias")
+            if request.args.get("format")=="csv":
+                return Response(search.csv_text(rows),mimetype="text/csv",
+                    headers={"Content-Disposition":"attachment; filename=orbyflow-cgnat-evidencias.csv",
+                             "Cache-Control":"no-store","X-Results-Limited":str(int(limited))})
+        except ValueError as exc:
+            error=str(exc)
+        except Exception:
+            app.logger.warning("Pesquisa CGNAT indisponivel")
+            error="Consulta indisponivel ou limite de tempo atingido; reduza o periodo e tente novamente."
+        return render_template("cgnat_search.html",f=f,rows=rows,limited=limited,error=error,
+                               presets=search.PRESETS)
+
     @app.route("/cgnat-saida")
     def cgnat_outbound_page():
         if not g.nat_access:

@@ -582,8 +582,10 @@ class PanelTests(unittest.TestCase):
 
     def test_cgnat_outbound_requires_allowlist(self):
         self.assertEqual(self.c.get("/cgnat-saida").status_code,302)
+        self.assertEqual(self.c.get("/cgnat-pesquisa").status_code,302)
         user=self.login()
         self.assertEqual(self.c.get("/cgnat-saida").status_code,403)
+        self.assertEqual(self.c.get("/cgnat-pesquisa").status_code,403)
         self.env["ORBYMON_NAT_ALLOWED_UIDS"]=str(user["id"])
         with mock.patch("fmn_filters.cgnat_outbound.load",return_value={"zone":"America/Bahia"}):
             with mock.patch.object(self.db,"_q",return_value=[],create=True):

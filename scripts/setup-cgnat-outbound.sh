@@ -28,9 +28,15 @@ HOSTS=$(mariadb -NBe "SELECT Host FROM mysql.user WHERE User='$DB_USER'")
 while IFS= read -r host; do
   [[ "$host" =~ ^[A-Za-z0-9_.:%-]+$ ]]
   mariadb -e "GRANT SELECT,INSERT,UPDATE,DELETE ON orbymon.orby_cgnat_outbound_windows TO '$DB_USER'@'$host'"
+  mariadb -e "GRANT SELECT,INSERT,UPDATE,DELETE ON orbymon.orby_cgnat_signal_summary TO '$DB_USER'@'$host'"
   mariadb -e "GRANT SELECT ON orbymon.orby_ip_ingested_files TO '$DB_USER'@'$host'"
 done <<< "$HOSTS"
 mariadb -e "GRANT SELECT ON orbymon.orby_cgnat_outbound_windows TO 'orbymon_admin'@'127.0.0.1'"
+# Existing Grafana installations use this read-only account. Do not grant access
+# to detailed NAT evidence here, or change unrelated datasource permissions.
+if [[ $(mariadb -NBe "SELECT COUNT(*) FROM mysql.user WHERE User='orbymon_grafana' AND Host='127.0.0.1'") == 1 ]]; then
+  mariadb -e "GRANT SELECT ON orbymon.orby_cgnat_signal_summary TO 'orbymon_grafana'@'127.0.0.1'"
+fi
 install -m 0644 deploy/systemd/orbymon-cgnat-outbound.{service,timer} deploy/systemd/orbymon-cgnat-snmp.{service,timer} deploy/systemd/orbymon-cgnat-notify.{service,timer} /etc/systemd/system/
 systemctl daemon-reload
 systemctl restart orbymon-admin.service

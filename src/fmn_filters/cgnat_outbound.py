@@ -164,6 +164,17 @@ def analyze(rows,face,limits,infra=(),pools=()):
                 limited=len(result)>MAX_SIGNALS,rank=result[:MAX_SIGNALS],
                 minutes=[dict(at=str(t),**metrics(m,60)) for t,m in sorted(all_min.items())])
 
+def summary_rows(report,end):
+    if report.get("state")!="observed" or report["interface"]["role"]!="post_nat":
+        return []
+    rows=[]
+    for f in report.get("rank",[]):
+        if not f.get("signals") or not ip_address(f["src"]).is_global: continue
+        rows.append((end,report["interface"]["index"],f["src"],f["protocol"],
+                     f.get("severity","review"),f["category"],f["peak"]["mbps"],
+                     f["peak_pps"]["pps"],"; ".join(f["signals"])[:512]))
+    return rows
+
 def persist(db,report,end):
     # Preserve successful raw evidence against incomplete or historical replay.
     with db.cursor() as cur:
@@ -174,6 +185,18 @@ signals=IF(state='observed' AND (VALUES(state)!='observed' OR (COALESCE(JSON_UNQ
 checked_at=IF(state='observed' AND (VALUES(state)!='observed' OR (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(detail,'$.engine')),'')='raw_v1' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(VALUES(detail),'$.engine')),'')!='raw_v1')),checked_at,VALUES(checked_at)),
 state=IF(state='observed' AND (VALUES(state)!='observed' OR (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(detail,'$.engine')),'')='raw_v1' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(VALUES(detail),'$.engine')),'')!='raw_v1')),state,VALUES(state))""",
                     (end,report["interface"]["index"],report["state"],report["signals"],json.dumps(report,ensure_ascii=False,allow_nan=False)))
+        # Rebuild the compact summary from the accepted row, not from a rejected replay.
+        cur.execute("SELECT detail FROM orby_cgnat_outbound_windows WHERE bucket_end=%s AND if_index=%s",
+                    (end,report["interface"]["index"]))
+        accepted=json.loads(cur.fetchone()[0])
+        cur.execute("DELETE FROM orby_cgnat_signal_summary WHERE bucket_end=%s AND if_index=%s",
+                    (end,report["interface"]["index"]))
+        rows=summary_rows(accepted,end)
+        if rows:
+            cur.executemany("""INSERT INTO orby_cgnat_signal_summary
+(bucket_end,if_index,src_ip,protocol,severity,category,peak_mbps,peak_pps,signals)
+VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",rows)
+        cur.execute("DELETE FROM orby_cgnat_signal_summary WHERE bucket_end < UTC_TIMESTAMP()-INTERVAL 7 DAY LIMIT 1000")
         cur.execute("DELETE FROM orby_cgnat_outbound_windows WHERE bucket_end < UTC_TIMESTAMP()-INTERVAL 7 DAY LIMIT 1000")
     db.commit()
 
