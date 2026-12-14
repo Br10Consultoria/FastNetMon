@@ -929,6 +929,10 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                     for sample in report["snmp"]:
                         sample["local"]=datetime.fromtimestamp(sample["at"],zone).strftime("%H:%M:%S")
                     report["snmp_comparison"]=cgnat_snmp.compare_window(report,report["snmp"])
+                    from . import cgnat_zabbix
+                    report["zabbix"]=cgnat_zabbix.samples(cgnat_snmp.ROOT,first,last)
+                    for sample in report["zabbix"]:
+                        sample["local"]=datetime.fromtimestamp(sample["at"],zone).strftime("%H:%M:%S")
                 except (OSError,ValueError,KeyError):
                     report["snmp"]=[]
             def local(t):
