@@ -1,0 +1,51 @@
+import unittest
+from datetime import datetime,timezone
+from fmn_filters import cgnat_outbound as c
+FACE=dict(index=181,side="input_if",face=1,role="post_nat",name="CGN-IN")
+T=datetime(2026,12,14,11)
+def row(src,dst,proto,port,mbps,pps=1000):
+    return (T,src,dst,proto,port,181,175,mbps*60*1e6/8,pps*60,2)
+class Tests(unittest.TestCase):
+    def test_volume_and_udp80(self):
+        rows=[row("201.130.30.131","198.51.100."+str(i),"udp",80,50) for i in range(1,4)]
+        x=c.analyze(rows,FACE,c.LIMITS,pools=["201.130.30.131/32"])["rank"][0]
+        self.assertEqual(x["category"],"CGNAT compartilhado")
+        self.assertEqual(x["peak"]["mbps"],150)
+        self.assertEqual(x["udp80_mbps"],30)
+        self.assertEqual(len(x["signals"]),2)
+    def test_scan_counts_not_extrapolated(self):
+        rows=[row("100.80.6.3","198.51.100."+str(i),"tcp",5555,.01) for i in range(1,31)]
+        x=c.analyze(rows,{**FACE,"role":"pre_nat"},c.LIMITS)["rank"][0]
+        self.assertEqual(x["category"],"origem privada observada")
+        self.assertEqual(x["horizontal"],dict(count=30,port=5555))
+        self.assertEqual(x["signals"],["padrao horizontal"])
+    def test_vertical_per_destination(self):
+        rows=[row("192.0.2.1","198.51.100.1","udp",i,.01) for i in range(100,120)]
+        x=c.analyze(rows,FACE,c.LIMITS)["rank"][0]
+        self.assertIn("padrao vertical",x["signals"])
+    def test_infra_not_hidden(self):
+        x=c.analyze([row("201.130.30.97","198.51.100.1","udp",80,300)],FACE,c.LIMITS,["201.130.30.97/32"])["rank"][0]
+        self.assertEqual(x["category"],"infraestrutura/mascaramento")
+        self.assertTrue(x["signals"])
+    def test_coverage_names(self):
+        end=c.closed_end(datetime(2026,12,14,11,6,tzinfo=timezone.utc))
+        names=c.expected_names(end-c.timedelta(minutes=5),end,"America/Bahia")
+        self.assertEqual((len(names),names[0],names[-1]),(10,"nfcapd.20261214075500","nfcapd.20261214075930"))
+    def test_face_validation(self):
+        self.assertEqual(c.validate({"interfaces":[FACE]})["interfaces"],[FACE])
+        with self.assertRaises(ValueError): c.validate({"interfaces":[{**FACE,"side":"unsafe"}]})
+        with self.assertRaises(ValueError): c.validate({"interfaces":[FACE,FACE]})
+    def test_query_one_face(self):
+        from unittest.mock import Mock
+        cur=Mock();cur.fetchall.return_value=[]
+        c.read_rows(cur,FACE,T,T+c.timedelta(minutes=5))
+        stmt,args=cur.execute.call_args.args
+        self.assertIn("input_if=%s AND netflow_direction=%s",stmt)
+        self.assertEqual(args[2:4],(181,1))
+    def test_incomplete_no_analysis(self):
+        from unittest.mock import MagicMock,patch
+        db=MagicMock()
+        with patch.object(c,"coverage",return_value={"missing":["x"],"completed":9,"expected":10}),patch.object(c,"read_rows") as read:
+            result=c.run(db,c.validate({"interfaces":[FACE]}),T,dry=True)
+        read.assert_not_called()
+        self.assertEqual(result[0]["state"],"incomplete")

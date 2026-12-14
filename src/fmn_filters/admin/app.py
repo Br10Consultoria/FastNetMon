@@ -866,6 +866,46 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
             error="Resultados indisponíveis; confira o serviço de segurança NAT."
         return render_template("mikrotik_security.html",report=report,names=names,selected=selected,kind=kind,labels=view.LABELS,error=error,fmt=view.fmt)
 
+    @app.route("/cgnat-saida")
+    def cgnat_outbound_page():
+        if not g.nat_access:
+            abort(403)
+        from datetime import datetime,timezone
+        from zoneinfo import ZoneInfo
+        rows,reports,error=[],[],None
+        selected=request.args.get("day","")[:10]
+        try:
+            from ..cgnat_outbound import load
+            cfg=load()
+            zone=ZoneInfo(cfg["zone"])
+            now=datetime.now(timezone.utc).astimezone(zone)
+            day=datetime.strptime(selected,"%Y-%m-%d").date() if selected else now.date()
+            if not now.date()-timedelta(days=7)<=day<=now.date():
+                raise ValueError("Dia fora dos sete dias")
+            start=datetime.combine(day,datetime.min.time(),zone).astimezone(timezone.utc).replace(tzinfo=None)
+            end=start+timedelta(days=1)
+            rows=store._q("SELECT bucket_end,if_index,state,signals,checked_at FROM orby_cgnat_outbound_windows WHERE bucket_end>%s AND bucket_end<=%s ORDER BY bucket_end DESC,if_index LIMIT 1152",(start,end))
+            selected=day.isoformat()
+            window=request.args.get("window","")[:19]
+            if window:
+                t=datetime.strptime(window,"%Y-%m-%dT%H:%M:%S")
+                if not start<t<=end: raise ValueError("Janela fora do dia")
+            else:
+                t=rows[0][0] if rows else None
+            if t:
+                reports=[json.loads(r[0]) for r in store._q("SELECT detail FROM orby_cgnat_outbound_windows WHERE bucket_end=%s ORDER BY if_index",(t,))]
+            def local(t):
+                return t.replace(tzinfo=timezone.utc).astimezone(zone).strftime("%d/%m %H:%M")
+            windows=[dict(label=local(r[0]),value=r[0].isoformat(),index=r[1],state=r[2],signals=r[3]) for r in rows]
+            audit("cgnat_saida_consulta","janela passiva")
+            return render_template("cgnat_outbound.html",windows=windows,reports=reports,day=selected,error=None)
+        except ValueError as exc:
+            error=str(exc)
+        except Exception:
+            app.logger.warning("CGNAT saida indisponivel")
+            error="Historico indisponivel; confira instalacao e permissoes."
+        return render_template("cgnat_outbound.html",windows=[],reports=[],day=selected,error=error)
+
     @app.route("/cgnat-mikrotik", methods=["GET","POST"])
     def mikrotik_nat_page():
         if not g.nat_access:

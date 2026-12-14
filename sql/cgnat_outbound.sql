@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS orby_cgnat_outbound_windows (
+ bucket_end DATETIME NOT NULL, if_index BIGINT UNSIGNED NOT NULL,
+ state VARCHAR(24) NOT NULL, signals INT UNSIGNED NOT NULL,
+ detail MEDIUMTEXT NOT NULL, checked_at DATETIME NOT NULL,
+ PRIMARY KEY(bucket_end,if_index)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

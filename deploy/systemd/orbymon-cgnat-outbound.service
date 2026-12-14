@@ -1,0 +1,20 @@
+[Unit]
+Description=OrbyFlow - investigacao passiva de saida CGNAT Huawei
+After=mariadb.service
+[Service]
+Type=oneshot
+User=orbymon
+Group=orbymon
+WorkingDirectory=/opt/orbymon
+Environment=PYTHONPATH=/opt/orbymon/src
+EnvironmentFile=/etc/orbymon/pipeline.env
+ExecStart=/opt/orbymon/.venv/bin/python -m fmn_filters.cgnat_outbound
+TimeoutStartSec=150
+Nice=10
+CPUQuota=100%
+MemoryMax=512M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
