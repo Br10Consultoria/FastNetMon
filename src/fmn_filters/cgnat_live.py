@@ -18,7 +18,7 @@ def live_end(now=None):
 def utc(t):
     return datetime.fromtimestamp(t,timezone.utc).isoformat(timespec="milliseconds")
 
-def extract(raw,begin,end,face,ip=None):
+def extract(raw,begin,end,face,ip=None,include_flags=False):
     e=parse_record(raw,assume_utc=True)
     if e is None or e.kind!="flow": return None
     if getattr(e,face["side"])!=face["index"] or raw.get("direction") is None or int(raw["direction"])!=face["face"]: return None
@@ -29,16 +29,21 @@ def extract(raw,begin,end,face,ip=None):
     row=(bucket,src,dst,e.protocol,e.dst_port,e.input_if,e.output_if,e.bytes,e.packets,1)
     # Zero or absent port is never usable for deterministic NAT attribution.
     port=e.src_port if e.protocol in ("tcp","udp") and 1<=e.src_port<=65535 else None
-    return row,port,e.start,e.end
+    evidence=(row,port,e.start,e.end)
+    return evidence+(e.tcp_flags,) if include_flags else evidence
 
 def analyze_events(events,face,cfg,pools):
     report=c.analyze([x[0] for x in events],face,cfg["limits"],cfg["infrastructure"],pools)
     ranked={(x["src"],x["protocol"]):x for x in report["rank"]}
     by_tuple=defaultdict(dict);by_port=defaultdict(dict);missing=defaultdict(int)
-    for row,sport,first,last in events:
+    flags=defaultdict(lambda:defaultdict(c.new_metric))
+    for event in events:
+        row,sport,first,last=event[:4]
         _,src,dst,proto,dport,inp,out,b,p,r=row
         key=(src,proto)
         if key not in ranked or proto not in ("tcp","udp"): continue
+        if proto=="tcp" and len(event)>4 and event[4] in ("S","A","R"):
+            c.add(flags[key][(row[0],event[4])],b,p,r)
         if sport is None:
             missing[key]+=1
             continue
@@ -49,12 +54,21 @@ def analyze_events(events,face,cfg,pools):
         return sorted(items,key=lambda kv:(-kv[1][0][0],-kv[1][0][1],kv[0]))
     for key,x in ranked.items():
         tuples=sort(by_tuple[key].items());ports=sort(by_port[key].items())
+        # NetFlow flags are accumulated per record, not exact per-packet flags.
+        x["tcp_flag_evidence"]={flag:max((c.metrics(m,60) for (t,f),m in flags[key].items() if f==flag),
+                                            key=lambda m:m["pps"],default=None) for flag in ("S","A","R")} if key[1]=="tcp" else {}
+        for flag,label in (("S","SYN"),("A","ACK"),("R","RST")):
+            rate=x["tcp_flag_evidence"].get(flag)
+            if rate and rate["pps"]>=cfg["limits"]["pps"]:
+                x["signals"].append("PPS elevado em registros TCP "+label)
+                x["severity"]="high"
         x["source_port_missing_records"]=missing[key]
         x["source_port_count"]=len(ports)
         x["source_ports_limited"]=len(tuples)>MAX_PORT_EVIDENCE or len(ports)>MAX_PORT_EVIDENCE
         x["source_ports"]=[dict(src_port=k,first_utc=utc(v[1]),last_utc=utc(v[2]),**c.metrics(v[0],c.WINDOW*60)) for k,v in ports[:MAX_PORT_EVIDENCE]]
         x["port_evidence"]=[dict(src_port=k[0],dst=k[1],dst_port=k[2],input_if=k[3],output_if=k[4],
             first_utc=utc(v[1]),last_utc=utc(v[2]),**c.metrics(v[0],c.WINDOW*60)) for k,v in tuples[:MAX_PORT_EVIDENCE]]
+    report["signals"]=max(report["signals"],sum(bool(x["signals"]) for x in report["rank"]))
     return report
 
 def collect(cfg,end,folder=None,now=None,ip=None,decoder=decode_file):
@@ -79,7 +93,7 @@ def collect(cfg,end,folder=None,now=None,ip=None,decoder=decode_file):
                 for face in cfg["interfaces"]:
                     index=face["index"]
                     if index in overflow: continue
-                    event=extract(raw,begin,end,face,ip)
+                    event=extract(raw,begin,end,face,ip,include_flags=True)
                     if event is not None:
                         if len(events[index])>=c.MAX_ROWS:
                             overflow.add(index);events[index].clear()
