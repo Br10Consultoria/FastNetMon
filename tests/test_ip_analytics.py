@@ -1,5 +1,6 @@
 import unittest
-from fmn_filters.ip_analytics import aggregate,prefix,INSERT_PAIR
+from fmn_filters.ip_analytics import aggregate,prefix,INSERT_PAIR,recovery_candidates
+from pathlib import Path
 from fmn_filters.enrichment import Enricher
 from fmn_filters.parsers import parse_record
 
@@ -74,6 +75,17 @@ class IPAnalyticsTests(unittest.TestCase):
         row=sample()
         row["proto"]=50
         self.assertEqual(parse_record(row,assume_utc=True).protocol,"esp")
+
+
+    def test_recovery_selects_only_named_interval(self):
+        paths=[Path("nfcapd."+name) for name in ("20261213201630","20261213201700","20261214080000","20261214081500")]
+        self.assertEqual(recovery_candidates(paths,"huawei","nfcapd.20261213201700","nfcapd.20261214081500",48),paths[1:3])
+        self.assertEqual(recovery_candidates(paths,"huawei",None,None,1),paths)
+        for source,age in (("mikrotik",24),("huawei",49)):
+            with self.assertRaises(ValueError):
+                recovery_candidates(paths,source,paths[1].name,None,age)
+        with self.assertRaises(ValueError):
+            recovery_candidates(paths,"huawei","nfcapd.20261299999999",None,24)
 
 
 if __name__=="__main__":

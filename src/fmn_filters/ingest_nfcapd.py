@@ -28,7 +28,9 @@ def candidates(directory, now, min_age=45, max_age=3600):
     return [p for _, p in sorted(found)]
 
 
-def decode_file(path, now, max_file_bytes=32 * 1024 * 1024):
+def decode_file(path, now, max_file_bytes=32 * 1024 * 1024, *, max_flow_age_hours=4):
+    if not 4 <= max_flow_age_hours <= 52:
+        raise ValueError("Janela de fluxo fora do limite seguro (4-52h)")
     before = path.stat()
     if before.st_size > max_file_bytes:
         raise ValueError("Arquivo maior que limite configurado: " + path.name)
@@ -48,7 +50,7 @@ def decode_file(path, now, max_file_bytes=32 * 1024 * 1024):
         event = parse_record(raw, assume_utc=True)
         if event is None or event.kind != "flow":
             continue
-        if event.end > now + 300 or event.end < now - 4 * 3600:
+        if event.end > now + 300 or event.end < now - max_flow_age_hours * 3600:
             raise ValueError("Horario do fluxo fora da janela segura: " + path.name)
         count += 1
     return before, records, count

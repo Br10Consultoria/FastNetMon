@@ -131,5 +131,22 @@ class PipelineTests(unittest.TestCase):
                     decode_file(path, now)
 
 
+    def test_historical_window_only_when_explicit(self):
+        now = datetime(2026, 10, 30, 8, 0, tzinfo=timezone.utc).timestamp()
+        flow = dict(type="FLOW", first="2026-10-29T19:04:57.000",
+                    last="2026-10-29T19:04:57.000", src4_addr="8.8.8.8",
+                    dst4_addr="1.1.1.1", proto=6, in_packets=1, in_bytes=40)
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"nfcapd.20261029160600"
+            path.write_text("file")
+            with patch("fmn_filters.ingest_nfcapd.subprocess.run",
+                       return_value=type("P", (), {"stdout": json.dumps([flow])})()):
+                with self.assertRaises(ValueError):
+                    decode_file(path,now)
+                self.assertEqual(decode_file(path,now,max_flow_age_hours=28)[2],1)
+                with self.assertRaises(ValueError):
+                    decode_file(path,now,max_flow_age_hours=53)
+
+
 if __name__ == "__main__":
     unittest.main()

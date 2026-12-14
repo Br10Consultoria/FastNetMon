@@ -9,6 +9,7 @@ import argparse
 from datetime import datetime, timezone
 from ipaddress import ip_address, ip_network
 import os
+import re
 import sys
 import time
 
@@ -175,10 +176,31 @@ def sync_dimensions(client,db):
     return sync(client,db,log=print)
 
 
+def recovery_candidates(paths, source, start, end, max_age_hours):
+    if start is None:
+        if end is not None: raise ValueError("Fim de recuperacao exige inicio")
+        return paths
+    if source!="huawei" or not 1<=max_age_hours<=48:
+        raise ValueError("Recuperacao limitada ao Huawei e 48h de arquivos")
+    for name in (start,end):
+        if name is not None:
+            if not re.fullmatch(r"nfcapd\.20[0-9]{12}",name):
+                raise ValueError("Nome de arquivo de recuperacao invalido")
+            datetime.strptime(name,"nfcapd.%Y%m%d%H%M%S")
+    if end is not None and end<=start: raise ValueError("Intervalo de recuperacao invalido")
+    return [p for p in paths if not p.is_symlink() and
+            re.fullmatch(r"nfcapd\.20[0-9]{12}",p.name) and
+            p.name>=start and (end is None or p.name<end)]
+
+
 def run(source="huawei",*,max_files=20,max_age_hours=1,min_age=45,
-        dry_run=False,folder=None,enricher=None,retention_hours=168,time_budget=150):
+        dry_run=False,folder=None,enricher=None,retention_hours=168,time_budget=150,
+        recover_from_file=None,recover_until_file=None):
     directory=folder if folder is not None else ROOT/source
     eligible=candidates(directory,time.time(),min_age,max_age_hours*3600)
+    eligible=recovery_candidates(eligible,source,recover_from_file,recover_until_file,max_age_hours)
+    if recover_from_file is not None and retention_hours!=0:
+        raise ValueError("Recuperacao exige --retention-hours 0; use retencao externa")
     db=None if dry_run or not eligible else connection_from_env()
     geo=enricher or Enricher(os.getenv("ORBYMON_ASN_MMDB") or None,
                             os.getenv("ORBYMON_CITY_MMDB") or None)
@@ -202,7 +224,10 @@ def run(source="huawei",*,max_files=20,max_age_hours=1,min_age=45,
                 break
             for attempt in (1, 2):
                 try:
-                    st,records,_=decode_file(path,time.time())
+                    if recover_from_file is not None:
+                        st,records,_=decode_file(path,time.time(),max_flow_age_hours=max(4,max_age_hours+4))
+                    else:
+                        st,records,_=decode_file(path,time.time())
                     rows,count=aggregate(records,source,geo)
                     if dry_run:
                         print("DRY-RUN %s fluxos=%d pares=%d" %
@@ -258,6 +283,8 @@ def main(argv=None):
     ap.add_argument("--max-files",type=int,default=20)
     ap.add_argument("--max-age-hours",type=int,default=1)
     ap.add_argument("--min-age",type=int,default=45)
+    ap.add_argument("--recover-from-file",help="Huawei: primeiro arquivo fechado (inclusive), preserva checkpoints")
+    ap.add_argument("--recover-until-file",help="Huawei: ultimo limite de arquivo (exclusive)")
     ap.add_argument("--dry-run",action="store_true")
     ap.add_argument("--time-budget",type=int,default=150,
                     help="segundos de importacao por execucao (abaixo do TimeoutStartSec=240)")
@@ -269,7 +296,8 @@ def main(argv=None):
     try:
         run(source=a.source,max_files=a.max_files,max_age_hours=a.max_age_hours,
             min_age=a.min_age,dry_run=a.dry_run,retention_hours=a.retention_hours,
-            time_budget=a.time_budget)
+            time_budget=a.time_budget,recover_from_file=a.recover_from_file,
+            recover_until_file=a.recover_until_file)
         return 0
     except Exception as exc:
         print("FALHA: %s" % exc,file=sys.stderr)
