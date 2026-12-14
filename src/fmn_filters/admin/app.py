@@ -928,6 +928,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                     report["snmp"]=cgnat_snmp.samples(cgnat_snmp.ROOT,report["interface"]["index"],first,last)
                     for sample in report["snmp"]:
                         sample["local"]=datetime.fromtimestamp(sample["at"],zone).strftime("%H:%M:%S")
+                    report["snmp_comparison"]=cgnat_snmp.compare_window(report,report["snmp"])
                 except (OSError,ValueError,KeyError):
                     report["snmp"]=[]
             def local(t):
