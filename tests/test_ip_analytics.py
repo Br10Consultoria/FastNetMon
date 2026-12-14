@@ -1,5 +1,5 @@
 import unittest
-from fmn_filters.ip_analytics import aggregate,prefix,INSERT_PAIR,recovery_candidates
+from fmn_filters.ip_analytics import aggregate,prefix,INSERT_PAIR,recovery_candidates,recovery_batch
 from pathlib import Path
 from fmn_filters.enrichment import Enricher
 from fmn_filters.parsers import parse_record
@@ -86,6 +86,15 @@ class IPAnalyticsTests(unittest.TestCase):
                 recovery_candidates(paths,source,paths[1].name,None,age)
         with self.assertRaises(ValueError):
             recovery_candidates(paths,"huawei","nfcapd.20261299999999",None,24)
+
+    def test_recovery_reserves_recent_slots(self):
+        from unittest.mock import Mock
+        files=[]
+        for stamp in range(20):
+            p=Mock();p.stat.return_value.st_mtime=stamp*100;files.append(p)
+        result=recovery_batch(files,10,2000)
+        self.assertEqual(result[:5],files[-5:])
+        self.assertEqual(result[5:],files[:5])
 
 
 if __name__=="__main__":

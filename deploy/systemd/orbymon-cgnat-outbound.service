@@ -8,8 +8,8 @@ Group=orbymon
 WorkingDirectory=/opt/orbymon
 Environment=PYTHONPATH=/opt/orbymon/src
 EnvironmentFile=/etc/orbymon/pipeline.env
-ExecStart=/opt/orbymon/.venv/bin/python -m fmn_filters.cgnat_outbound
-TimeoutStartSec=150
+ExecStart=/opt/orbymon/.venv/bin/python -m fmn_filters.cgnat_live
+TimeoutStartSec=55
 Nice=10
 CPUQuota=100%
 MemoryMax=512M

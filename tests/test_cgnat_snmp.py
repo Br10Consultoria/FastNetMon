@@ -2,7 +2,7 @@ import unittest
 from fmn_filters.admin import cgnat_snmp as s
 class Tests(unittest.TestCase):
     def test_parse(self):
-        self.assertEqual(s.parse_values('"25GE0/5/24.4001"\n123\n10\n20\n30\n0\n123456\n',"25GE0/5/24.4001")["packets"],60)
+        self.assertEqual(s.parse_values('"25GE0/5/24.4001"\n"CGN-IN"\n123\n10\n20\n30\n0\n123456\n',"CGN-IN")["packets"],60)
         with self.assertRaises(ValueError): s.parse_values("bad\n1\n2\n3\n4\n5\n6","name")
     def test_delta_anomaly(self):
         old=dict(at=1000,identity=["a"],octets=0,packets=0,uptime=1000,discontinuity=0)

@@ -884,7 +884,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                 raise ValueError("Dia fora dos sete dias")
             start=datetime.combine(day,datetime.min.time(),zone).astimezone(timezone.utc).replace(tzinfo=None)
             end=start+timedelta(days=1)
-            rows=store._q("SELECT bucket_end,if_index,state,signals,checked_at FROM orby_cgnat_outbound_windows WHERE bucket_end>%s AND bucket_end<=%s ORDER BY bucket_end DESC,if_index LIMIT 1152",(start,end))
+            rows=store._q("SELECT bucket_end,if_index,state,signals,checked_at FROM orby_cgnat_outbound_windows WHERE bucket_end>%s AND bucket_end<=%s ORDER BY bucket_end DESC,if_index LIMIT 5760",(start,end))
             selected=day.isoformat()
             window=request.args.get("window","")[:19]
             if window:

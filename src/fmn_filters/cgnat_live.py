@@ -1,0 +1,169 @@
+"""Bounded passive Huawei raw-flow investigation; no dependency on F2 import."""
+from collections import defaultdict
+from datetime import datetime,timedelta,timezone
+from ipaddress import ip_address
+from pathlib import Path
+import argparse,json,time
+from . import cgnat_outbound as c
+from .ingest_nfcapd import decode_file,ROOT
+from .parsers import parse_record
+
+LAG=3
+LOOKAHEAD=2
+MAX_PORT_EVIDENCE=20
+
+def live_end(now=None):
+    return (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(tzinfo=None,second=0,microsecond=0)-timedelta(minutes=LAG)
+
+def utc(t):
+    return datetime.fromtimestamp(t,timezone.utc).isoformat(timespec="milliseconds")
+
+def extract(raw,begin,end,face,ip=None):
+    e=parse_record(raw,assume_utc=True)
+    if e is None or e.kind!="flow": return None
+    if getattr(e,face["side"])!=face["index"] or raw.get("direction") is None or int(raw["direction"])!=face["face"]: return None
+    bucket=datetime.fromtimestamp(e.end,timezone.utc).replace(tzinfo=None,second=0,microsecond=0)
+    if not begin<=bucket<end: return None
+    src=str(ip_address(e.src_ip));dst=str(ip_address(e.dst_ip))
+    if ip is not None and src!=ip: return None
+    row=(bucket,src,dst,e.protocol,e.dst_port,e.input_if,e.output_if,e.bytes,e.packets,1)
+    # Zero or absent port is never usable for deterministic NAT attribution.
+    port=e.src_port if e.protocol in ("tcp","udp") and 1<=e.src_port<=65535 else None
+    return row,port,e.start,e.end
+
+def analyze_events(events,face,cfg,pools):
+    report=c.analyze([x[0] for x in events],face,cfg["limits"],cfg["infrastructure"],pools)
+    ranked={(x["src"],x["protocol"]):x for x in report["rank"]}
+    by_tuple=defaultdict(dict);by_port=defaultdict(dict);missing=defaultdict(int)
+    for row,sport,first,last in events:
+        _,src,dst,proto,dport,inp,out,b,p,r=row
+        key=(src,proto)
+        if key not in ranked or proto not in ("tcp","udp"): continue
+        if sport is None:
+            missing[key]+=1
+            continue
+        for store,k in ((by_tuple,(sport,dst,dport,inp,out)),(by_port,sport)):
+            entry=store[key].setdefault(k,[c.new_metric(),first,last])
+            c.add(entry[0],b,p,r);entry[1]=min(entry[1],first);entry[2]=max(entry[2],last)
+    def sort(items):
+        return sorted(items,key=lambda kv:(-kv[1][0][0],-kv[1][0][1],kv[0]))
+    for key,x in ranked.items():
+        tuples=sort(by_tuple[key].items());ports=sort(by_port[key].items())
+        x["source_port_missing_records"]=missing[key]
+        x["source_port_count"]=len(ports)
+        x["source_ports_limited"]=len(tuples)>MAX_PORT_EVIDENCE or len(ports)>MAX_PORT_EVIDENCE
+        x["source_ports"]=[dict(src_port=k,first_utc=utc(v[1]),last_utc=utc(v[2]),**c.metrics(v[0],c.WINDOW*60)) for k,v in ports[:MAX_PORT_EVIDENCE]]
+        x["port_evidence"]=[dict(src_port=k[0],dst=k[1],dst_port=k[2],input_if=k[3],output_if=k[4],
+            first_utc=utc(v[1]),last_utc=utc(v[2]),**c.metrics(v[0],c.WINDOW*60)) for k,v in tuples[:MAX_PORT_EVIDENCE]]
+    return report
+
+def collect(cfg,end,folder=None,now=None,ip=None,decoder=decode_file):
+    begin=end-timedelta(minutes=c.WINDOW)
+    folder=Path(folder) if folder is not None else ROOT/"huawei"
+    now=time.time() if now is None else now
+    names=c.expected_names(begin,end+timedelta(minutes=LOOKAHEAD),cfg["zone"])
+    coverage=dict(expected=len(names),completed=0,missing=[],errors=[])
+    events={face["index"]:[] for face in cfg["interfaces"]}
+    overflow=set()
+    for name in names:
+        path=folder/name
+        try:
+            st=path.stat()
+            if path.is_symlink() or not path.is_file() or st.st_size<=0 or now-st.st_mtime<45:
+                coverage["missing"].append(name);continue
+        except FileNotFoundError:
+            coverage["missing"].append(name);continue
+        try:
+            _,records,_=decoder(path,now,max_flow_age_hours=52)
+            for raw in records:
+                for face in cfg["interfaces"]:
+                    index=face["index"]
+                    if index in overflow: continue
+                    event=extract(raw,begin,end,face,ip)
+                    if event is not None:
+                        if len(events[index])>=c.MAX_ROWS:
+                            overflow.add(index);events[index].clear()
+                        else: events[index].append(event)
+            coverage["completed"]+=1
+        except Exception as exc:
+            # Never advertise a complete window when a decoder failed.
+            coverage["errors"].append(dict(file=name,error=type(exc).__name__))
+    reports=[]
+    for face in cfg["interfaces"]:
+        index=face["index"]
+        incomplete=bool(coverage["missing"] or coverage["errors"])
+        report=dict(engine="raw_v1",interface=face,begin=str(begin),end=str(end),
+            state="incomplete" if incomplete else "no_observations",coverage=coverage,
+            reason="arquivos da janela ou margem de exportacao ausentes/falhos" if incomplete else "sem fluxos na face",
+            signals=0,rank=[],minutes=[],observed=0,limits=cfg["limits"])
+        if index in overflow:
+            report.update(state="error",reason="limite de registros excedido")
+        elif events[index]:
+            report.update(analyze_events(events[index],face,cfg,cfg.get("cgnat_pools",[])))
+            if not incomplete: report.update(state="observed",reason="")
+        reports.append(report)
+    return reports
+
+def recurrence(db,report,end):
+    # At most twelve prior nonoverlapping windows; ranks are bounded, not an exhaustive history.
+    with db.cursor() as cur:
+        cur.execute("""SET STATEMENT max_statement_time=5 FOR SELECT bucket_end,detail
+FROM orby_cgnat_outbound_windows WHERE if_index=%s AND bucket_end BETWEEN %s AND %s
+AND state='observed' ORDER BY bucket_end DESC LIMIT 60""",
+        (report["interface"]["index"],end-timedelta(hours=1),end-timedelta(minutes=c.WINDOW)))
+        previous=cur.fetchall()
+    selected=[];limit=end
+    for t,detail in previous:
+        if t>limit-timedelta(minutes=c.WINDOW): continue
+        selected.append(json.loads(detail));limit=t
+        if len(selected)>=12: break
+    for x in report["rank"]:
+        if not x["signals"]: continue
+        k=(x["src"],x["protocol"]);pairs={(e["dst"],e["port"]) for e in x["evidence"]}
+        matched=0;same=set()
+        for r in selected:
+            for f in r.get("rank",[]):
+                if (f["src"],f["protocol"])==k and f.get("signals"):
+                    matched+=1;same.update(pairs & {(e["dst"],e["port"]) for e in f["evidence"]});break
+        x["recurrence"]=dict(previous_windows=matched,available_windows=len(selected),common_destinations=len(same))
+
+def main(argv=None):
+    from .bidir_config import read_config,load_profile
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--end",help="fim da janela de 5 min, ISO com fuso e minuto inteiro")
+    p.add_argument("--dry-run",action="store_true");p.add_argument("--json",action="store_true")
+    p.add_argument("--ip",help="origem exata; somente dry-run")
+    a=p.parse_args(argv);end=live_end()
+    if a.ip and not a.dry_run: p.error("--ip exige --dry-run")
+    if a.end:
+        t=datetime.fromisoformat(a.end.replace("Z","+00:00"))
+        if t.tzinfo is None: p.error("informe fuso")
+        t=t.astimezone(timezone.utc).replace(tzinfo=None)
+        if t.second or t.microsecond or not end-timedelta(hours=48)<t<=end: p.error("janela fechada nos ultimos 48h")
+        end=t
+    cfg=c.load();bidir=read_config("/etc/orbymon/bidir.json");profile=load_profile(bidir)
+    cfg["infrastructure"]+=profile.get("infrastructure_public_cidrs",[])+bidir.get("extra_infrastructure_cidrs",[])
+    cfg["cgnat_pools"]=c.effective_pools(cfg,profile)
+    reports=collect(cfg,end,ip=str(ip_address(a.ip)) if a.ip else None)
+    for r in reports:
+        print("CGNAT LIVE UTC",end,r["interface"]["index"],r["state"],"arquivos",
+            r["coverage"]["completed"],"/",r["coverage"]["expected"],"registros",r["observed"],"sinais",r["signals"],flush=True)
+        for x in r["rank"]:
+            if x.get("severity")=="high":
+                print("CGNAT LIVE candidato",x["src"],x["protocol"],x["peak"]["mbps"],"Mbps",
+                      x["peak_pps"]["pps"],"PPS",flush=True)
+    if a.json: print(json.dumps(reports,ensure_ascii=False,allow_nan=False),flush=True)
+    if not a.dry_run:
+        from .mysql_sink import connection_from_env
+        db=connection_from_env(read_timeout=10,write_timeout=10)
+        try:
+            for r in reports:
+                if r["state"]=="observed":
+                    try: recurrence(db,r,end)
+                    except Exception:
+                        db.rollback()
+                        print("CGNAT LIVE recorrencia indisponivel",flush=True)
+                c.persist(db,r,end)
+        finally: db.close()
+    return int(any(r["state"]=="error" for r in reports))
+if __name__=="__main__": raise SystemExit(main())

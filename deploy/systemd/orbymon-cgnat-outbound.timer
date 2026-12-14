@@ -1,8 +1,8 @@
 [Unit]
-Description=OrbyFlow - janelas CGNAT de cinco minutos
+Description=OrbyFlow - analise CGNAT recente a cada minuto
 [Timer]
 Unit=orbymon-cgnat-outbound.service
-OnCalendar=*-*-* *:00/5:35
+OnCalendar=*-*-* *:*:35
 AccuracySec=5s
 [Install]
 WantedBy=timers.target

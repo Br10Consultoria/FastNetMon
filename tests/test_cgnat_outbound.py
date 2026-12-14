@@ -65,3 +65,11 @@ class Tests(unittest.TestCase):
             result=c.run(db,c.validate({"interfaces":[FACE]}),T,dry=True)
         read.assert_not_called()
         self.assertEqual(result[0]["state"],"incomplete")
+
+    def test_common_https_not_scan_but_volume_still_detected(self):
+        rows=[row("192.0.2.1","198.51.100."+str(i),"tcp",443,10,pps=10) for i in range(1,31)]
+        x=c.analyze(rows,FACE,c.LIMITS)["rank"][0]
+        self.assertEqual(x["signals"],["volume de saida elevado"])
+        self.assertEqual(x["severity"],"high")
+        rows=[row("192.0.2.1","198.51.100."+str(i),"udp",443,.01,pps=10) for i in range(1,31)]
+        self.assertEqual(c.analyze(rows,FACE,c.LIMITS)["rank"][0]["signals"],[])

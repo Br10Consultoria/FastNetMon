@@ -12,6 +12,7 @@ LAG=5
 MAX_ROWS=100000
 MAX_SIGNALS=80
 MAX_EVIDENCE=8
+COMMON_HORIZONTAL_PORTS={"tcp":{80,443},"udp":{53,123,443}}
 LIMITS={"udp_mbps":100,"tcp_mbps":200,"pps":25000,"horizontal":30,"vertical":20,
         "udp80_mbps":20,"udp80_destinations":3}
 def validate(cfg):
@@ -121,13 +122,17 @@ def analyze(rows,face,limits,infra=(),pools=()):
             horizontal[(key,port)].add(str(dst))
             vertical[(key,str(dst))].add(port)
     by_key=defaultdict(list)
+    udp80_bytes=defaultdict(float)
     for (key,dst,port,inp,out),m in groups.items():
         by_key[key].append(dict(dst=dst,port=port,input_if=inp,output_if=out,**metrics(m,WINDOW*60)))
+        if key[1]=="udp" and port==80: udp80_bytes[key]+=m[0]
     peak=defaultdict(list)
     for (key,bucket),m in mins.items():
         peak[key].append(dict(at=str(bucket),**metrics(m,60)))
     h=defaultdict(list);v=defaultdict(list)
-    for (key,port),d in horizontal.items(): h[key].append((len(d),port))
+    for (key,port),d in horizontal.items():
+        if port not in COMMON_HORIZONTAL_PORTS.get(key[1],set()):
+            h[key].append((len(d),port))
     for (key,dst),p in vertical.items(): v[key].append((len(p),dst))
     result=[]
     for key,m in totals.items():
@@ -137,7 +142,7 @@ def analyze(rows,face,limits,infra=(),pools=()):
         packet_peak=max(peak[key],key=lambda x:x["pps"])
         hc,hport=max(h[key],default=(0,0));vc,vdst=max(v[key],default=(0,""))
         evidence=sorted(by_key[key],key=lambda x:(-x["mbps"],-x["pps"],x["dst"],x["port"]))
-        udp80=sum(x["mbps"] for x in evidence if x["port"]==80) if proto=="udp" else 0
+        udp80=udp80_bytes[key]*8/(WINDOW*60)/1e6
         udp80_count=len(horizontal.get((key,80),()))
         signals=[]
         if proto in ("tcp","udp") and (minute["mbps"]>=limits[proto+"_mbps"] or packet_peak["pps"]>=limits["pps"]):
@@ -146,17 +151,31 @@ def analyze(rows,face,limits,infra=(),pools=()):
         if proto in ("tcp","udp") and vc>=limits["vertical"]: signals.append("padrao vertical")
         if proto=="udp" and udp80>=limits["udp80_mbps"] and udp80_count>=limits["udp80_destinations"]:
             signals.append("UDP/80 volumoso em multiplos destinos")
-        result.append(dict(src=src,protocol=proto,category=label,signals=signals,peak=minute,peak_pps=packet_peak,
+        severity="high" if "volume de saida elevado" in signals or "UDP/80 volumoso em multiplos destinos" in signals else "review" if signals else "observed"
+        result.append(dict(src=src,protocol=proto,category=label,signals=signals,severity=severity,peak=minute,peak_pps=packet_peak,
                            destinations=len(peers[key]),ports=len(ports[key]),horizontal=dict(count=hc,port=hport),
                            vertical=dict(count=vc,dst=vdst),udp80_mbps=round(udp80,2),
                            udp80_destinations=udp80_count,**metrics(m,WINDOW*60),
                            evidence=evidence[:MAX_EVIDENCE],evidence_limited=len(evidence)>MAX_EVIDENCE))
     # All signals count, bounded UI. Rank suspicious first, then observed traffic.
-    result.sort(key=lambda x:(not bool(x["signals"]),-x["peak"]["mbps"],-x["peak_pps"]["pps"],x["src"]))
+    result.sort(key=lambda x:({"high":0,"review":1,"observed":2}[x["severity"]],-x["peak"]["mbps"],-x["peak_pps"]["pps"],x["src"]))
     count=sum(bool(x["signals"]) for x in result)
     return dict(observed=len(rows),origins=len({x["src"] for x in result}),signals=count,
                 limited=len(result)>MAX_SIGNALS,rank=result[:MAX_SIGNALS],
                 minutes=[dict(at=str(t),**metrics(m,60)) for t,m in sorted(all_min.items())])
+
+def persist(db,report,end):
+    # Preserve successful raw evidence against incomplete or historical replay.
+    with db.cursor() as cur:
+        cur.execute("""INSERT INTO orby_cgnat_outbound_windows
+(bucket_end,if_index,state,signals,detail,checked_at) VALUES (%s,%s,%s,%s,%s,UTC_TIMESTAMP())
+ON DUPLICATE KEY UPDATE detail=IF(state='observed' AND (VALUES(state)!='observed' OR (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(detail,'$.engine')),'')='raw_v1' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(VALUES(detail),'$.engine')),'')!='raw_v1')),detail,VALUES(detail)),
+signals=IF(state='observed' AND (VALUES(state)!='observed' OR (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(detail,'$.engine')),'')='raw_v1' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(VALUES(detail),'$.engine')),'')!='raw_v1')),signals,VALUES(signals)),
+checked_at=IF(state='observed' AND (VALUES(state)!='observed' OR (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(detail,'$.engine')),'')='raw_v1' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(VALUES(detail),'$.engine')),'')!='raw_v1')),checked_at,VALUES(checked_at)),
+state=IF(state='observed' AND (VALUES(state)!='observed' OR (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(detail,'$.engine')),'')='raw_v1' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(VALUES(detail),'$.engine')),'')!='raw_v1')),state,VALUES(state))""",
+                    (end,report["interface"]["index"],report["state"],report["signals"],json.dumps(report,ensure_ascii=False,allow_nan=False)))
+        cur.execute("DELETE FROM orby_cgnat_outbound_windows WHERE bucket_end < UTC_TIMESTAMP()-INTERVAL 7 DAY LIMIT 1000")
+    db.commit()
 
 def run(db,cfg,end,dry=False,pools=()):
     begin=end-timedelta(minutes=WINDOW)
@@ -179,18 +198,7 @@ def run(db,cfg,end,dry=False,pools=()):
             db.rollback()
             report["state"]="error";report["reason"]="consulta/limite: "+type(exc).__name__
             print("CGNAT OUT erro",face["index"],type(exc).__name__,flush=True)
-        if not dry:
-            with db.cursor() as cur:
-                # Replays are idempotent. Do not overwrite an observed result with a failed retry.
-                cur.execute("""INSERT INTO orby_cgnat_outbound_windows
-(bucket_end,if_index,state,signals,detail,checked_at) VALUES (%s,%s,%s,%s,%s,UTC_TIMESTAMP())
-ON DUPLICATE KEY UPDATE detail=IF(state='observed' AND VALUES(state)!='observed',detail,VALUES(detail)),
-signals=IF(state='observed' AND VALUES(state)!='observed',signals,VALUES(signals)),
-checked_at=IF(state='observed' AND VALUES(state)!='observed',checked_at,VALUES(checked_at)),
-state=IF(state='observed' AND VALUES(state)!='observed',state,VALUES(state))""",
-                            (end,face["index"],report["state"],report["signals"],json.dumps(report,ensure_ascii=False,allow_nan=False)))
-                cur.execute("DELETE FROM orby_cgnat_outbound_windows WHERE bucket_end < UTC_TIMESTAMP()-INTERVAL 7 DAY LIMIT 1000")
-            db.commit()
+        if not dry: persist(db,report,end)
         results.append(report)
         print("CGNAT OUT UTC",end,face["index"],report["state"],"pares",report["observed"],"sinais",report["signals"],flush=True)
     return results

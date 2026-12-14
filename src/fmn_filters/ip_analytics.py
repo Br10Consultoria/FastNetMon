@@ -193,6 +193,14 @@ def recovery_candidates(paths, source, start, end, max_age_hours):
             p.name>=start and (end is None or p.name<end)]
 
 
+def recovery_batch(pending,max_files,now):
+    # Reserve up to eight slots for recent exports, the rest for oldest backlog.
+    recent=[p for p in pending if now-p.stat().st_mtime<=600]
+    first=recent[-min(8,max_files//2):] if max_files>=2 else []
+    selected=set(first)
+    return (first+[p for p in pending if p not in selected])[:max_files]
+
+
 def run(source="huawei",*,max_files=20,max_age_hours=1,min_age=45,
         dry_run=False,folder=None,enricher=None,retention_hours=168,time_budget=150,
         recover_from_file=None,recover_until_file=None):
@@ -213,7 +221,9 @@ def run(source="huawei",*,max_files=20,max_age_hours=1,min_age=45,
             if sent:
                 print("ClickHouse: %d lote(s) do spool reenviado(s)" % sent,flush=True)
         pending=eligible if db is None else pending_files(db,source,eligible)
-        paths=pending[:max_files]
+        paths=recovery_batch(pending,max_files,time.time()) if recover_from_file is not None and recover_until_file is None else pending[:max_files]
+        if pending:
+            print("FILA HUAWEI mais_antigo=%s mais_recente=%s atraso_antigo_s=%d" % (pending[0].name,pending[-1].name,max(0,time.time()-pending[0].stat().st_mtime)),flush=True)
         print("fonte=%s elegiveis=%d pendentes=%d lote=%d dry_run=%s" %
               (source,len(eligible),len(pending),len(paths),dry_run),flush=True)
         started=time.monotonic()
