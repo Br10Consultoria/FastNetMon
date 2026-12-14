@@ -109,8 +109,8 @@ def recurrence(db,report,end):
     with db.cursor() as cur:
         cur.execute("""SET STATEMENT max_statement_time=5 FOR SELECT bucket_end,detail
 FROM orby_cgnat_outbound_windows WHERE if_index=%s AND bucket_end BETWEEN %s AND %s
-AND state='observed' ORDER BY bucket_end DESC LIMIT 60""",
-        (report["interface"]["index"],end-timedelta(hours=1),end-timedelta(minutes=c.WINDOW)))
+AND state='observed' AND MOD(MINUTE(bucket_end),5)=MOD(%s,5) ORDER BY bucket_end DESC LIMIT 12""",
+        (report["interface"]["index"],end-timedelta(hours=1),end-timedelta(minutes=c.WINDOW),end.minute))
         previous=cur.fetchall()
     selected=[];limit=end
     for t,detail in previous:
@@ -133,8 +133,10 @@ def main(argv=None):
     p.add_argument("--end",help="fim da janela de 5 min, ISO com fuso e minuto inteiro")
     p.add_argument("--dry-run",action="store_true");p.add_argument("--json",action="store_true")
     p.add_argument("--ip",help="origem exata; somente dry-run")
+    p.add_argument("--ports",action="store_true",help="imprime evidencias de porta de origem para --ip")
     a=p.parse_args(argv);end=live_end()
     if a.ip and not a.dry_run: p.error("--ip exige --dry-run")
+    if a.ports and not a.ip: p.error("--ports exige --ip")
     if a.end:
         t=datetime.fromisoformat(a.end.replace("Z","+00:00"))
         if t.tzinfo is None: p.error("informe fuso")
@@ -152,6 +154,15 @@ def main(argv=None):
             if x.get("severity")=="high":
                 print("CGNAT LIVE candidato",x["src"],x["protocol"],x["peak"]["mbps"],"Mbps",
                       x["peak_pps"]["pps"],"PPS",flush=True)
+        if a.ports:
+            print("ORIGEM PUBLICA\tPROTO\tPORTA ORIGEM\tDESTINO\tPORTA DESTINO\tMBPS MEDIOS\tPRIMEIRO UTC\tULTIMO UTC",flush=True)
+            for x in r["rank"]:
+                for e in x["port_evidence"]:
+                    print(x["src"],x["protocol"],e["src_port"],e["dst"],e["dst_port"],e["mbps"],e["first_utc"],e["last_utc"],sep="\t",flush=True)
+                print("PORTAS",x["src"],x["protocol"],"distintas",x["source_port_count"],
+                      "sem porta",x["source_port_missing_records"],"ranking limitado",x["source_ports_limited"],flush=True)
+                for e in x["source_ports"]:
+                    print("TOTAL PORTA",x["src"],x["protocol"],e["src_port"],e["mbps"],"Mbps",e["records"],"registros",flush=True)
     if a.json: print(json.dumps(reports,ensure_ascii=False,allow_nan=False),flush=True)
     if not a.dry_run:
         from .mysql_sink import connection_from_env

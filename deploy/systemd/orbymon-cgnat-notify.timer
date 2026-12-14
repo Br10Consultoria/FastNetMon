@@ -1,0 +1,8 @@
+[Unit]
+Description=OrbyFlow - avisos recentes CGNAT
+[Timer]
+Unit=orbymon-cgnat-notify.service
+OnCalendar=*-*-* *:00/2:55
+AccuracySec=5s
+[Install]
+WantedBy=timers.target
