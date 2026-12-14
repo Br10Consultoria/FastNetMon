@@ -25,7 +25,7 @@ class DashboardImportTests(unittest.TestCase):
                                       "orbyflow-alarmes.json",   # gerado por grafana/build_alarms.py
                                       "orbyflow-c2-botnets.json",  # gerado por grafana/build_c2.py
                                       "orbyflow-grupos-asn.json",  # gerado por grafana/build_asn_groups.py
-                                      "orbyflow-analise-ataques.json"})  # grafana/build_attack_analysis.py
+                                      "orbyflow-cgnat-investigacao.json", "orbyflow-analise-ataques.json"})  # grafana/build_attack_analysis.py
 
     def test_no_provider_specific_blocks(self):
         for path in DASH.glob("*.json"):
@@ -46,7 +46,7 @@ class DashboardImportTests(unittest.TestCase):
             for p in d["panels"]:
                 for t in p.get("targets", []):
                     self.assertEqual(t["datasource"], {"type": "mysql", "uid": "orbyflow-mysql"})
-        self.assertEqual(len(uids), 14)
+        self.assertEqual(len(uids), 15)
 
     def test_cgnat_ports_dashboard_is_generated(self):
         sys.path.insert(0, str(ROOT / "grafana"))
