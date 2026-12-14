@@ -39,3 +39,20 @@ class NetmapTests(unittest.TestCase):
             p.write_text(EXPORT.replace("to-ports=12112-13119","out-interface=wan to-ports=12112-13119"))
             with self.assertRaises(ValueError):
                 import_export(p,START,END)
+
+    def test_private_archive_does_not_mutate_public_report(self):
+        from fmn_filters.netmap_lookup import archive_report
+        import copy
+        with TemporaryDirectory() as d:
+            root=Path(d);p=root/"nat.rsc";p.write_text(EXPORT)
+            p.write_text(json.dumps(import_export(p,START,END)))
+            snapshot=load_snapshot(p)
+            report=dict(state="observed",end="2026-12-14 11:05:00",interface=dict(role="post_nat",index=181),
+                        rank=[dict(src="192.0.2.145",category="CGNAT compartilhado",protocol="udp",signals=["test"],
+                                   port_evidence=[dict(src_port=12487,first_utc="2026-12-14T11:00:00Z",last_utc="2026-12-14T11:01:00Z")])])
+            before=copy.deepcopy(report)
+            self.assertEqual(archive_report(report,snapshot,root),1)
+            self.assertEqual(report,before)
+            f=next(root.glob("netmap-*.json"))
+            self.assertEqual(f.stat().st_mode & 0o777,0o600)
+            self.assertEqual(json.loads(f.read_text())["evidence"][0]["netmap_candidate"]["candidates"],["100.80.5.145"])
