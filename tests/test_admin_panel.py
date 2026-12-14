@@ -580,6 +580,17 @@ class PanelTests(unittest.TestCase):
         self.post("/usuarios",action="reset2fa",uid=str(user["id"]))
         self.assertTrue(self.db.user(uid=user["id"])["totp_enabled"])
 
+    def test_cgnat_outbound_requires_allowlist(self):
+        self.assertEqual(self.c.get("/cgnat-saida").status_code,302)
+        user=self.login()
+        self.assertEqual(self.c.get("/cgnat-saida").status_code,403)
+        self.env["ORBYMON_NAT_ALLOWED_UIDS"]=str(user["id"])
+        with mock.patch("fmn_filters.cgnat_outbound.load",return_value={"zone":"America/Bahia"}):
+            with mock.patch.object(self.store,"_q",return_value=[]):
+                r=self.c.get("/cgnat-saida")
+                self.assertEqual(r.status_code,200)
+                self.assertIn(b"CGNAT",r.data)
+
     def test_nat_security_requires_allowlist(self):
         self.assertEqual(self.c.get("/cgnat-seguranca").status_code,302)
         user=self.login()
