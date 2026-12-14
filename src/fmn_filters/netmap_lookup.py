@@ -138,11 +138,19 @@ def annotate_report(report, snapshot, signals_only=False):
                                signals=origin.get("signals",[]),**e,netmap_candidate=candidate))
     return result
 
+def prune_archive(directory,now=None):
+    now=time.time() if now is None else now
+    files=sorted((p for p in directory.glob("netmap-*.json") if not p.is_symlink() and p.is_file()),
+                 key=lambda p:p.stat().st_mtime,reverse=True)
+    for i,p in enumerate(files):
+        if i>=300 or now-p.stat().st_mtime>7*86400: p.unlink()
+
 def archive_report(report,snapshot,directory,now=None):
     """Keep bounded local evidence only; callers opt in and provision a private directory."""
     directory=Path(directory)
     if directory.is_symlink() or not directory.is_dir() or directory.stat().st_mode & 0o077:
         raise ValueError("NETMAP evidence directory must be private (0700)")
+    prune_archive(directory,now)
     if report.get("state")!="observed":
         return 0
     rows=annotate_report(report,snapshot,signals_only=True)
@@ -161,11 +169,7 @@ def archive_report(report,snapshot,directory,now=None):
         os.replace(tmp,directory/name)
     finally:
         if os.path.exists(tmp): os.unlink(tmp)
-    now=time.time() if now is None else now
-    files=sorted((p for p in directory.glob("netmap-*.json") if not p.is_symlink() and p.is_file()),
-                 key=lambda p:p.stat().st_mtime,reverse=True)
-    for i,p in enumerate(files):
-        if i>=300 or now-p.stat().st_mtime>7*86400: p.unlink()
+    prune_archive(directory,now)
     return len(rows)
 
 def main(argv=None):
