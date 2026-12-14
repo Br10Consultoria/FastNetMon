@@ -894,6 +894,16 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                 t=rows[0][0] if rows else None
             if t:
                 reports=[json.loads(r[0]) for r in store._q("SELECT detail FROM orby_cgnat_outbound_windows WHERE bucket_end=%s ORDER BY if_index",(t,))]
+            from . import cgnat_snmp
+            for report in reports:
+                try:
+                    first=datetime.fromisoformat(report["begin"]).replace(tzinfo=timezone.utc)
+                    last=datetime.fromisoformat(report["end"]).replace(tzinfo=timezone.utc)
+                    report["snmp"]=cgnat_snmp.samples(cgnat_snmp.ROOT,report["interface"]["index"],first,last)
+                    for sample in report["snmp"]:
+                        sample["local"]=datetime.fromtimestamp(sample["at"],zone).strftime("%H:%M:%S")
+                except (OSError,ValueError,KeyError):
+                    report["snmp"]=[]
             def local(t):
                 return t.replace(tzinfo=timezone.utc).astimezone(zone).strftime("%d/%m %H:%M")
             windows=[dict(label=local(r[0]),value=r[0].isoformat(),index=r[1],state=r[2],signals=r[3]) for r in rows]

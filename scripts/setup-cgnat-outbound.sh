@@ -23,7 +23,7 @@ while IFS= read -r host; do
   mariadb -e "GRANT SELECT ON orbymon.orby_ip_ingested_files TO '$DB_USER'@'$host'"
 done <<< "$HOSTS"
 mariadb -e "GRANT SELECT ON orbymon.orby_cgnat_outbound_windows TO 'orbymon_admin'@'127.0.0.1'"
-install -m 0644 deploy/systemd/orbymon-cgnat-outbound.{service,timer} /etc/systemd/system/
+install -m 0644 deploy/systemd/orbymon-cgnat-outbound.{service,timer} deploy/systemd/orbymon-cgnat-snmp.{service,timer} /etc/systemd/system/
 systemctl daemon-reload
 systemctl restart orbymon-admin.service
 echo "Instalado. Execute o teste antes de ativar o timer. Nenhuma alteracao de roteador."

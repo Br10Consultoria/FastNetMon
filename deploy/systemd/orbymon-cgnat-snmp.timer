@@ -1,0 +1,8 @@
+[Unit]
+Description=OrbyFlow - amostra leve de contadores CGNAT
+[Timer]
+Unit=orbymon-cgnat-snmp.service
+OnCalendar=*-*-* *:*:10
+AccuracySec=3s
+[Install]
+WantedBy=timers.target
