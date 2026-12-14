@@ -9,24 +9,30 @@ from ..cgnat_outbound import load
 
 ROOT=inv.ROOT
 # IF-MIB 64-bit octets, unicast, multicast and broadcast; discontinuity; sysUpTime.
-def oids(index,side):
+def oids(index,side,both=False):
     in_side=side=="input_if"
     cols=(6,7,8,9) if in_side else (10,11,12,13)
-    return [".1.3.6.1.2.1.31.1.1.1.1."+str(index),".1.3.6.1.2.1.31.1.1.1.18."+str(index)]+[
+    result = [".1.3.6.1.2.1.31.1.1.1.1."+str(index),".1.3.6.1.2.1.31.1.1.1.18."+str(index)]+[
         ".1.3.6.1.2.1.31.1.1.1."+str(col)+"."+str(index) for col in cols]+[
         ".1.3.6.1.2.1.31.1.1.1.19."+str(index),".1.3.6.1.2.1.1.3.0"]
+    if both:
+        result += [".1.3.6.1.2.1.31.1.1.1."+str(col)+"."+str(index) for col in ((10,11,12,13) if in_side else (6,7,8,9))]
+    return result
 
 def parse_values(output,name):
     lines=output.strip().splitlines()
-    if len(lines)!=8: raise ValueError("if_mib_incompleto")
+    if len(lines) not in (8,12): raise ValueError("if_mib_incompleto")
     actual,alias=(x.strip().strip('"') for x in lines[:2])
     if not actual or name not in (actual,alias): raise ValueError("interface_divergente")
     if any(not re.fullmatch(r"\d+",x.strip()) for x in lines[2:]):
         raise ValueError("contador_nao_numerico")
     nums=[int(x) for x in lines[2:]]
-    if any(x>=2**64 for x in nums[:4]) or any(x>=2**32 for x in nums[4:]):
+    if any(x>=2**64 for x in nums[:4]+nums[6:]) or any(x>=2**32 for x in nums[4:6]):
         raise ValueError("contador invalido")
-    return dict(if_name=actual,octets=nums[0],packets=sum(nums[1:4]),discontinuity=nums[4],uptime=nums[5])
+    result=dict(if_name=actual,octets=nums[0],packets=sum(nums[1:4]),discontinuity=nums[4],uptime=nums[5])
+    if len(nums)==10:
+        result["opposite"]=dict(octets=nums[6],packets=sum(nums[7:10]),discontinuity=nums[4],uptime=nums[5])
+    return result
 
 def probe(device,index,side,name):
     device=inv.validate(device)
@@ -44,7 +50,7 @@ def probe(device,index,side,name):
             if "\n" in line or "\r" in line: raise ValueError("configuracao SNMP invalida")
         p=Path(d)/"snmp.conf";p.write_text("\n".join(lines)+"\n");p.chmod(0o600)
         env={**os.environ,"SNMPCONFPATH":d,"HOME":d,"LC_ALL":"C"}
-        result=subprocess.run(["/usr/bin/snmpget","-v"+device["version"],"-Oqv","-Ot","-t","2","-r","0",target,*oids(index,side)],
+        result=subprocess.run(["/usr/bin/snmpget","-v"+device["version"],"-Oqv","-Ot","-t","2","-r","0",target,*oids(index,side,both=True)],
                               env=env,capture_output=True,text=True,timeout=6)
         if result.returncode: raise RuntimeError("snmpget_falhou")
         return parse_values(result.stdout,name)
@@ -79,6 +85,33 @@ def samples(root,index,begin,end):
         out.extend(r for r in rows if begin.timestamp()<r["at"]<=end.timestamp())
     return sorted(out,key=lambda r:r["at"])
 
+def compare_window(report,rows):
+    """Approximate same-window comparison; end-bucket flow estimates are not packet counters."""
+    begin=datetime.fromisoformat(report["begin"]).replace(tzinfo=timezone.utc).timestamp()
+    end=datetime.fromisoformat(report["end"]).replace(tzinfo=timezone.utc).timestamp()
+    if end<=begin: raise ValueError("invalid window")
+    seconds=0.0;octet_rate=0.0;packet_rate=0.0
+    for r in rows:
+        if r.get("state")!="observed": continue
+        overlap=max(0.0,min(end,r["at"])-max(begin,r["at"]-r["seconds"]))
+        seconds+=overlap
+        octet_rate+=r["mbps"]*overlap
+        packet_rate+=r["pps"]*overlap
+    if seconds < (end-begin)*0.8 or seconds > end-begin+1:
+        return dict(state="snmp_incomplete",coverage=round(seconds/(end-begin),2))
+    result=dict(state="flow_incomplete" if report["state"]!="observed" else "compared",
+                coverage=round(seconds/(end-begin),2),snmp_mbps=round(octet_rate/seconds,2),snmp_pps=round(packet_rate/seconds,1))
+    if report["state"]!="observed": return result
+    mins=report.get("minutes",[])
+    if len(mins)!=int((end-begin)/60):
+        result["state"]="flow_minutes_incomplete";return result
+    fm=sum(r["mbps"] for r in mins)/len(mins)
+    fp=sum(r["pps"] for r in mins)/len(mins)
+    result.update(flow_mbps=round(fm,2),flow_pps=round(fp,1),
+                  mbps_ratio=round(fm/result["snmp_mbps"],2) if result["snmp_mbps"] else None,
+                  pps_ratio=round(fp/result["snmp_pps"],2) if result["snmp_pps"] else None)
+    return result
+
 def run(root=ROOT):
     cfg=load()
     inventory=inv.read(root/"snmp-devices.json",{"devices":{},"bound":""})
@@ -96,8 +129,18 @@ def run(root=ROOT):
             try:
                 counters=probe(device,index,face["side"],face["name"])
                 identity=[key,device["address"],device["version"],counters.pop("if_name"),face["side"]]
+                opposite=counters.pop("opposite",None)
                 new=dict(at=stamp,identity=identity,**counters)
-                result=dict(at=stamp,identity=identity,**delta(inv.read(statefile,{}),new,yesterday+rows))
+                previous=inv.read(statefile,{})
+                history=yesterday+rows
+                result=dict(at=stamp,identity=identity,**delta(previous,new,history))
+                if opposite is not None:
+                    other_identity=identity[:-1]+["output_if" if face["side"]=="input_if" else "input_if"]
+                    other=dict(at=stamp,identity=other_identity,**opposite)
+                    new["opposite"]=other
+                    result["opposite"]=dict(at=stamp,identity=other_identity,
+                        **delta(previous.get("opposite"),other,[r["opposite"] for r in history if "opposite" in r]))
+                    result["both_directions_anomalous"]=bool(result.get("anomaly") and result["opposite"].get("anomaly"))
                 inv.write(statefile,new)
             except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:
                 safe={"if_mib_incompleto","interface_divergente","contador_nao_numerico","snmpget_falhou"}
