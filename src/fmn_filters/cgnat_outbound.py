@@ -113,12 +113,14 @@ def analyze(rows,face,limits,infra=(),pools=()):
     horizontal=defaultdict(set);vertical=defaultdict(set)
     all_min=defaultdict(new_metric)
     target_minutes=defaultdict(new_metric)
+    same_interface=new_metric()
     for bucket,src,dst,proto,port,inp,out,b,p,r in rows:
         proto={"6":"tcp","17":"udp"}.get(str(proto).lower(),str(proto).lower())
         port=int(port);b=float(b);p=float(p);r=int(r)
         if not math.isfinite(b) or not math.isfinite(p) or min(b,p,r)<0: raise ValueError("contadores invalidos")
         key=(str(src),proto)
         add(totals[key],b,p,r);add(mins[(key,bucket)],b,p,r);add(all_min[bucket],b,p,r)
+        if int(inp)==int(out)==face["index"]: add(same_interface,b,p,r)
         add(groups[(key,str(dst),port,int(inp),int(out))],b,p,r)
         peers[key].add(str(dst));ports[key].add(port)
         if proto in ("tcp","udp") and port>0:
@@ -141,8 +143,10 @@ def analyze(rows,face,limits,infra=(),pools=()):
     # One observation face only. A shared public IP is not an individual subscriber.
     # Group high-rate contributors to the same tuple in the same end-minute.
     target_groups=defaultdict(list)
+    labels={}
     for (bucket,proto,dst,port,src),m in target_minutes.items():
-        if category(src,face,infra,pools) not in ("CGNAT compartilhado","origem privada observada"):
+        if src not in labels: labels[src]=category(src,face,infra,pools)
+        if labels[src] not in ("CGNAT compartilhado","origem privada observada"):
             continue
         rate=metrics(m,60)
         if rate["mbps"]>=limits.get("distributed_member_mbps",8) or rate["pps"]>=limits.get("distributed_member_pps",2000):
@@ -196,7 +200,7 @@ def analyze(rows,face,limits,infra=(),pools=()):
     count=sum(bool(x["signals"]) for x in result)
     groups_rank=sorted((dict(e,common_targets=len(group_targets[g])) for g,e in group_evidence),
                        key=lambda e:(-e["common_targets"],-e["mbps"],-e["pps"],e["at"],e["dst"]))
-    return dict(distributed=groups_rank[:20],distributed_limited=len(groups_rank)>20,observed=len(rows),origins=len({x["src"] for x in result}),signals=count,
+    return dict(same_interface=metrics(same_interface,WINDOW*60),distributed=groups_rank[:20],distributed_limited=len(groups_rank)>20,observed=len(rows),origins=len({x["src"] for x in result}),signals=count,
                 limited=len(result)>MAX_SIGNALS,rank=result[:MAX_SIGNALS],
                 minutes=[dict(at=str(t),**metrics(m,60)) for t,m in sorted(all_min.items())])
 
