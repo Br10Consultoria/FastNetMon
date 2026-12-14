@@ -14,7 +14,9 @@ MAX_SIGNALS=80
 MAX_EVIDENCE=8
 COMMON_HORIZONTAL_PORTS={"tcp":{80,443},"udp":{53,123,443}}
 LIMITS={"udp_mbps":100,"tcp_mbps":200,"pps":25000,"horizontal":30,"vertical":20,
-        "udp80_mbps":20,"udp80_destinations":3}
+        "udp80_mbps":20,"udp80_destinations":3,
+        "distributed_member_mbps":8,"distributed_total_mbps":30,"distributed_member_pps":2000,
+        "distributed_total_pps":6000,"icmp_mbps":50}
 def validate(cfg):
     if not isinstance(cfg,dict) or set(cfg)-{"zone","interfaces","infrastructure","limits","cgnat_pools"}:
         raise ValueError("configuracao CGNAT invalida")
@@ -110,6 +112,7 @@ def analyze(rows,face,limits,infra=(),pools=()):
     groups=defaultdict(new_metric);peers=defaultdict(set);ports=defaultdict(set)
     horizontal=defaultdict(set);vertical=defaultdict(set)
     all_min=defaultdict(new_metric)
+    target_minutes=defaultdict(new_metric)
     for bucket,src,dst,proto,port,inp,out,b,p,r in rows:
         proto={"6":"tcp","17":"udp"}.get(str(proto).lower(),str(proto).lower())
         port=int(port);b=float(b);p=float(p);r=int(r)
@@ -121,6 +124,7 @@ def analyze(rows,face,limits,infra=(),pools=()):
         if proto in ("tcp","udp") and port>0:
             horizontal[(key,port)].add(str(dst))
             vertical[(key,str(dst))].add(port)
+            add(target_minutes[(bucket,proto,str(dst),port,str(src))],b,p,r)
     by_key=defaultdict(list)
     udp80_bytes=defaultdict(float)
     for (key,dst,port,inp,out),m in groups.items():
@@ -134,6 +138,31 @@ def analyze(rows,face,limits,infra=(),pools=()):
         if port not in COMMON_HORIZONTAL_PORTS.get(key[1],set()):
             h[key].append((len(d),port))
     for (key,dst),p in vertical.items(): v[key].append((len(p),dst))
+    # One observation face only. A shared public IP is not an individual subscriber.
+    # Group high-rate contributors to the same tuple in the same end-minute.
+    target_groups=defaultdict(list)
+    for (bucket,proto,dst,port,src),m in target_minutes.items():
+        if category(src,face,infra,pools) not in ("CGNAT compartilhado","origem privada observada"):
+            continue
+        rate=metrics(m,60)
+        if rate["mbps"]>=limits.get("distributed_member_mbps",8) or rate["pps"]>=limits.get("distributed_member_pps",2000):
+            target_groups[(bucket,proto,dst,port)].append((src,m))
+    correlated=defaultdict(set)
+    group_targets=defaultdict(set)
+    group_evidence=[]
+    for (bucket,proto,dst,port),members in target_groups.items():
+        if len(members)<2: continue
+        total=new_metric()
+        for _,m in members: add(total,*m)
+        rate=metrics(total,60)
+        if rate["mbps"]<limits.get("distributed_total_mbps",30) and rate["pps"]<limits.get("distributed_total_pps",6000):
+            continue
+        origins=tuple(sorted(src for src,_ in members))
+        group=(proto,origins)
+        group_targets[group].add((dst,port))
+        group_evidence.append((group,dict(at=str(bucket),dst=dst,port=port,protocol=proto,
+            origins=list(origins[:20]),origin_count=len(origins),**rate)))
+        for src in origins: correlated[(src,proto)].add(group)
     result=[]
     for key,m in totals.items():
         src,proto=key
@@ -147,11 +176,16 @@ def analyze(rows,face,limits,infra=(),pools=()):
         signals=[]
         if proto in ("tcp","udp") and (minute["mbps"]>=limits[proto+"_mbps"] or packet_peak["pps"]>=limits["pps"]):
             signals.append("volume de saida elevado")
+        if proto in ("icmp","icmp6","icmpv6") and (minute["mbps"]>=limits.get("icmp_mbps",50) or packet_peak["pps"]>=limits["pps"]):
+            signals.append("volume ICMP elevado")
         if proto in ("tcp","udp") and hc>=limits["horizontal"]: signals.append("padrao horizontal")
         if proto in ("tcp","udp") and vc>=limits["vertical"]: signals.append("padrao vertical")
         if proto=="udp" and udp80>=limits["udp80_mbps"] and udp80_count>=limits["udp80_destinations"]:
             signals.append("UDP/80 volumoso em multiplos destinos")
-        severity="high" if "volume de saida elevado" in signals or "UDP/80 volumoso em multiplos destinos" in signals else "review" if signals else "observed"
+        repeated=any(len(group_targets[g])>=2 for g in correlated.get(key,()))
+        if correlated.get(key): signals.append("concentracao distribuida no mesmo destino")
+        if repeated: signals.append("origens recorrentes em destinos distintos")
+        severity="high" if repeated or any(s in signals for s in ("volume de saida elevado","UDP/80 volumoso em multiplos destinos","volume ICMP elevado")) else "review" if signals else "observed"
         result.append(dict(src=src,protocol=proto,category=label,signals=signals,severity=severity,peak=minute,peak_pps=packet_peak,
                            destinations=len(peers[key]),ports=len(ports[key]),horizontal=dict(count=hc,port=hport),
                            vertical=dict(count=vc,dst=vdst),udp80_mbps=round(udp80,2),
@@ -160,7 +194,9 @@ def analyze(rows,face,limits,infra=(),pools=()):
     # All signals count, bounded UI. Rank suspicious first, then observed traffic.
     result.sort(key=lambda x:({"high":0,"review":1,"observed":2}[x["severity"]],-x["peak"]["mbps"],-x["peak_pps"]["pps"],x["src"]))
     count=sum(bool(x["signals"]) for x in result)
-    return dict(observed=len(rows),origins=len({x["src"] for x in result}),signals=count,
+    groups_rank=sorted((dict(e,common_targets=len(group_targets[g])) for g,e in group_evidence),
+                       key=lambda e:(-e["common_targets"],-e["mbps"],-e["pps"],e["at"],e["dst"]))
+    return dict(distributed=groups_rank[:20],distributed_limited=len(groups_rank)>20,observed=len(rows),origins=len({x["src"] for x in result}),signals=count,
                 limited=len(result)>MAX_SIGNALS,rank=result[:MAX_SIGNALS],
                 minutes=[dict(at=str(t),**metrics(m,60)) for t,m in sorted(all_min.items())])
 
