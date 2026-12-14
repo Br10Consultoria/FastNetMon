@@ -1,0 +1,8 @@
+[Unit]
+Description=OrbyFlow - telemetria Zabbix por minuto
+[Timer]
+Unit=orbymon-cgnat-zabbix.service
+OnCalendar=*-*-* *:*:20
+AccuracySec=5s
+[Install]
+WantedBy=timers.target
