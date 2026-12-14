@@ -207,6 +207,19 @@ class RollupTests(unittest.TestCase):
             prune.assert_not_called()
         db.close.assert_called_once()
 
+    def test_recent_batch_preserves_backlog_slots(self):
+        from tempfile import TemporaryDirectory
+        from fmn_filters.flow_rollup import recent_batch
+        import os
+        with TemporaryDirectory() as d:
+            paths=[Path(d)/str(i) for i in range(6)]
+            for i,p in enumerate(paths):
+                p.touch()
+                stamp=1000 if i<3 else 1800+i
+                os.utime(p,(stamp,stamp))
+            selected=recent_batch(paths,4,2000)
+            self.assertEqual(selected,[paths[4],paths[5],paths[0],paths[1]])
+
 
 if __name__ == "__main__":
     unittest.main()
