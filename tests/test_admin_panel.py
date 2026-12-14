@@ -586,7 +586,7 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(self.c.get("/cgnat-saida").status_code,403)
         self.env["ORBYMON_NAT_ALLOWED_UIDS"]=str(user["id"])
         with mock.patch("fmn_filters.cgnat_outbound.load",return_value={"zone":"America/Bahia"}):
-            with mock.patch.object(self.db,"_q",return_value=[]):
+            with mock.patch.object(self.db,"_q",return_value=[],create=True):
                 r=self.c.get("/cgnat-saida")
                 self.assertEqual(r.status_code,200)
                 self.assertIn(b"CGNAT",r.data)
