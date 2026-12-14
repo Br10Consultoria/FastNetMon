@@ -133,8 +133,10 @@ def main(argv=None):
     p.add_argument("--end",help="fim da janela de 5 min, ISO com fuso e minuto inteiro")
     p.add_argument("--dry-run",action="store_true");p.add_argument("--json",action="store_true")
     p.add_argument("--ip",help="origem exata; somente dry-run")
+    p.add_argument("--netmap-snapshot",help="snapshot NETMAP revisado; somente investigacao local dry-run")
     p.add_argument("--ports",action="store_true",help="imprime evidencias de porta de origem para --ip")
     a=p.parse_args(argv);end=live_end()
+    if a.netmap_snapshot and not a.dry_run: p.error("--netmap-snapshot exige --dry-run")
     if a.ip and not a.dry_run: p.error("--ip exige --dry-run")
     if a.ports and not a.ip: p.error("--ports exige --ip")
     if a.end:
@@ -147,9 +149,26 @@ def main(argv=None):
     cfg["infrastructure"]+=profile.get("infrastructure_public_cidrs",[])+bidir.get("extra_infrastructure_cidrs",[])
     cfg["cgnat_pools"]=c.effective_pools(cfg,profile)
     reports=collect(cfg,end,ip=str(ip_address(a.ip)) if a.ip else None)
+    if a.netmap_snapshot:
+        from .netmap_lookup import load_snapshot,lookup
+        snapshot=load_snapshot(a.netmap_snapshot)
+        for r in reports:
+            if r["interface"]["role"]!="post_nat": continue
+            for x in r["rank"]:
+                if x["category"]!="CGNAT compartilhado": continue
+                for e in x.get("port_evidence",[]):
+                    # Require the entire observed interval to fit the same reviewed snapshot.
+                    first=lookup(snapshot,x["src"],e["src_port"],x["protocol"],e["first_utc"])
+                    last=lookup(snapshot,x["src"],e["src_port"],x["protocol"],e["last_utc"])
+                    e["netmap_candidate"]=first if first==last else {"state":"outside_validity","candidates":[]}
+                    if not a.json:
+                        print("NETMAP candidato",x["src"],e["src_port"],x["protocol"],
+                              e["first_utc"],e["last_utc"],e["netmap_candidate"],flush=True)
     for r in reports:
         print("CGNAT LIVE UTC",end,r["interface"]["index"],r["state"],"arquivos",
             r["coverage"]["completed"],"/",r["coverage"]["expected"],"registros",r["observed"],"sinais",r["signals"],flush=True)
+        for g in r.get("distributed",[]):
+            print("CGNAT LIVE distribuido",g["at"],g["protocol"],g["dst"],g["port"],g["origin_count"],"origens",g["mbps"],"Mbps",g["pps"],"PPS",flush=True)
         for x in r["rank"]:
             if x.get("severity")=="high":
                 print("CGNAT LIVE candidato",x["src"],x["protocol"],x["peak"]["mbps"],"Mbps",
