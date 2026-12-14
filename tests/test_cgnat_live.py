@@ -43,3 +43,11 @@ class Tests(unittest.TestCase):
             self.assertEqual(report["observed"],1)
     def test_live_end(self):
         self.assertEqual(live.live_end(datetime(2026,12,14,13,23,35,tzinfo=timezone.utc)),END)
+
+    def test_tcp_flags_are_record_evidence(self):
+        raw=sample()
+        raw.update(proto=6,tcp_flags="S",in_packets=1800000,in_bytes=108000000)
+        event=live.extract(raw,END-timedelta(minutes=5),END,FACE,include_flags=True)
+        x=live.analyze_events([event],FACE,CFG,CFG["cgnat_pools"])["rank"][0]
+        self.assertEqual(x["tcp_flag_evidence"]["S"]["pps"],30000)
+        self.assertIn("PPS elevado em registros TCP SYN",x["signals"])
