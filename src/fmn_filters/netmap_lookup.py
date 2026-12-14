@@ -6,6 +6,9 @@ import json
 import shlex
 import re
 import sys
+import os
+import tempfile
+import time
 from datetime import datetime
 from ipaddress import IPv4Network, IPv4Address
 from pathlib import Path
@@ -118,6 +121,52 @@ def import_export(path, valid_from, valid_until):
     if not out:
         raise ValueError("no supported reachable NETMAP rules")
     return dict(valid_from=valid_from,valid_until=valid_until,rules=out)
+
+def annotate_report(report, snapshot, signals_only=False):
+    """Restricted evidence, never mutate public/DB report."""
+    if report["interface"]["role"] != "post_nat":
+        return []
+    result=[]
+    for origin in report.get("rank",[]):
+        if origin["category"]!="CGNAT compartilhado" or (signals_only and not origin.get("signals")):
+            continue
+        for e in origin.get("port_evidence",[]):
+            first=lookup(snapshot,origin["src"],e["src_port"],origin["protocol"],e["first_utc"])
+            last=lookup(snapshot,origin["src"],e["src_port"],origin["protocol"],e["last_utc"])
+            candidate=first if first==last else {"state":"outside_validity","candidates":[]}
+            result.append(dict(public_ip=origin["src"],protocol=origin["protocol"],
+                               signals=origin.get("signals",[]),**e,netmap_candidate=candidate))
+    return result
+
+def archive_report(report,snapshot,directory,now=None):
+    """Keep bounded local evidence only; callers opt in and provision a private directory."""
+    directory=Path(directory)
+    if directory.is_symlink() or not directory.is_dir() or directory.stat().st_mode & 0o077:
+        raise ValueError("NETMAP evidence directory must be private (0700)")
+    if report.get("state")!="observed":
+        return 0
+    rows=annotate_report(report,snapshot,signals_only=True)
+    if not rows:
+        return 0
+    end=datetime.fromisoformat(report["end"])
+    name="netmap-%s-%d.json"%(end.strftime("%Y%m%d%H%M"),int(report["interface"]["index"]))
+    body=json.dumps(dict(end=report["end"],interface=report["interface"],evidence=rows,
+                         ranking_limited=report.get("limited",False)),ensure_ascii=False,allow_nan=False)
+    if len(body.encode())>2_000_000:
+        raise ValueError("NETMAP evidence too large")
+    fd,tmp=tempfile.mkstemp(dir=directory,prefix=".netmap-")
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as f:
+            f.write(body)
+        os.replace(tmp,directory/name)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+    now=time.time() if now is None else now
+    files=sorted((p for p in directory.glob("netmap-*.json") if not p.is_symlink() and p.is_file()),
+                 key=lambda p:p.stat().st_mtime,reverse=True)
+    for i,p in enumerate(files):
+        if i>=300 or now-p.stat().st_mtime>7*86400: p.unlink()
+    return len(rows)
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
