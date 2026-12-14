@@ -185,6 +185,28 @@ class RollupTests(unittest.TestCase):
                            flow("8.8.8.8", "45.238.170.10", 53, 40000)])
         self.assertEqual(len(rows), 1)
 
+    def test_public_only_resolver_does_not_call_a10(self):
+        from unittest.mock import patch
+        from fmn_filters import flow_rollup as fr
+        with patch.dict("os.environ",{"ORBYMON_NAT_LOOKUP":"off"}), patch.object(fr,"lookup_many") as lookup:
+            resolve=fr.make_resolver(config())
+            self.assertEqual(resolve([["192.0.2.1",1234,"udp",0]]),[None])
+            lookup.assert_not_called()
+
+    def test_external_retention_guard_after_successful_connection(self):
+        from unittest.mock import MagicMock,patch
+        from fmn_filters import flow_rollup as fr
+        db=MagicMock()
+        with patch.dict("os.environ",{"ORBYMON_EXTERNAL_RETENTION":"1","ORBYMON_NAT_LOOKUP":"off"}), \
+             patch.object(fr,"candidates",return_value=[Path("nfcapd.test")]), \
+             patch.object(fr,"connection_from_env",return_value=db), \
+             patch.object(fr,"pending_files",return_value=[]), \
+             patch.object(fr,"clickhouse_sink",return_value=None), \
+             patch.object(fr,"prune") as prune:
+            self.assertEqual(fr.run(config(),scopes=object()),0)
+            prune.assert_not_called()
+        db.close.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
