@@ -200,7 +200,13 @@ def main(argv=None):
     cfg["infrastructure"]+=profile.get("infrastructure_public_cidrs",[])+bidir.get("extra_infrastructure_cidrs",[])
     pools=profile.get("cgnat_pools",[])
     db=connection_from_env(read_timeout=25,write_timeout=25)
-    try: results=run(db,cfg,end,a.dry_run,pools)
+    try:
+        results=run(db,cfg,end,a.dry_run,pools)
+        # Revisit the previous closed window once to handle ordinary late exports.
+        # Never run a catch-up loop automatically or replace a successful result with a failed retry.
+        if not a.end and not a.dry_run and not any(r["state"]=="error" for r in results):
+            earlier=end-timedelta(minutes=WINDOW)
+            results+=run(db,cfg,earlier,False,pools)
     finally: db.close()
     if a.json: print(json.dumps(results,ensure_ascii=False,allow_nan=False))
     return int(any(r["state"]=="error" for r in results))

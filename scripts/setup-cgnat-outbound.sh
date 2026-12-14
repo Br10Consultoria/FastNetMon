@@ -4,11 +4,11 @@ set -euo pipefail
 cd /opt/orbymon
 # Explicit local interface selection; do not assume pre-NAT or other customers.
 if [[ ! -e /etc/orbymon/cgnat-outbound.json ]]; then
-  [[ $# -eq 1 && "$1" =~ ^[0-9]+$ ]] || { echo "Informe ifIndex pos-NAT confirmado (ex.: 181)"; exit 1; }
-  PYTHONPATH=src .venv/bin/python - "$1" <<'PY' | install -o root -g orbymon -m 0644 /dev/stdin /etc/orbymon/cgnat-outbound.json
+  [[ $# -ge 1 && $# -le 2 && "$1" =~ ^[0-9]+$ ]] || { echo "Uso: $0 ifIndex [IP/CIDR de infraestrutura confirmado]"; exit 1; }
+  PYTHONPATH=src .venv/bin/python - "$1" "${2:-}" <<'PY' | install -o root -g orbymon -m 0644 /dev/stdin /etc/orbymon/cgnat-outbound.json
 import json,sys
 from fmn_filters.cgnat_outbound import validate
-print(json.dumps(validate(dict(zone="America/Bahia",interfaces=[dict(index=int(sys.argv[1]),side="input_if",face=1,role="post_nat",name="CGN-IN")],infrastructure=[])),indent=2))
+print(json.dumps(validate(dict(zone="America/Bahia",interfaces=[dict(index=int(sys.argv[1]),side="input_if",face=1,role="post_nat",name="CGN-IN")],infrastructure=[sys.argv[2]] if sys.argv[2] else [])),indent=2))
 PY
 fi
 PYTHONPATH=src .venv/bin/python -c 'from fmn_filters.cgnat_outbound import load; load()'
