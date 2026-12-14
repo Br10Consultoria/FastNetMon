@@ -7,6 +7,7 @@ import argparse,json,time
 from . import cgnat_outbound as c
 from .ingest_nfcapd import decode_file,ROOT
 from .parsers import parse_record
+from .security_signals import correlate
 
 LAG=3
 LOOKAHEAD=2
@@ -32,7 +33,10 @@ def extract(raw,begin,end,face,ip=None):
     return row,port,e.start,e.end
 
 def analyze_events(events,face,cfg,pools):
-    report=c.analyze([x[0] for x in events],face,cfg["limits"],cfg["infrastructure"],pools)
+    rows=[x[0] for x in events]
+    report=c.analyze(rows,face,cfg["limits"],cfg["infrastructure"],pools)
+    if face["role"]=="post_nat":
+        report["security_signals"]=correlate(rows,pools,cfg["infrastructure"])
     ranked={(x["src"],x["protocol"]):x for x in report["rank"]}
     by_tuple=defaultdict(dict);by_port=defaultdict(dict);missing=defaultdict(int)
     for row,sport,first,last in events:
@@ -154,6 +158,11 @@ def main(argv=None):
             if x.get("severity")=="high":
                 print("CGNAT LIVE candidato",x["src"],x["protocol"],x["peak"]["mbps"],"Mbps",
                       x["peak_pps"]["pps"],"PPS",flush=True)
+        if not a.ip and r["state"]=="observed":
+            extra=r.get("security_signals",{})
+            print("CGNAT correlacao",extra.get("shared_targets_total",0),"alvos compartilhados;",
+                  extra.get("small_packets_total",0),"picos pacotes pequenos;",
+                  extra.get("same_interface_records",0),"registros mesma interface",flush=True)
         if a.ports:
             print("ORIGEM PUBLICA\tPROTO\tPORTA ORIGEM\tDESTINO\tPORTA DESTINO\tMBPS MEDIOS\tPRIMEIRO UTC\tULTIMO UTC",flush=True)
             for x in r["rank"]:
