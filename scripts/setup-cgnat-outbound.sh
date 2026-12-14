@@ -38,7 +38,7 @@ if [[ $(mariadb -NBe "SELECT COUNT(*) FROM mysql.user WHERE User='orbymon_grafan
   mariadb -e "GRANT SELECT ON orbymon.orby_cgnat_signal_summary TO 'orbymon_grafana'@'127.0.0.1'"
   mariadb -e "GRANT SELECT ON orbymon.orby_cgnat_window_status TO 'orbymon_grafana'@'127.0.0.1'"
 fi
-install -m 0644 deploy/systemd/orbymon-cgnat-outbound.{service,timer} deploy/systemd/orbymon-cgnat-snmp.{service,timer} deploy/systemd/orbymon-cgnat-notify.{service,timer} /etc/systemd/system/
+install -m 0644 deploy/systemd/orbymon-cgnat-outbound.{service,timer} deploy/systemd/orbymon-cgnat-snmp.{service,timer} deploy/systemd/orbymon-cgnat-notify.{service,timer} deploy/systemd/orbymon-cgnat-zabbix.{service,timer} /etc/systemd/system/
 systemctl daemon-reload
 systemctl restart orbymon-admin.service
 echo "Instalado. Execute o teste antes de ativar o timer. Nenhuma alteracao de roteador."
