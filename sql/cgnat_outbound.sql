@@ -15,3 +15,8 @@ CREATE TABLE IF NOT EXISTS orby_cgnat_signal_summary (
  PRIMARY KEY(bucket_end,if_index,src_ip,protocol),
  KEY source_time(src_ip,bucket_end)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Expose only status fields (no raw JSON) to the dashboard.
+CREATE OR REPLACE SQL SECURITY DEFINER VIEW orby_cgnat_window_status AS
+SELECT bucket_end,if_index,state,signals,checked_at
+FROM orby_cgnat_outbound_windows;

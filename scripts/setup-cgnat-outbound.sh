@@ -36,6 +36,7 @@ mariadb -e "GRANT SELECT ON orbymon.orby_cgnat_outbound_windows TO 'orbymon_admi
 # to detailed NAT evidence here, or change unrelated datasource permissions.
 if [[ $(mariadb -NBe "SELECT COUNT(*) FROM mysql.user WHERE User='orbymon_grafana' AND Host='127.0.0.1'") == 1 ]]; then
   mariadb -e "GRANT SELECT ON orbymon.orby_cgnat_signal_summary TO 'orbymon_grafana'@'127.0.0.1'"
+  mariadb -e "GRANT SELECT ON orbymon.orby_cgnat_window_status TO 'orbymon_grafana'@'127.0.0.1'"
 fi
 install -m 0644 deploy/systemd/orbymon-cgnat-outbound.{service,timer} deploy/systemd/orbymon-cgnat-snmp.{service,timer} deploy/systemd/orbymon-cgnat-notify.{service,timer} /etc/systemd/system/
 systemctl daemon-reload

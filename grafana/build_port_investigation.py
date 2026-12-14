@@ -14,6 +14,8 @@ def build(ch,cfg,profile):
     table_template=next(p for p in d["panels"] if p["title"]=="Top portas TCP/UDP")
     d.update(uid="orbyflow-portas-scans",title="Portas, scans e investigação",description="Tráfego observado nas bordas Huawei. Cadastro atual de prefixos; não são ataques confirmados.",version=1,refresh="1m",time={"from":"now-1h","to":"now"},panels=[])
     d["templating"]={"list":[variable("sentido","Sentido",[("Saída","out"),("Entrada","in")]),variable("rede","Rede",[("Todas monitoradas","all")]+[(n,str(i)) for i,(n,_) in enumerate(groups)]),variable("proto","Protocolo",[("TCP + UDP","all"),("TCP","tcp"),("UDP","udp")]),{"type":"textbox","name":"porta","label":"Porta destino (all ou número)","query":"all","current":{"text":"all","value":"all"},"hide":0,"skipUrlSync":False}]}
+    for name,label in (("src_ip","IP origem (vazio = todos)"),("dst_ip","IP destino (vazio = todos)"),("iface","ifIndex entrada/saída (vazio = todos)")):
+        d["templating"]["list"].append({"type":"textbox","name":name,"label":label,"query":"","current":{"text":"","value":""},"hide":0,"skipUrlSync":False})
     pred=[]
     for direction,col,face,iface in (("in","dst_ip",0,"input_if"),("out","src_ip",1,"output_if")):
         ids=cfg["observation_ifindexes"].get(direction,[])
@@ -26,10 +28,15 @@ def build(ch,cfg,profile):
     proto="CASE WHEN protocol IN ('tcp','6') THEN 'tcp' ELSE 'udp' END"
     cast="toString(dst_port)" if ch else "CAST(dst_port AS CHAR)"
     where=(" FROM orby_ip_pairs_minute WHERE source='huawei' AND $__timeFilter(bucket_utc) AND dst_port>0 AND protocol IN ('tcp','6','udp','17') AND ("+(" OR ".join(pred) or "1=0")+") AND (${proto:sqlstring}='all' OR "+proto+"=${proto:sqlstring}) AND (${porta:sqlstring}='all' OR "+cast+"=${porta:sqlstring})")
+    iface_cast=lambda col: "toString("+col+")" if ch else "CAST("+col+" AS CHAR)"
+    where+=" AND (${src_ip:sqlstring}='' OR src_ip=${src_ip:sqlstring}) AND (${dst_ip:sqlstring}='' OR dst_ip=${dst_ip:sqlstring})"
+    where+=" AND (${iface:sqlstring}='' OR "+iface_cast("input_if")+"=${iface:sqlstring} OR "+iface_cast("output_if")+"=${iface:sqlstring})"
+    if not ch:
+        where=where.replace("$__timeFilter(bucket_utc)","bucket_utc >= TIMESTAMPADD(SECOND,$__unixEpochFrom(),'1970-01-01 00:00:00') AND bucket_utc <= TIMESTAMPADD(SECOND,$__unixEpochTo(),'1970-01-01 00:00:00')")
     cutoff="toStartOfMinute(now('UTC') - INTERVAL 3 MINUTE)" if ch else "DATE_FORMAT(UTC_TIMESTAMP() - INTERVAL 3 MINUTE,'%Y-%m-%d %H:%i:00')"
     where+=" AND bucket_utc < "+cutoff
-    bucket="toStartOfMinute(bucket_utc) AS time" if ch else "$__timeGroupAlias(bucket_utc,'1m')"
-    span="greatest(1,dateDiff('second',$__fromTime,least($__toTime,"+cutoff+")))" if ch else "GREATEST(1,LEAST($__unixEpochTo(),UNIX_TIMESTAMP("+cutoff+"))-$__unixEpochFrom())"
+    bucket="toStartOfMinute(bucket_utc) AS time" if ch else "TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',bucket_utc) AS time"
+    span="greatest(1,dateDiff('second',$__fromTime,least($__toTime,"+cutoff+")))" if ch else "GREATEST(1,LEAST($__unixEpochTo(),TIMESTAMPDIFF(SECOND,\'1970-01-01 00:00:00\',"+cutoff+"))-$__unixEpochFrom())"
     def add(title,sql,graph=False,unit=None,source=ds):
         p=copy.deepcopy(series_template if graph else table_template)
         idx=len(d["panels"])

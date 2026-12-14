@@ -9,7 +9,7 @@ GROUPS=[
 ("Tráfego e capacidade",["orbyflow-huawei-consolidado.json","orbyflow-portas-scans.json","orbyflow-grupos-asn.json","orbyflow-mikrotik-ip-analytics.json"]),
 ("Redes e trânsito BGP",["orbyflow-redes-bgp.json","orbyflow-asns-monitorados.json"]),
 ("Segurança e investigação",["orbyflow-overview.json","orbyflow-f4-ataques.json","orbyflow-analise-ataques.json","orbyflow-ataques-originados.json","orbyflow-alarmes.json","orbyflow-c2-botnets.json","orbyflow-reputacao.json"]),
-("CGNAT",["orbyflow-cgnat.json","orbyflow-cgnat-portas.json","orbyflow-cgnat-assinantes.json"]),
+("CGNAT",["orbyflow-cgnat-investigacao.json","orbyflow-cgnat.json","orbyflow-cgnat-portas.json","orbyflow-cgnat-assinantes.json"]),
 ("Detalhes Huawei (legado)",["orbyflow-huawei-live.json","orbyflow-ip-analytics.json"])]
 
 def read(path):

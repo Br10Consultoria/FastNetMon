@@ -30,3 +30,12 @@ class Tests(unittest.TestCase):
                 self.assertIn("CONVERT(direction USING utf8mb4) COLLATE utf8mb4_unicode_ci",sql)
                 self.assertIn("_utf8mb4'Possível scan horizontal",sql)
                 self.assertNotIn("ELSE kind END",sql)
+
+    def test_ip_filters_and_utc(self):
+        cfg={"source":"huawei","observation_ifindexes":{"in":[175],"out":[175]},"transit_customers":[{"name":"Cliente","asn":268341,"cidrs":["45.238.170.0/23"]}]}
+        d=build(False,cfg,{"protected_cidrs":[]})
+        q=d["panels"][0]["targets"][0]["rawSql"]
+        for name in ("src_ip","dst_ip","iface"):
+            self.assertIn("${"+name+":sqlstring}",q)
+        self.assertIn("TIMESTAMPADD(SECOND,$__unixEpochFrom()",q)
+        self.assertNotIn("$__timeFilter(bucket_utc)",q)

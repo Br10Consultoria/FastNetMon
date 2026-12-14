@@ -6,6 +6,9 @@ set -euo pipefail
 BASE="$(cd "$(dirname "$0")/.." && pwd)"
 D=/var/lib/grafana/dashboards/orbymon
 DASHBOARDS="orbyflow-huawei-live.json orbyflow-overview.json orbyflow-ip-analytics.json orbyflow-mikrotik-ip-analytics.json orbyflow-cgnat.json orbyflow-f4-ataques.json orbyflow-reputacao.json orbyflow-cgnat-portas.json orbyflow-cgnat-assinantes.json orbyflow-ataques-originados.json orbyflow-alarmes.json orbyflow-c2-botnets.json orbyflow-grupos-asn.json orbyflow-analise-ataques.json"
+if [[ -s /etc/orbymon/cgnat-outbound.json ]] && command -v mariadb >/dev/null && [[ $(mariadb orbymon -NBe "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='orby_cgnat_signal_summary'") == 1 ]]; then
+  DASHBOARDS+=" orbyflow-cgnat-investigacao.json"
+fi
 [[ -d "$D" ]] || { echo "Diretorio Grafana ausente: $D" >&2; exit 1; }
 id grafana >/dev/null || { echo "Usuario grafana ausente" >&2; exit 1; }
 if command -v mariadb >/dev/null; then

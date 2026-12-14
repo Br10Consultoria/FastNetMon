@@ -1,0 +1,629 @@
+{
+  "id": null,
+  "uid": "orbyflow-cgnat-investigacao",
+  "title": "CGNAT — Sinais de saída e cobertura",
+  "tags": [
+    "orbyflow",
+    "huawei",
+    "seguranca",
+    "cgnat"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "timezone": "browser",
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "30s",
+      "1m",
+      "5m",
+      "15m"
+    ],
+    "time_options": [
+      "5m",
+      "15m",
+      "30m",
+      "1h",
+      "6h",
+      "24h",
+      "7d"
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "type": "textbox",
+        "name": "ip",
+        "label": "IP público (vazio = todos)",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0,
+        "skipUrlSync": false
+      },
+      {
+        "type": "custom",
+        "name": "proto",
+        "label": "Protocolo",
+        "query": "Todos : all,TCP : tcp,UDP : udp",
+        "current": {
+          "text": "Todos",
+          "value": "all"
+        },
+        "options": [
+          {
+            "text": "Todos",
+            "value": "all",
+            "selected": true
+          },
+          {
+            "text": "TCP",
+            "value": "tcp",
+            "selected": false
+          },
+          {
+            "text": "UDP",
+            "value": "udp",
+            "selected": false
+          }
+        ],
+        "hide": 0,
+        "multi": false,
+        "includeAll": false
+      },
+      {
+        "type": "custom",
+        "name": "suspeita",
+        "label": "Suspeita",
+        "query": "Todas : all,Alta : high,Investigar : review",
+        "current": {
+          "text": "Todas",
+          "value": "all"
+        },
+        "options": [
+          {
+            "text": "Todas",
+            "value": "all",
+            "selected": true
+          },
+          {
+            "text": "Alta",
+            "value": "high",
+            "selected": false
+          },
+          {
+            "text": "Investigar",
+            "value": "review",
+            "selected": false
+          }
+        ],
+        "hide": 0,
+        "multi": false,
+        "includeAll": false
+      },
+      {
+        "type": "textbox",
+        "name": "iface",
+        "label": "ifIndex (vazio = todos)",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0,
+        "skipUrlSync": false
+      }
+    ]
+  },
+  "description": "Sinais passivos de saída do Huawei. Janelas móveis de cinco minutos, não somar volumes nem contar como ataques independentes. Portas de origem e CSV no painel administrativo autorizado.",
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "Como investigar",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 4
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Saída pós-NAT Huawei** — selecione o período e os filtros. O resumo guarda apenas origens públicas sinalizadas, sem portas de origem. Para pesquisa combinada por origem/destino/portas, acesse **Investigação → CGNAT — tráfego de saída → Pesquisar IPs e portas** no painel administrativo. Janelas sobrepostas não são ataques independentes. Uma janela ausente ou incompleta não prova normalidade."
+      }
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Saúde F2 — últimos 60 minutos (independente dos filtros)",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 5
+      },
+      "links": [],
+      "options": {
+        "cellHeight": "sm",
+        "enablePagination": true,
+        "showHeader": true,
+        "zebraStriping": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": 0,
+                "color": "green"
+              },
+              {
+                "value": 80,
+                "color": "red"
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "color-background"
+            },
+            "filterable": true,
+            "footer": {
+              "reducers": []
+            },
+            "inspect": false
+          }
+        },
+        "overrides": []
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT MAX(bucket_utc) AS 'Último registro UTC',COUNT(*) AS 'Registros 60m',COUNT(DISTINCT bucket_utc) AS 'Minutos com dados',ROUND(TIMESTAMPDIFF(SECOND,MAX(bucket_utc),UTC_TIMESTAMP())/60,1) AS 'Atraso min' FROM orby_ip_pairs_minute WHERE source='huawei' AND bucket_utc>=UTC_TIMESTAMP()-INTERVAL 60 MINUTE",
+          "format": "table"
+        }
+      ],
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      }
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Cobertura do detector — janelas por estado (independente dos filtros de IP)",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 5
+      },
+      "links": [],
+      "options": {
+        "cellHeight": "sm",
+        "enablePagination": true,
+        "showHeader": true,
+        "zebraStriping": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": 0,
+                "color": "green"
+              },
+              {
+                "value": 80,
+                "color": "red"
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "color-background"
+            },
+            "filterable": true,
+            "footer": {
+              "reducers": []
+            },
+            "inspect": false
+          }
+        },
+        "overrides": []
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT state AS Estado,COUNT(*) AS Janelas,CAST(MAX(bucket_end) AS CHAR) AS 'Última janela UTC' FROM orby_cgnat_window_status WHERE bucket_end >= TIMESTAMPADD(SECOND,$__unixEpochFrom(),'1970-01-01 00:00:00') AND bucket_end <= TIMESTAMPADD(SECOND,$__unixEpochTo(),'1970-01-01 00:00:00') AND (${iface:sqlstring}='' OR CAST(if_index AS CHAR)=${iface:sqlstring}) GROUP BY state ORDER BY state",
+          "format": "table"
+        }
+      ],
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Pico estimado por janela e protocolo",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 9
+      },
+      "links": [],
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": 0,
+                "color": "green"
+              },
+              {
+                "value": 80,
+                "color": "red"
+              }
+            ]
+          },
+          "color": {
+            "mode": "continuous-BlYlRd",
+            "seriesBy": "last"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 19,
+            "gradientMode": "scheme",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineStyle": {
+              "fill": "solid"
+            },
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "unit": "bps"
+        },
+        "overrides": []
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',bucket_end) AS time,protocol AS metric,MAX(peak_mbps)*1000000 AS value FROM orby_cgnat_signal_summary WHERE bucket_end >= TIMESTAMPADD(SECOND,$__unixEpochFrom(),'1970-01-01 00:00:00') AND bucket_end <= TIMESTAMPADD(SECOND,$__unixEpochTo(),'1970-01-01 00:00:00') AND (${ip:sqlstring}='' OR src_ip=${ip:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) AND (${suspeita:sqlstring}='all' OR severity=${suspeita:sqlstring}) AND (${iface:sqlstring}='' OR CAST(if_index AS CHAR)=${iface:sqlstring}) GROUP BY bucket_end,protocol ORDER BY time,metric",
+          "format": "time_series"
+        }
+      ],
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Pico PPS estimado por janela e protocolo",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 24,
+        "h": 9
+      },
+      "links": [],
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": 0,
+                "color": "green"
+              },
+              {
+                "value": 80,
+                "color": "red"
+              }
+            ]
+          },
+          "color": {
+            "mode": "continuous-BlYlRd",
+            "seriesBy": "last"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 19,
+            "gradientMode": "scheme",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineStyle": {
+              "fill": "solid"
+            },
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "unit": "pps"
+        },
+        "overrides": []
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',bucket_end) AS time,protocol AS metric,MAX(peak_pps) AS value FROM orby_cgnat_signal_summary WHERE bucket_end >= TIMESTAMPADD(SECOND,$__unixEpochFrom(),'1970-01-01 00:00:00') AND bucket_end <= TIMESTAMPADD(SECOND,$__unixEpochTo(),'1970-01-01 00:00:00') AND (${ip:sqlstring}='' OR src_ip=${ip:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) AND (${suspeita:sqlstring}='all' OR severity=${suspeita:sqlstring}) AND (${iface:sqlstring}='' OR CAST(if_index AS CHAR)=${iface:sqlstring}) GROUP BY bucket_end,protocol ORDER BY time,metric",
+          "format": "time_series"
+        }
+      ],
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      }
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Ranking de origens públicas sinalizadas (janelas, não incidentes)",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 12
+      },
+      "links": [],
+      "options": {
+        "cellHeight": "sm",
+        "enablePagination": true,
+        "showHeader": true,
+        "zebraStriping": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": 0,
+                "color": "green"
+              },
+              {
+                "value": 80,
+                "color": "red"
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "color-background"
+            },
+            "filterable": true,
+            "footer": {
+              "reducers": []
+            },
+            "inspect": false
+          }
+        },
+        "overrides": []
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT src_ip AS Origem,protocol AS Protocolo,severity AS Suspeita,MAX(peak_mbps) AS 'Pico Mbps',MAX(peak_pps) AS 'Pico PPS',COUNT(*) AS Janelas,CAST(MAX(bucket_end) AS CHAR) AS 'Última janela UTC' FROM orby_cgnat_signal_summary WHERE bucket_end >= TIMESTAMPADD(SECOND,$__unixEpochFrom(),'1970-01-01 00:00:00') AND bucket_end <= TIMESTAMPADD(SECOND,$__unixEpochTo(),'1970-01-01 00:00:00') AND (${ip:sqlstring}='' OR src_ip=${ip:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) AND (${suspeita:sqlstring}='all' OR severity=${suspeita:sqlstring}) AND (${iface:sqlstring}='' OR CAST(if_index AS CHAR)=${iface:sqlstring}) GROUP BY src_ip,protocol,severity ORDER BY MAX(peak_mbps) DESC LIMIT 100",
+          "format": "table"
+        }
+      ],
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      }
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Evidências recentes — sinais resumidos",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 44,
+        "w": 24,
+        "h": 14
+      },
+      "links": [],
+      "options": {
+        "cellHeight": "sm",
+        "enablePagination": true,
+        "showHeader": true,
+        "zebraStriping": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": 0,
+                "color": "green"
+              },
+              {
+                "value": 80,
+                "color": "red"
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "color-background"
+            },
+            "filterable": true,
+            "footer": {
+              "reducers": []
+            },
+            "inspect": false
+          }
+        },
+        "overrides": []
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT CAST(bucket_end AS CHAR) AS 'Fim UTC',if_index AS ifIndex,src_ip AS Origem,protocol AS Protocolo,severity AS Suspeita,peak_mbps AS 'Pico Mbps',peak_pps AS 'Pico PPS',signals AS Sinais FROM orby_cgnat_signal_summary WHERE bucket_end >= TIMESTAMPADD(SECOND,$__unixEpochFrom(),'1970-01-01 00:00:00') AND bucket_end <= TIMESTAMPADD(SECOND,$__unixEpochTo(),'1970-01-01 00:00:00') AND (${ip:sqlstring}='' OR src_ip=${ip:sqlstring}) AND (${proto:sqlstring}='all' OR protocol=${proto:sqlstring}) AND (${suspeita:sqlstring}='all' OR severity=${suspeita:sqlstring}) AND (${iface:sqlstring}='' OR CAST(if_index AS CHAR)=${iface:sqlstring}) ORDER BY bucket_end DESC,peak_mbps DESC LIMIT 200",
+          "format": "table"
+        }
+      ],
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      }
+    }
+  ]
+}
