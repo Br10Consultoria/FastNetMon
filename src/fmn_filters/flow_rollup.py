@@ -367,8 +367,17 @@ def prune(db, days, batch=5000):
     db.commit()
 
 
+def recent_batch(pending,max_files,now):
+    """Reserve recent slots without starving the oldest pending exports."""
+    if max_files<2: return pending[:max_files]
+    recent=[p for p in pending if now-p.stat().st_mtime<=600]
+    first=recent[-min(8,max_files//2):]
+    picked=set(first)
+    return (first+[p for p in pending if p not in picked])[:max_files]
+
+
 def run(cfg, *, max_files=40, max_age_hours=2, min_age=45, dry_run=False, folder=None,
-        scopes=None, resolve=None):
+        scopes=None, resolve=None, time_budget=140):
     source = cfg["source"]
     scopes = scopes or build_scopes(cfg)
     resolve = resolve or make_resolver(cfg)
@@ -383,10 +392,17 @@ def run(cfg, *, max_files=40, max_age_hours=2, min_age=45, dry_run=False, folder
             print("ClickHouse: %d lote(s) do spool reenviado(s)" % sent, flush=True)
     try:
         pending = eligible if db is None else pending_files(db, source, eligible)
-        paths = pending[:max_files]
+        paths = pending[:max_files] if dry_run else recent_batch(pending,max_files,time.time())
+        started=time.monotonic()
+        if pending:
+            print("F4 fila mais_antigo=%s mais_recente=%s atraso_antigo_s=%d" %
+                  (pending[0].name,pending[-1].name,max(0,time.time()-pending[0].stat().st_mtime)),flush=True)
         print("fonte=%s elegiveis=%d pendentes=%d lote=%d dry_run=%s" %
               (source, len(eligible), len(pending), len(paths), dry_run), flush=True)
         for path in paths:
+            if time_budget and time.monotonic()-started>=time_budget:
+                print("F4 orcamento de tempo atingido; restante para proximo ciclo",flush=True)
+                break
             for attempt in (1, 2):
                 try:
                     st, records, _ = decode_file(path, time.time())
@@ -435,6 +451,7 @@ def main(argv=None):
     ap.add_argument("--max-age-hours", type=int, default=2)
     ap.add_argument("--min-age", type=int, default=45)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--time-budget",type=int,default=140,help="limite entre arquivos em segundos")
     ap.add_argument("--backfill-aggregates", action="store_true",
                     help="preenche as tabelas agregadas dos dashboards com o detalhado ja gravado e sai")
     args = ap.parse_args(argv)
@@ -450,11 +467,11 @@ def main(argv=None):
         except Exception as exc:
             print("FALHA backfill: %s" % exc, file=sys.stderr)
             return 1
-    if min(args.max_files, args.max_age_hours, args.min_age) < 1:
+    if min(args.max_files, args.max_age_hours, args.min_age, args.time_budget) < 1:
         ap.error("limites precisam ser positivos")
     try:
         run(read_config(args.config), max_files=args.max_files, max_age_hours=args.max_age_hours,
-            min_age=args.min_age, dry_run=args.dry_run)
+            min_age=args.min_age, dry_run=args.dry_run,time_budget=args.time_budget)
         return 0
     except Exception as exc:
         print("FALHA rollup F4: %s" % exc, file=sys.stderr)
