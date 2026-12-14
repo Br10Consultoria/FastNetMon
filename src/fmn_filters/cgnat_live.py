@@ -3,7 +3,7 @@ from collections import defaultdict
 from datetime import datetime,timedelta,timezone
 from ipaddress import ip_address
 from pathlib import Path
-import argparse,json,time
+import argparse,json,time,os
 from . import cgnat_outbound as c
 from .ingest_nfcapd import decode_file,ROOT
 from .parsers import parse_record
@@ -164,20 +164,24 @@ def main(argv=None):
     cfg["cgnat_pools"]=c.effective_pools(cfg,profile)
     reports=collect(cfg,end,ip=str(ip_address(a.ip)) if a.ip else None)
     if a.netmap_snapshot:
-        from .netmap_lookup import load_snapshot,lookup
+        from .netmap_lookup import load_snapshot,annotate_report
         snapshot=load_snapshot(a.netmap_snapshot)
         for r in reports:
-            if r["interface"]["role"]!="post_nat": continue
-            for x in r["rank"]:
-                if x["category"]!="CGNAT compartilhado": continue
-                for e in x.get("port_evidence",[]):
-                    # Require the entire observed interval to fit the same reviewed snapshot.
-                    first=lookup(snapshot,x["src"],e["src_port"],x["protocol"],e["first_utc"])
-                    last=lookup(snapshot,x["src"],e["src_port"],x["protocol"],e["last_utc"])
-                    e["netmap_candidate"]=first if first==last else {"state":"outside_validity","candidates":[]}
-                    if not a.json:
-                        print("NETMAP candidato",x["src"],e["src_port"],x["protocol"],
-                              e["first_utc"],e["last_utc"],e["netmap_candidate"],flush=True)
+            r["netmap_evidence"]=annotate_report(r,snapshot)
+            if not a.json:
+                for e in r["netmap_evidence"]:
+                    print("NETMAP candidato",e["public_ip"],e["src_port"],e["protocol"],
+                          e["first_utc"],e["last_utc"],e["netmap_candidate"],flush=True)
+    # Production opt-in: only local restricted evidence. The public reports are not mutated.
+    if not a.dry_run and os.environ.get("ORBYMON_NETMAP_SNAPSHOT"):
+        try:
+            from .netmap_lookup import load_snapshot,archive_report
+            snapshot=load_snapshot(os.environ["ORBYMON_NETMAP_SNAPSHOT"])
+            for r in reports:
+                count=archive_report(r,snapshot,"/var/lib/orbymon-netmap")
+                print("NETMAP evidencias locais",r["interface"]["index"],count,flush=True)
+        except (OSError,ValueError,TypeError,KeyError) as exc:
+            print("NETMAP indisponivel:",type(exc).__name__,flush=True)
     for r in reports:
         print("CGNAT LIVE UTC",end,r["interface"]["index"],r["state"],"arquivos",
             r["coverage"]["completed"],"/",r["coverage"]["expected"],"registros",r["observed"],"sinais",r["signals"],flush=True)
