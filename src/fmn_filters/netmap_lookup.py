@@ -3,6 +3,9 @@ No router access, configuration writes or automatic mitigation.
 """
 import argparse
 import json
+import shlex
+import re
+import sys
 from datetime import datetime
 from ipaddress import IPv4Network, IPv4Address
 from pathlib import Path
@@ -51,14 +54,90 @@ def lookup(snapshot, public, port, protocol, timestamp):
     return {"state": "candidate" if len(matches)==1 else "ambiguous" if matches else "unmapped",
             "candidates": sorted(set(matches))}
 
+def import_export(path, valid_from, valid_until):
+    """Import only simple, reachable NETMAP branches from /ip firewall nat export.
+    This is a candidate snapshot, not a RouterOS rule simulator. Review exclusions,
+    earlier NAT rules, routing and validity before use.
+    """
+    p = Path(path)
+    if p.stat().st_size > 2_000_000:
+        raise ValueError("export too large")
+    if parse_time(valid_until) <= parse_time(valid_from):
+        raise ValueError("invalid validity interval")
+    raw = re.sub(r"\\\r?\n\s*", "", p.read_text(encoding="utf-8"))
+    section = False
+    chains = {}
+    for line in raw.splitlines():
+        line = line.strip()
+        if line.startswith("/"):
+            section = line == "/ip firewall nat"
+            continue
+        if not section or not line.startswith("add "):
+            continue
+        tokens = shlex.split(line, comments=False)[1:]
+        if any("=" not in t for t in tokens):
+            raise ValueError("unsupported export syntax")
+        rule = dict(t.split("=", 1) for t in tokens)
+        if rule.get("disabled") in ("yes", "true"):
+            continue
+        chains.setdefault(rule.get("chain", ""), []).append(rule)
+    out = []
+    def walk(chain, parent, stack):
+        if chain in stack or len(stack) >= 16:
+            raise ValueError("recursive or excessive NAT jumps")
+        for rule in chains.get(chain, []):
+            action = rule.get("action")
+            if action not in ("jump", "netmap"):
+                continue
+            if action == "netmap" and rule.get("protocol") not in ("tcp", "udp"):
+                continue
+            allowed = {"action","chain","src-address","comment","disabled"}
+            allowed |= {"jump-target"} if action == "jump" else {"protocol","to-addresses","to-ports"}
+            if set(rule) - allowed or "src-address" not in rule:
+                raise ValueError("unsupported conditional NETMAP/jump")
+            net = IPv4Network(rule["src-address"])
+            if parent is not None:
+                if not net.overlaps(parent):
+                    continue
+                if not net.subnet_of(parent):
+                    raise ValueError("partial parent match")
+            if action == "jump":
+                walk(rule["jump-target"], net, stack + (chain,))
+                continue
+            pub = IPv4Network(rule["to-addresses"])
+            ports = rule["to-ports"].split("-")
+            if len(ports) not in (1,2):
+                raise ValueError("unsupported port range")
+            lo, hi = int(ports[0]), int(ports[-1])
+            if net.prefixlen != pub.prefixlen or not 1 <= lo <= hi <= 65535:
+                raise ValueError("unsupported NETMAP range")
+            out.append(dict(private=str(net),public=str(pub),protocol=rule["protocol"],first_port=lo,last_port=hi))
+            if len(out)>MAX_RULES:
+                raise ValueError("too many rules")
+    walk("srcnat", None, ())
+    if not out:
+        raise ValueError("no supported reachable NETMAP rules")
+    return dict(valid_from=valid_from,valid_until=valid_until,rules=out)
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--snapshot", required=True)
-    p.add_argument("--ip", required=True)
-    p.add_argument("--port", type=int, required=True)
-    p.add_argument("--protocol", choices=("tcp","udp"), required=True)
-    p.add_argument("--at", required=True)
+    p.add_argument("--snapshot")
+    p.add_argument("--import-export")
+    p.add_argument("--valid-from")
+    p.add_argument("--valid-until")
+    p.add_argument("--ip")
+    p.add_argument("--port", type=int)
+    p.add_argument("--protocol", choices=("tcp","udp"))
+    p.add_argument("--at")
     a = p.parse_args(argv)
+    if a.import_export:
+        if not a.valid_from or not a.valid_until or a.snapshot:
+            p.error("import requires --valid-from and --valid-until")
+        print("Review active rule order and exclusions before using this candidate snapshot.", file=sys.stderr)
+        print(json.dumps(import_export(a.import_export,a.valid_from,a.valid_until),indent=2))
+        return 0
+    if not all((a.snapshot,a.ip,a.port,a.protocol,a.at)):
+        p.error("lookup requires snapshot, ip, port, protocol and timestamp")
     result = lookup(load_snapshot(a.snapshot), a.ip, a.port, a.protocol, a.at)
     print(json.dumps(result))
     return 0 if result["state"] == "candidate" else 2
