@@ -4,11 +4,19 @@ set -euo pipefail
 cd /opt/orbymon
 # Explicit local interface selection; do not assume pre-NAT or other customers.
 if [[ ! -e /etc/orbymon/cgnat-outbound.json ]]; then
-  [[ $# -ge 1 && $# -le 2 && "$1" =~ ^[0-9]+$ ]] || { echo "Uso: $0 ifIndex [IP/CIDR de infraestrutura confirmado]"; exit 1; }
-  PYTHONPATH=src .venv/bin/python - "$1" "${2:-}" <<'PY' | install -o root -g orbymon -m 0644 /dev/stdin /etc/orbymon/cgnat-outbound.json
+  [[ $# -ge 1 && $# -le 3 && "$1" =~ ^[0-9]+$ ]] || { echo "Uso: $0 ifIndex [--pool CIDR | CIDR de infraestrutura]"; exit 1; }
+  if [[ $# -eq 3 && "$2" != "--pool" || $# -eq 2 && "$2" == "--pool" ]]; then
+      echo "Uso: $0 ifIndex --pool CIDR"; exit 1
+  fi
+  PYTHONPATH=src .venv/bin/python - "$1" "${2:-}" "${3:-}" <<'PY' | install -o root -g orbymon -m 0644 /dev/stdin /etc/orbymon/cgnat-outbound.json
 import json,sys
 from fmn_filters.cgnat_outbound import validate
-print(json.dumps(validate(dict(zone="America/Bahia",interfaces=[dict(index=int(sys.argv[1]),side="input_if",face=1,role="post_nat",name="CGN-IN")],infrastructure=[sys.argv[2]] if sys.argv[2] else [])),indent=2))
+cfg=dict(zone="America/Bahia",interfaces=[dict(index=int(sys.argv[1]),side="input_if",face=1,role="post_nat",name="CGN-IN")],infrastructure=[])
+if sys.argv[2]=="--pool":
+    cfg["cgnat_pools"]=[sys.argv[3]]
+elif sys.argv[2]:
+    cfg["infrastructure"]=[sys.argv[2]]
+print(json.dumps(validate(cfg),indent=2))
 PY
 fi
 PYTHONPATH=src .venv/bin/python -c 'from fmn_filters.cgnat_outbound import load; load()'

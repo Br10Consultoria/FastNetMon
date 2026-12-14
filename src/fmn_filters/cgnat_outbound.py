@@ -15,7 +15,7 @@ MAX_EVIDENCE=8
 LIMITS={"udp_mbps":100,"tcp_mbps":200,"pps":25000,"horizontal":30,"vertical":20,
         "udp80_mbps":20,"udp80_destinations":3}
 def validate(cfg):
-    if not isinstance(cfg,dict) or set(cfg)-{"zone","interfaces","infrastructure","limits"}:
+    if not isinstance(cfg,dict) or set(cfg)-{"zone","interfaces","infrastructure","limits","cgnat_pools"}:
         raise ValueError("configuracao CGNAT invalida")
     zone=ZoneInfo(cfg.get("zone","America/Bahia")).key
     interfaces=cfg.get("interfaces",[])
@@ -39,7 +39,21 @@ def validate(cfg):
     limits={**LIMITS,**custom}
     if any(type(v) not in (int,float) or not math.isfinite(v) or not 1<=v<=1e8 for v in limits.values()):
         raise ValueError("limites invalidos")
-    return dict(zone=zone,interfaces=interfaces,infrastructure=infra,limits=limits)
+    out=dict(zone=zone,interfaces=interfaces,infrastructure=infra,limits=limits)
+    if "cgnat_pools" in cfg:
+        raw=cfg["cgnat_pools"]
+        if not isinstance(raw,list) or not 1<=len(raw)<=128:
+            raise ValueError("pools CGNAT invalidos")
+        nets=[ip_network(x) for x in raw]
+        if any(n.version!=4 for n in nets):
+            raise ValueError("pool CGNAT deve ser IPv4")
+        if any(n.overlaps(m) for i,n in enumerate(nets) for m in nets[:i]):
+            raise ValueError("pools CGNAT sobrepostos")
+        out["cgnat_pools"]=[str(n) for n in nets]
+    return out
+
+def effective_pools(cfg,profile):
+    return cfg.get("cgnat_pools",profile.get("cgnat_pools",[]))
 
 def load(path=CONFIG):
     return validate(json.loads(Path(path).read_text()))
@@ -198,7 +212,7 @@ def main(argv=None):
         end=t
     bidir=read_config("/etc/orbymon/bidir.json");profile=load_profile(bidir)
     cfg["infrastructure"]+=profile.get("infrastructure_public_cidrs",[])+bidir.get("extra_infrastructure_cidrs",[])
-    pools=profile.get("cgnat_pools",[])
+    pools=effective_pools(cfg,profile)
     db=connection_from_env(read_timeout=25,write_timeout=25)
     try:
         results=run(db,cfg,end,a.dry_run,pools)

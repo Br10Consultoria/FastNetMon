@@ -14,11 +14,27 @@ class Tests(unittest.TestCase):
         self.assertEqual(x["udp80_mbps"],30)
         self.assertEqual(len(x["signals"]),2)
     def test_scan_counts_not_extrapolated(self):
-        rows=[row("100.80.6.3","198.51.100."+str(i),"tcp",5555,.01) for i in range(1,31)]
+        rows=[row("100.80.6.3","198.51.100."+str(i),"tcp",5555,.01,pps=10) for i in range(1,31)]
         x=c.analyze(rows,{**FACE,"role":"pre_nat"},c.LIMITS)["rank"][0]
         self.assertEqual(x["category"],"origem privada observada")
         self.assertEqual(x["horizontal"],dict(count=30,port=5555))
         self.assertEqual(x["signals"],["padrao horizontal"])
+    def test_packet_rate_independent_of_volume(self):
+        rows=[row("100.80.6.3","198.51.100."+str(i),"tcp",5555,1,pps=1000) for i in range(1,31)]
+        x=c.analyze(rows,{**FACE,"role":"pre_nat"},c.LIMITS)["rank"][0]
+        self.assertEqual(x["peak_pps"]["pps"],30000)
+        self.assertEqual(x["signals"],["volume de saida elevado","padrao horizontal"])
+    def test_explicit_local_pool(self):
+        cfg=c.validate({"interfaces":[FACE],"cgnat_pools":["201.130.30.128/25"]})
+        self.assertEqual(c.effective_pools(cfg,{"cgnat_pools":["192.0.2.0/24"]}),["201.130.30.128/25"])
+        self.assertEqual(c.effective_pools(c.validate({"interfaces":[FACE]}),{"cgnat_pools":["192.0.2.0/24"]}),["192.0.2.0/24"])
+        rows=[row("201.130.30."+str(i),"198.51.100.1","udp",80,50) for i in (97,131,145,203)]
+        by_ip={x["src"]:x["category"] for x in c.analyze(rows,FACE,c.LIMITS,pools=cfg["cgnat_pools"])["rank"]}
+        self.assertEqual(by_ip["201.130.30.97"],"origem IP observada")
+        for i in (131,145,203):
+            self.assertEqual(by_ip["201.130.30."+str(i)],"CGNAT compartilhado")
+        with self.assertRaises(ValueError): c.validate({"interfaces":[FACE],"cgnat_pools":["2001:db8::/32"]})
+        with self.assertRaises(ValueError): c.validate({"interfaces":[FACE],"cgnat_pools":["201.130.30.131/25"]})
     def test_vertical_per_destination(self):
         rows=[row("192.0.2.1","198.51.100.1","udp",i,.01) for i in range(100,120)]
         x=c.analyze(rows,FACE,c.LIMITS)["rank"][0]
