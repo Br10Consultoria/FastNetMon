@@ -85,3 +85,29 @@ class Tests(unittest.TestCase):
         self.assertEqual(rows[0][2],"201.130.30.131")
         self.assertEqual(len(rows[0]),9)
         self.assertEqual(c.summary_rows({**r,"state":"incomplete"},T),[])
+
+    def test_distributed_repeated_target_groups(self):
+        rows=[]
+        for i in (1,2,3):
+            for src in ("201.130.30.145","201.130.30.203"):
+                row_data=list(row(src,"198.51.100."+str(i),"udp",8000,20,4000))
+                row_data[0]=T+c.timedelta(minutes=i)
+                rows.append(tuple(row_data))
+        result=c.analyze(rows,FACE,c.LIMITS,pools=["201.130.30.128/25"])
+        self.assertEqual(result["signals"],2)
+        self.assertEqual(len(result["distributed"]),3)
+        for x in result["rank"]:
+            self.assertEqual(x["severity"],"high")
+            self.assertIn("origens recorrentes em destinos distintos",x["signals"])
+        self.assertEqual(result["distributed"][0]["origin_count"],2)
+        self.assertEqual(result["distributed"][0]["mbps"],40)
+
+    def test_distributed_does_not_infer_shared_ip_as_two_origins(self):
+        rows=[row("201.130.30.145","198.51.100.1","udp",8000,20,4000)]*2
+        result=c.analyze(rows,FACE,c.LIMITS,pools=["201.130.30.128/25"])
+        self.assertEqual(result["distributed"],[])
+
+    def test_icmp_volume_independent_of_tcp_udp(self):
+        result=c.analyze([row("201.130.30.145","198.51.100.1","icmp",0,1,30000)],
+                         FACE,c.LIMITS,pools=["201.130.30.128/25"])
+        self.assertIn("volume ICMP elevado",result["rank"][0]["signals"])
