@@ -192,6 +192,12 @@ def aggregate(records, source, scopes, cfg, resolve=None):
 
 
 def make_resolver(cfg):
+    # Explicit per-server selection; preserve the existing A10 default.
+    mode = os.environ.get("ORBYMON_NAT_LOOKUP", "a10")
+    if mode == "off":
+        return lambda keys: [None] * len(keys)
+    if mode != "a10":
+        raise ValueError("ORBYMON_NAT_LOOKUP must be a10 or off")
     state = {"warned": False}
 
     def resolve(keys):
