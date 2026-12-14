@@ -161,11 +161,11 @@ def analyze(rows,face,limits,infra=(),pools=()):
         rate=metrics(total,60)
         if rate["mbps"]<limits.get("distributed_total_mbps",30) and rate["pps"]<limits.get("distributed_total_pps",6000):
             continue
-        origins=tuple(sorted(src for src,_ in members))
+        origins=frozenset(src for src,_ in members)
         group=(proto,origins)
         group_targets[group].add((dst,port))
         group_evidence.append((group,dict(at=str(bucket),dst=dst,port=port,protocol=proto,
-            origins=list(origins[:20]),origin_count=len(origins),**rate)))
+            origins=sorted(origins)[:20],origin_count=len(origins),**rate)))
         for src in origins: correlated[(src,proto)].add(group)
     result=[]
     for key,m in totals.items():
