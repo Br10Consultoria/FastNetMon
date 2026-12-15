@@ -77,6 +77,7 @@ def analyze_private(events,face,cfg,snapshot):
     start,end,rules=snapshot
     start_ts,end_ts=start.timestamp(),end.timestamp()
     cache={}
+    labels={}
     private=[]
     coverage=defaultdict(lambda:dict(records=0,mapped=0,bytes=0.0,mapped_bytes=0.0))
     public_keys=defaultdict(set)
@@ -87,7 +88,8 @@ def analyze_private(events,face,cfg,snapshot):
         row,sport,first,last=event[:4]
         _,src,_,proto,_,_,_,b,_,r=row
         key=(src,proto)
-        if c.category(src,face,infra,pools)!="CGNAT compartilhado":
+        if src not in labels: labels[src]=c.category(src,face,infra,pools)
+        if labels[src]!="CGNAT compartilhado":
             continue
         cv=coverage[key];cv["records"]+=r;cv["bytes"]+=b
         if proto not in ("tcp","udp") or sport is None:
@@ -165,6 +167,49 @@ AND MOD(MINUTE(bucket_end),5)=MOD(%s,5) ORDER BY bucket_end DESC LIMIT 12""",
         f["history"]=dict(observed_windows=len(hist),available_windows=len(previous),
                           median_peak_mbps=round(median(x["peak"]["mbps"] for x in hist),2) if hist else None,
                           median_peak_pps=round(median(x["peak_pps"]["pps"] for x in hist),1) if hist else None)
+
+def enrich_destinations(db,report,end,asn_mmdb=None):
+    """Optional local ASN and existing threat-hit context; never an allowlist.
+    Only inspect a bounded set of leading tuples of signaled origins.
+    A matching threat hit is context about the remote tuple, not proof this
+    subscriber was the client in that separate detector.
+    """
+    evidence=defaultdict(list)
+    for f in report["rank"]:
+        if not f["signals"]: continue
+        for e in f["evidence"]:
+            key=(e["dst"],f["protocol"],e["port"])
+            if key not in evidence and len(evidence)>=40: continue
+            evidence[key].append(e)
+    if not evidence: return
+    if asn_mmdb:
+        from .enrichment import Enricher
+        try:
+            geo=Enricher(asn_mmdb)
+            try:
+                for (dst,proto,port),items in evidence.items():
+                    info=geo.lookup(dst)
+                    for e in items:
+                        if info.get("asn"):
+                            e.update(asn=info["asn"],asn_name=info.get("asn_name","")[:255])
+            finally: geo.close()
+        except Exception:
+            report["asn_context"]="unavailable"
+    ips=sorted({k[0] for k in evidence})
+    with db.cursor() as cur:
+        cur.execute("SET STATEMENT max_statement_time=3 FOR SELECT DISTINCT remote_ip,protocol,remote_port,category "
+                    "FROM orby_threat_hits WHERE remote_ip IN ("+",".join(["%s"]*len(ips))+") "
+                    "AND first_seen<%s AND last_seen>=%s LIMIT 200",
+                    (*ips,end,end-timedelta(minutes=5)))
+        rows=cur.fetchall()
+    hits=defaultdict(set)
+    for dst,proto,port,category in rows:
+        if category in ("bot","reputacao"):
+            hits[(dst,proto,int(port))].add(category)
+    for key,items in evidence.items():
+        if key in hits:
+            for e in items: e["reputation_context"]="destino/porta com registro de ameaça na janela: "+", ".join(sorted(hits[key]))
+    report["reputation_context"]="observed_hits_only"
 
 def persist(db,report,end,index):
     # Separate restricted table; not part of Grafana summaries or Telegram payloads.
