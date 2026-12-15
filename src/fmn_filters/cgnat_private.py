@@ -61,6 +61,7 @@ def classifier(events,limits):
               and x["destinations"]<=8 and (x["bytes_per_packet"] or 0)>=1000
               and (pp["bytes_per_packet"] or 0)>=1000
               and not any(s.startswith("padrao ") for s in signals))
+        x["strong_indicators"]=sorted(set(strong))
         if strong:
             x.update(severity="high",classification="possible_attack")
         elif signals:
@@ -165,8 +166,13 @@ def public_classifier(events,limits,private_summary=None):
             x["signals"].append("sinal de alta prioridade em origem privada mapeada")
         elif info["fully_mapped"] and x["severity"]=="high":
             # Shared aggregate alone cannot identify a single high-risk subscriber.
-            x["severity"]="review"
-            x["classification"]="shared_aggregate_review"
+            if set(x["strong_indicators"]) & {"flags","pps","icmp"}:
+                # Aggregate packet pressure remains operationally relevant even
+                # when each mapped client is below its own threshold.
+                x["classification"]="shared_aggregate_candidate"
+            else:
+                x["severity"]="review"
+                x["classification"]="shared_aggregate_review"
         # Partial/unresolved coverage never suppresses a strong public signal.
     return apply
 
