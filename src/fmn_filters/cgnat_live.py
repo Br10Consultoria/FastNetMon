@@ -147,10 +147,12 @@ def main(argv=None):
     p.add_argument("--dry-run",action="store_true");p.add_argument("--json",action="store_true")
     p.add_argument("--ip",help="origem exata; somente dry-run")
     p.add_argument("--netmap-snapshot",help="snapshot NETMAP revisado; somente investigacao local dry-run")
+    p.add_argument("--netmap-managed",action="store_true",help="usa versão do painel vigente na janela; dry-run com credenciais locais do pipeline")
     p.add_argument("--private-summary",action="store_true",help="omite a listagem antiga de todas as portas; exige snapshot e dry-run")
     p.add_argument("--ports",action="store_true",help="imprime evidencias de porta de origem para --ip")
     a=p.parse_args(argv);end=live_end()
-    if a.private_summary and not (a.netmap_snapshot and a.dry_run): p.error("--private-summary exige --netmap-snapshot e --dry-run")
+    if a.netmap_managed and (not a.dry_run or a.netmap_snapshot): p.error("--netmap-managed exige dry-run e exclui --netmap-snapshot")
+    if a.private_summary and not ((a.netmap_snapshot or a.netmap_managed) and a.dry_run): p.error("--private-summary exige snapshot e dry-run")
     if a.netmap_snapshot and not a.dry_run: p.error("--netmap-snapshot exige --dry-run")
     if a.ip and not a.dry_run: p.error("--ip exige --dry-run")
     if a.ports and not a.ip: p.error("--ports exige --ip")
@@ -165,7 +167,23 @@ def main(argv=None):
     cfg["cgnat_pools"]=c.effective_pools(cfg,profile)
     snapshot=None
     snapshot_path=a.netmap_snapshot or (os.environ.get("ORBYMON_NETMAP_SNAPSHOT") if not a.dry_run else None)
-    if snapshot_path:
+    managed=False
+    managed_error=False
+    if not a.dry_run or a.netmap_managed:
+        try:
+            from .mysql_sink import connection_from_env
+            from .netmap_versions import select_snapshot
+            netdb=connection_from_env(read_timeout=5,write_timeout=5)
+            try: managed,snapshot=select_snapshot(netdb,end)
+            finally: netdb.close()
+        except Exception as exc:
+            # Do not silently fall back to a stale local mapping after panel activation.
+            managed_error=True
+            print("NETMAP versoes indisponiveis:",type(exc).__name__,flush=True)
+        if a.netmap_managed and snapshot is None:
+            print("NETMAP sem versao vigente na janela",flush=True)
+            return 1
+    if snapshot_path and not managed and not managed_error:
         from .netmap_lookup import load_snapshot
         try:
             snapshot=load_snapshot(snapshot_path)
@@ -177,7 +195,7 @@ def main(argv=None):
     private_reports={}
     reports=collect(cfg,end,ip=str(ip_address(a.ip)) if a.ip else None,
                     snapshot=snapshot,private_reports=private_reports)
-    if snapshot_path and snapshot is None:
+    if (snapshot_path or managed or managed_error) and snapshot is None:
         for r in reports: r["netmap_status"]={"state":"unavailable"}
     for r in reports:
         pr=private_reports.get(r["interface"]["index"])
@@ -192,7 +210,7 @@ def main(argv=None):
                         if f["signals"]:
                             print("NETMAP privado",f["src"],f["protocol"],f["classification"],
                                   f["peak"]["mbps"],"Mbps",f["peak_pps"]["pps"],"PPS",flush=True)
-    if a.netmap_snapshot and not a.private_summary:
+    if (a.netmap_snapshot or a.netmap_managed) and not a.private_summary:
         from .netmap_lookup import annotate_report
         for r in reports:
             r["netmap_evidence"]=annotate_report(r,snapshot)
@@ -256,7 +274,7 @@ def main(argv=None):
                     except Exception as exc:
                         db.rollback()
                         print("NETMAP painel privado indisponivel:",type(exc).__name__,flush=True)
-            if snapshot_path:
+            if snapshot_path or managed:
                 try:
                     private.prune(db)
                 except Exception:
