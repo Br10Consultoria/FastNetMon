@@ -7,7 +7,7 @@ from datetime import timedelta
 from ipaddress import ip_network
 import json
 from . import cgnat_outbound as c
-from .netmap_lookup import lookup
+from .netmap_lookup import lookup,FOREVER
 
 def metadata(events):
     flags=defaultdict(lambda:defaultdict(c.new_metric))
@@ -143,7 +143,7 @@ def analyze_private(events,face,cfg,snapshot):
     result.update(state="observed" if private else "no_mapping",basis="reviewed_netmap",
                   mapping_states=dict(states),eligible_records=sum(v["records"] for v in coverage.values()),
                   mapped_records=sum(v["mapped"] for v in coverage.values()),
-                  valid_from=start.isoformat(),valid_until=end.isoformat())
+                  valid_from=start.isoformat(),valid_until="indeterminado" if end==FOREVER else end.isoformat())
     public={}
     for key,v in coverage.items():
         public[key]=dict(records=v["records"],mapped_records=v["mapped"],
