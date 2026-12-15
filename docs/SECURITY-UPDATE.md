@@ -168,3 +168,40 @@ PYTHONPATH=src .venv/bin/python -m fmn_filters.cgnat_live \
 `--json` inclui o relatório detalhado privado em dry-run. Não compartilhe
 a saída sem autorização. Valide cobertura, memória, tempo do ciclo,
 classificação, permissões e armazenamento antes de ativar notificações.
+
+
+## NETMAP gerenciado pelo painel — vigência indeterminada
+
+Para o ambiente com mapeamento determinístico já revisado, o operador pode
+autorizar a migração inicial mantendo o início de vigência original:
+
+```bash
+ORBYMON_NETMAP_KEEP_REVIEWED=1 bash scripts/setup-cgnat-outbound.sh
+```
+
+Esse comando só semeia o histórico se estiver vazio e existir
+`/etc/orbymon/netmap-reviewed.json`. O snapshot original permanece intacto.
+A opção é uma declaração do operador de que as regras revisadas continuam
+válidas até a próxima mudança. Não a use para regras vencidas ou alteradas.
+
+Na página CGNAT — investigação de saída, abra Gerenciar mapeamento NETMAP.
+Envie o export NAT .rsc ou cole o texto (limite da requisição 256 KiB).
+A prévia valida a sintaxe suportada, pools configurados e sobreposições
+de IP público/porta/protocolo; confira também precedência e exceções no export.
+A ativação requer confirmação, CSRF e usuário autorizado para NAT com 2FA.
+As versões ficam no banco restrito `orbymon_private`; não há GRANT ao Grafana.
+O detector seleciona a versão vigente pelo fim da janela, sem reiniciar
+serviços. Em janela de transição, registros anteriores ao início da versão
+selecionada ou que cruzem a mudança ficam sem atribuição, não são remapeados.
+Se o banco estiver indisponível, a análise pública continua sem recorrer a
+um snapshot local possivelmente obsoleto. Quando não houver versão gerenciada,
+o snapshot local configurado continua como opção compatível.
+
+A nova versão começa na confirmação no servidor, não retroativamente.
+Importe imediatamente ao alterar o CGNAT. Se o pool público mudou, atualize
+primeiro os pools configurados para a análise. Não há acesso direto ao
+equipamento nem renovação periódica. A leitura local explícita por
+`--netmap-snapshot` continua disponível para investigações isoladas; para
+reproduzir o histórico gerenciado use `--netmap-managed --dry-run` com o
+ambiente do pipeline. O arquivo estático antigo não é atualizado pelo painel.
+
