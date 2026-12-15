@@ -24,9 +24,8 @@ def custom(name,label,items):
 def build(private=False):
     d=dict(id=None,uid="orbyflow-cgnat-netmap",title="CGNAT — NETMAP e investigação por IP privado" if private else "CGNAT — Cobertura NETMAP",
            tags=["orbyflow","cgnat","netmap"],schemaVersion=39,version=1,editable=False,timezone="browser",
-           time=dict(from_="now-1h",to="now"),refresh="1m",panels=[],
+           time={"from":"now-1h","to":"now"},refresh="1m",panels=[],
            description="Análise passiva dos fluxos Huawei mapeados pelo NETMAP, não um registro NAT integral.")
-    d["time"]={"from":"now-1h","to":"now"}
     variables=[textbox("iface","ifIndex (vazio = todos)")]
     if private:
         variables.extend([textbox("ip","IP privado candidato"),
@@ -52,6 +51,8 @@ def build(private=False):
           "As taxas são estimativas de NetStream. O ranking é limitado e não contém todo o tráfego. "
           +("Acesso a IPs privados habilitado para usuários autorizados do Grafana. " if private else "IP privado oculto; detalhes permanecem no painel administrativo. ")
           +"Cobertura independe dos filtros de IP/protocolo/classificação. Ausência de dados não indica normalidade.")
+    panel("Último ciclo do detector — estado público e análise privada",
+          "SELECT CAST(w.bucket_end AS CHAR) AS 'Fim UTC',w.if_index AS ifIndex,w.state AS 'Estado detector',p.state AS 'Estado NETMAP',p.validity AS Vigência,ROUND(TIMESTAMPDIFF(SECOND,w.bucket_end,UTC_TIMESTAMP())/60,1) AS 'Idade min' FROM orby_cgnat_window_status w JOIN (SELECT if_index,MAX(bucket_end) AS last_end FROM orby_cgnat_window_status WHERE "+BASE+" GROUP BY if_index) x ON x.if_index=w.if_index AND x.last_end=w.bucket_end LEFT JOIN "+WINDOW+" p ON p.if_index=w.if_index AND p.bucket_end=w.bucket_end ORDER BY w.if_index",height=5,description="Estado NETMAP vazio significa que a janela pública não possui análise privada armazenada. Idade relativa ao momento atual.")
     panel("Última janela por interface — cobertura e vigência",
           "SELECT CAST(w.bucket_end AS CHAR) AS 'Fim UTC',w.if_index AS ifIndex,w.state AS Estado,w.eligible_records AS Elegíveis,w.mapped_records AS Mapeados,ROUND(100*w.mapped_records/NULLIF(w.eligible_records,0),2) AS 'Cobertura %',w.signals AS 'Origens/protocolos sinalizados',w.validity AS Vigência,w.rank_limited AS 'Ranking limitado' FROM "+WINDOW+" w JOIN (SELECT if_index,MAX(bucket_end) AS last_end FROM "+WINDOW+" WHERE "+BASE+" GROUP BY if_index) x ON x.if_index=w.if_index AND x.last_end=w.bucket_end ORDER BY w.if_index",height=6)
     panel("Cobertura NETMAP por janela (%)",
