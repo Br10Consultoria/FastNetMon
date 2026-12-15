@@ -923,7 +923,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
             from . import cgnat_snmp
             for report in reports:
                 try:
-                    private_rows=store._q("SELECT detail FROM orby_cgnat_private_windows WHERE bucket_end=%s AND if_index=%s",(t,report["interface"]["index"]))
+                    private_rows=store._q("SELECT detail FROM orbymon_private.orby_cgnat_private_windows WHERE bucket_end=%s AND if_index=%s",(t,report["interface"]["index"]))
                     report["private_analysis"]=json.loads(private_rows[0][0]) if private_rows else None
                 except Exception:
                     report["private_analysis"]=None
