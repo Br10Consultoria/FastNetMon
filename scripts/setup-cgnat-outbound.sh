@@ -30,10 +30,33 @@ while IFS= read -r host; do
   mariadb -e "GRANT SELECT,INSERT,UPDATE,DELETE ON orbymon.orby_cgnat_outbound_windows TO '$DB_USER'@'$host'"
   mariadb -e "GRANT SELECT,INSERT,UPDATE,DELETE ON orbymon.orby_cgnat_signal_summary TO '$DB_USER'@'$host'"
   mariadb -e "GRANT SELECT,INSERT,UPDATE,DELETE ON orbymon_private.orby_cgnat_private_windows TO '$DB_USER'@'$host'"
+  mariadb -e "GRANT SELECT ON orbymon_private.orby_netmap_versions TO '$DB_USER'@'$host'"
   mariadb -e "GRANT SELECT ON orbymon.orby_ip_ingested_files TO '$DB_USER'@'$host'"
 done <<< "$HOSTS"
 mariadb -e "GRANT SELECT ON orbymon.orby_cgnat_outbound_windows TO 'orbymon_admin'@'127.0.0.1'"
 mariadb -e "GRANT SELECT ON orbymon_private.orby_cgnat_private_windows TO 'orbymon_admin'@'127.0.0.1'"
+mariadb -e "GRANT SELECT,INSERT ON orbymon_private.orby_netmap_versions TO 'orbymon_admin'@'127.0.0.1'"
+# Migrate the existing reviewed local snapshot only with explicit approval.
+if [[ "${ORBYMON_NETMAP_KEEP_REVIEWED:-0}" == 1 && -s /etc/orbymon/netmap-reviewed.json ]]; then
+  PYTHONPATH=src .venv/bin/python - <<'PY' | mariadb
+import json
+from pathlib import Path
+from datetime import timezone
+from fmn_filters.netmap_versions import validate_candidate
+from fmn_filters.netmap_lookup import parse_time
+from fmn_filters.cgnat_outbound import load,effective_pools
+from fmn_filters.bidir_config import read_config,load_profile
+obj=json.loads(Path("/etc/orbymon/netmap-reviewed.json").read_text())
+obj["valid_until"]=None
+pools=effective_pools(load(),load_profile(read_config("/etc/orbymon/bidir.json")))
+info=validate_candidate(obj,pools)
+start=parse_time(obj["valid_from"]).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
+body=json.dumps(obj,ensure_ascii=False).encode().hex()
+print("INSERT INTO orbymon_private.orby_netmap_versions(effective_utc,created_by,rule_count,body) "
+      "SELECT '%s','migration-reviewed',%d,CONVERT(UNHEX('%s') USING utf8mb4) "
+      "WHERE NOT EXISTS (SELECT 1 FROM orbymon_private.orby_netmap_versions);"%(start,info["rules"],body))
+PY
+fi
 # Existing Grafana installations use this read-only account. Do not grant access
 # to detailed NAT evidence here, or change unrelated datasource permissions.
 if [[ $(mariadb -NBe "SELECT COUNT(*) FROM mysql.user WHERE User='orbymon_grafana' AND Host='127.0.0.1'") == 1 ]]; then
