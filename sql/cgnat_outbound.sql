@@ -22,7 +22,8 @@ SELECT bucket_end,if_index,state,signals,checked_at
 FROM orby_cgnat_outbound_windows;
 
 -- Restricted per-private-IP NETMAP analysis, not granted to Grafana.
-CREATE TABLE IF NOT EXISTS orby_cgnat_private_windows (
+CREATE DATABASE IF NOT EXISTS orbymon_private CHARACTER SET utf8mb4;
+CREATE TABLE IF NOT EXISTS orbymon_private.orby_cgnat_private_windows (
  bucket_end DATETIME NOT NULL, if_index BIGINT UNSIGNED NOT NULL,
  detail MEDIUMTEXT NOT NULL,
  PRIMARY KEY(bucket_end,if_index)
