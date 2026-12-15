@@ -110,3 +110,61 @@ dinâmico MikroTik sem o piloto descrito em mikrotik-nat-pilot.md.
 O baseline adaptativo F4 existente continua opt-in e requer histórico e
 calibração. O novo correlacionador não substitui a homologação dos scans
 lentos, da integração RADIUS, nem a validação no ambiente A10.
+
+
+## Classificação privada antes da agregação (NETMAP)
+
+O modo raw resolve cada registro TCP/UDP elegível usando IP público, porta de
+origem, protocolo e vigência do snapshot revisado. Só depois agrupa por IP
+privado e protocolo. A análise considera todos os registros disponíveis na
+face selecionada, antes de limitar o ranking e as evidências. Não consulta
+RADIUS, borda nem CGNAT. Não modifica equipamentos. Uma atribuição de IP
+privado continua sendo candidata, não identificação de pessoa.
+
+- `bulk_compatible`: tráfego TCP/443 elevado, concentrado em poucos
+  destinos, com pacotes grandes estimados e sem indicador forte. Requer
+  revisão, não é prova de tráfego legítimo.
+- `traffic_review`: volume, scan isolado ou concentração que merece revisão.
+- `possible_attack`: sinais mais fortes, como PPS de pacotes pequenos,
+  registros TCP SYN/RST ou ACK pequeno, ICMP, UDP/80 multidestino,
+  scans combinados ou origens recorrentes em destinos distintos com
+  portas incomuns. Ainda é candidato passivo.
+- `private_candidate` e `shared_aggregate_candidate`: resumo público de
+  candidato privado ou pressão agregada, respectivamente. Volume sozinho
+  não gera alerta de alta prioridade. Ausência de mapeamento não suprime
+  sinal público forte. Nenhum ASN ou serviço é liberado indiscriminadamente.
+
+O painel restrito usa o banco separado `orbymon_private`, pois instalações
+antigas concedem ao Grafana SELECT amplo em `orbymon.*`. O setup cria o
+banco/tabela e concede apenas ao escritor do pipeline e ao administrador.
+Verifique permissões locais adicionais, inclusive globais, se houver.
+O resumo público e Telegram não incluem IP privado; consulte a rota
+CGNAT — investigação de saída com permissão NAT. A análise privada guarda
+até 80 origens/protocolos, oito tuplas auditáveis por origem sinalizada,
+e histórico de sete dias com limpeza em ciclos NETMAP. Não substitui
+um log NAT integral. Os arquivos protegidos anteriores continuam existentes.
+
+O histórico mostra mediana do pico de janelas não sobrepostas nas quais
+o IP aparece no ranking, sem assumir zero para janelas ausentes e sem
+ajustar limiares automaticamente. O ASN é consultado apenas em MMDB local,
+quando configurado; registros existentes de reputação são contexto de
+destino/porta com intervalo sobreposto, não prova de malware ou de serviço.
+Não há consulta externa por fluxo. A vigência do snapshot aparece no painel
+e no journal, com aviso nas últimas 24 horas; não é renovada automaticamente.
+
+Após os testes em worktree, execute `bash scripts/setup-cgnat-outbound.sh`
+no checkout atualizado para instalar a nova tabela/permissões e recarregar o
+painel. Preserve o snapshot e drop-ins existentes. Não habilite Telegram até
+validar a classificação com os fluxos reais e simular as notificações.
+
+Reprodução de janela histórica (até 48 horas, somente leitura):
+```bash
+PYTHONPATH=src .venv/bin/python -m fmn_filters.cgnat_live \
+  --end 2026-12-15T12:40:00Z --dry-run \
+  --netmap-snapshot /etc/orbymon/netmap-reviewed.json --private-summary
+```
+
+`--private-summary` omite a listagem antiga de todas as tuplas; a opção
+`--json` inclui o relatório detalhado privado em dry-run. Não compartilhe
+a saída sem autorização. Valide cobertura, memória, tempo do ciclo,
+classificação, permissões e armazenamento antes de ativar notificações.
