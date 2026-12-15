@@ -7,14 +7,16 @@ SELECT bucket_end,if_index,
  CAST(JSON_UNQUOTE(JSON_EXTRACT(detail,'$.mapped_records')) AS UNSIGNED) AS mapped_records,
  CAST(JSON_UNQUOTE(JSON_EXTRACT(detail,'$.signals')) AS UNSIGNED) AS signals,
  JSON_UNQUOTE(JSON_EXTRACT(detail,'$.valid_until')) AS validity,
- JSON_UNQUOTE(JSON_EXTRACT(detail,'$.limited')) AS rank_limited
+ JSON_UNQUOTE(JSON_EXTRACT(detail,'$.limited')) AS rank_limited,
+ JSON_EXTRACT(detail,'$.mapping_states') AS mapping_states
 FROM orbymon_private.orby_cgnat_private_windows;
 
 -- Only the bounded, signaled ranks, with no translated source ports or rule data.
 CREATE OR REPLACE SQL SECURITY DEFINER VIEW orbymon_private.orby_netmap_grafana_rank AS
 SELECT w.bucket_end,w.if_index,j.private_ip,j.protocol,j.classification,j.severity,
  j.mean_mbps,j.peak_mbps,j.peak_pps,j.bytes_per_packet,j.destinations,j.ports,
- j.history_windows,j.history_peak_mbps,
+ j.history_windows,j.history_peak_mbps,j.horizontal_count,j.horizontal_port,j.vertical_count,j.vertical_dst,
+ j.syn_pps,j.ack_pps,j.rst_pps,
  JSON_UNQUOTE(JSON_EXTRACT(w.detail,CONCAT('$.rank[',j.ord-1,'].public_ips'))) AS public_ips,
  JSON_UNQUOTE(JSON_EXTRACT(w.detail,CONCAT('$.rank[',j.ord-1,'].signals'))) AS signals
 FROM orbymon_private.orby_cgnat_private_windows w
@@ -31,7 +33,14 @@ JOIN JSON_TABLE(w.detail,'$.rank[*]' COLUMNS(
  destinations INT PATH '$.destinations',
  ports INT PATH '$.ports',
  history_windows INT PATH '$.history.observed_windows',
- history_peak_mbps DOUBLE PATH '$.history.median_peak_mbps'
+ history_peak_mbps DOUBLE PATH '$.history.median_peak_mbps',
+ horizontal_count INT PATH '$.horizontal.count',
+ horizontal_port INT PATH '$.horizontal.port',
+ vertical_count INT PATH '$.vertical.count',
+ vertical_dst VARCHAR(45) PATH '$.vertical.dst',
+ syn_pps DOUBLE PATH '$.tcp_flag_evidence.S.pps',
+ ack_pps DOUBLE PATH '$.tcp_flag_evidence.A.pps',
+ rst_pps DOUBLE PATH '$.tcp_flag_evidence.R.pps'
 )) AS j ON TRUE
 WHERE JSON_UNQUOTE(JSON_EXTRACT(w.detail,'$.state'))='observed'
  AND j.severity IN ('high','review');
