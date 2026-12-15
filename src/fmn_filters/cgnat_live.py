@@ -7,6 +7,7 @@ import argparse,json,time,os
 from . import cgnat_outbound as c
 from .ingest_nfcapd import decode_file,ROOT
 from .parsers import parse_record
+from . import cgnat_private as private
 
 LAG=3
 LOOKAHEAD=2
@@ -32,18 +33,16 @@ def extract(raw,begin,end,face,ip=None,include_flags=False):
     evidence=(row,port,e.start,e.end)
     return evidence+(e.tcp_flags,) if include_flags else evidence
 
-def analyze_events(events,face,cfg,pools):
-    report=c.analyze([x[0] for x in events],face,cfg["limits"],cfg["infrastructure"],pools)
+def analyze_events(events,face,cfg,pools,private_summary=None):
+    report=c.analyze([x[0] for x in events],face,cfg["limits"],cfg["infrastructure"],pools,
+                     classifier=private.public_classifier(events,cfg["limits"],private_summary))
     ranked={(x["src"],x["protocol"]):x for x in report["rank"]}
     by_tuple=defaultdict(dict);by_port=defaultdict(dict);missing=defaultdict(int)
-    flags=defaultdict(lambda:defaultdict(c.new_metric))
     for event in events:
         row,sport,first,last=event[:4]
         _,src,dst,proto,dport,inp,out,b,p,r=row
         key=(src,proto)
         if key not in ranked or proto not in ("tcp","udp"): continue
-        if proto=="tcp" and len(event)>4 and event[4] in ("S","A","R"):
-            c.add(flags[key][(row[0],event[4])],b,p,r)
         if sport is None:
             missing[key]+=1
             continue
@@ -54,14 +53,6 @@ def analyze_events(events,face,cfg,pools):
         return sorted(items,key=lambda kv:(-kv[1][0][0],-kv[1][0][1],kv[0]))
     for key,x in ranked.items():
         tuples=sort(by_tuple[key].items());ports=sort(by_port[key].items())
-        # NetFlow flags are accumulated per record, not exact per-packet flags.
-        x["tcp_flag_evidence"]={flag:max((c.metrics(m,60) for (t,f),m in flags[key].items() if f==flag),
-                                            key=lambda m:m["pps"],default=None) for flag in ("S","A","R")} if key[1]=="tcp" else {}
-        for flag,label in (("S","SYN"),("A","ACK"),("R","RST")):
-            rate=x["tcp_flag_evidence"].get(flag)
-            if rate and rate["pps"]>=cfg["limits"]["pps"]:
-                x["signals"].append("PPS elevado em registros TCP "+label)
-                x["severity"]="high"
         x["source_port_missing_records"]=missing[key]
         x["source_port_count"]=len(ports)
         x["source_ports_limited"]=len(tuples)>MAX_PORT_EVIDENCE or len(ports)>MAX_PORT_EVIDENCE
@@ -71,7 +62,7 @@ def analyze_events(events,face,cfg,pools):
     report["signals"]=max(report["signals"],sum(bool(x["signals"]) for x in report["rank"]))
     return report
 
-def collect(cfg,end,folder=None,now=None,ip=None,decoder=decode_file):
+def collect(cfg,end,folder=None,now=None,ip=None,decoder=decode_file,snapshot=None,private_reports=None):
     begin=end-timedelta(minutes=c.WINDOW)
     folder=Path(folder) if folder is not None else ROOT/"huawei"
     now=time.time() if now is None else now
@@ -113,7 +104,15 @@ def collect(cfg,end,folder=None,now=None,ip=None,decoder=decode_file):
         if index in overflow:
             report.update(state="error",reason="limite de registros excedido")
         elif events[index]:
-            report.update(analyze_events(events[index],face,cfg,cfg.get("cgnat_pools",[])))
+            private_summary=None
+            if snapshot is not None and face["role"]=="post_nat" and not incomplete:
+                try:
+                    pr,private_summary=private.analyze_private(events[index],face,cfg,snapshot)
+                    if private_reports is not None: private_reports[index]=pr
+                    report["netmap_status"]={k:pr[k] for k in ("state","eligible_records","mapped_records","mapping_states","valid_until")}
+                except (OSError,ValueError,TypeError,KeyError) as exc:
+                    report["netmap_status"]={"state":"error","reason":type(exc).__name__}
+            report.update(analyze_events(events[index],face,cfg,cfg.get("cgnat_pools",[]),private_summary))
             if not incomplete: report.update(state="observed",reason="")
         reports.append(report)
     return reports
@@ -162,10 +161,35 @@ def main(argv=None):
     cfg=c.load();bidir=read_config("/etc/orbymon/bidir.json");profile=load_profile(bidir)
     cfg["infrastructure"]+=profile.get("infrastructure_public_cidrs",[])+bidir.get("extra_infrastructure_cidrs",[])
     cfg["cgnat_pools"]=c.effective_pools(cfg,profile)
-    reports=collect(cfg,end,ip=str(ip_address(a.ip)) if a.ip else None)
+    snapshot=None
+    snapshot_path=a.netmap_snapshot or (os.environ.get("ORBYMON_NETMAP_SNAPSHOT") if not a.dry_run else None)
+    if snapshot_path:
+        from .netmap_lookup import load_snapshot
+        try:
+            snapshot=load_snapshot(snapshot_path)
+        except (OSError,ValueError,TypeError,KeyError) as exc:
+            print("NETMAP indisponivel:",type(exc).__name__,flush=True)
+            if a.netmap_snapshot: return 1
+    private_reports={}
+    reports=collect(cfg,end,ip=str(ip_address(a.ip)) if a.ip else None,
+                    snapshot=snapshot,private_reports=private_reports)
+    if snapshot_path and snapshot is None:
+        for r in reports: r["netmap_status"]={"state":"unavailable"}
+    for r in reports:
+        pr=private_reports.get(r["interface"]["index"])
+        if pr is not None:
+            print("NETMAP analise privada",r["interface"]["index"],pr["state"],
+                  "mapeados",pr["mapped_records"],"/",pr["eligible_records"],
+                  "sinais",pr["signals"],"vigencia",pr["valid_until"],flush=True)
+            if a.dry_run:
+                r["private_analysis"]=pr
+                if not a.json:
+                    for f in pr["rank"]:
+                        if f["signals"]:
+                            print("NETMAP privado",f["src"],f["protocol"],f["classification"],
+                                  f["peak"]["mbps"],"Mbps",f["peak_pps"]["pps"],"PPS",flush=True)
     if a.netmap_snapshot:
-        from .netmap_lookup import load_snapshot,annotate_report
-        snapshot=load_snapshot(a.netmap_snapshot)
+        from .netmap_lookup import annotate_report
         for r in reports:
             r["netmap_evidence"]=annotate_report(r,snapshot)
             if not a.json:
@@ -173,10 +197,9 @@ def main(argv=None):
                     print("NETMAP candidato",e["public_ip"],e["src_port"],e["protocol"],
                           e["first_utc"],e["last_utc"],e["netmap_candidate"],flush=True)
     # Production opt-in: only local restricted evidence. The public reports are not mutated.
-    if not a.dry_run and os.environ.get("ORBYMON_NETMAP_SNAPSHOT"):
+    if not a.dry_run and snapshot is not None:
         try:
-            from .netmap_lookup import load_snapshot,archive_report
-            snapshot=load_snapshot(os.environ["ORBYMON_NETMAP_SNAPSHOT"])
+            from .netmap_lookup import archive_report
             for r in reports:
                 count=archive_report(r,snapshot,"/var/lib/orbymon-netmap")
                 print("NETMAP evidencias locais",r["interface"]["index"],count,flush=True)
@@ -212,6 +235,18 @@ def main(argv=None):
                         db.rollback()
                         print("CGNAT LIVE recorrencia indisponivel",flush=True)
                 c.persist(db,r,end)
+                pr=private_reports.get(r["interface"]["index"])
+                if pr is not None and r["state"]=="observed":
+                    try:
+                        private.add_context(db,pr,end,r["interface"]["index"])
+                    except Exception:
+                        db.rollback()
+                        print("NETMAP historico indisponivel",flush=True)
+                    try:
+                        private.persist(db,pr,end,r["interface"]["index"])
+                    except Exception as exc:
+                        db.rollback()
+                        print("NETMAP painel privado indisponivel:",type(exc).__name__,flush=True)
         finally: db.close()
     return int(any(r["state"]=="error" for r in reports))
 if __name__=="__main__": raise SystemExit(main())
