@@ -106,7 +106,7 @@ def metrics(m,seconds):
     return dict(mbps=round(b*8/seconds/1e6,2),pps=round(p/seconds,1),records=r,
                 bytes_per_packet=round(b/p,1) if p else None)
 
-def analyze(rows,face,limits,infra=(),pools=()):
+def analyze(rows,face,limits,infra=(),pools=(),classifier=None):
     infra=[ip_network(x) for x in infra];pools=[ip_network(x) for x in pools]
     totals=defaultdict(new_metric);mins=defaultdict(new_metric)
     groups=defaultdict(new_metric);peers=defaultdict(set);ports=defaultdict(set)
@@ -190,11 +190,13 @@ def analyze(rows,face,limits,infra=(),pools=()):
         if correlated.get(key): signals.append("concentracao distribuida no mesmo destino")
         if repeated: signals.append("origens recorrentes em destinos distintos")
         severity="high" if repeated or any(s in signals for s in ("volume de saida elevado","UDP/80 volumoso em multiplos destinos","volume ICMP elevado")) else "review" if signals else "observed"
-        result.append(dict(src=src,protocol=proto,category=label,signals=signals,severity=severity,peak=minute,peak_pps=packet_peak,
+        finding=dict(src=src,protocol=proto,category=label,signals=signals,severity=severity,peak=minute,peak_pps=packet_peak,
                            destinations=len(peers[key]),ports=len(ports[key]),horizontal=dict(count=hc,port=hport),
                            vertical=dict(count=vc,dst=vdst),udp80_mbps=round(udp80,2),
                            udp80_destinations=udp80_count,**metrics(m,WINDOW*60),
-                           evidence=evidence[:MAX_EVIDENCE],evidence_limited=len(evidence)>MAX_EVIDENCE))
+                           evidence=evidence[:MAX_EVIDENCE],evidence_limited=len(evidence)>MAX_EVIDENCE)
+        if classifier is not None: classifier(finding)
+        result.append(finding)
     # All signals count, bounded UI. Rank suspicious first, then observed traffic.
     result.sort(key=lambda x:({"high":0,"review":1,"observed":2}[x["severity"]],-x["peak"]["mbps"],-x["peak_pps"]["pps"],x["src"]))
     count=sum(bool(x["signals"]) for x in result)
