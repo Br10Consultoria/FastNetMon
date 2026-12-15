@@ -22,3 +22,13 @@ class Tests(unittest.TestCase):
         f=dict(src="192.0.2.1",protocol="udp",category="CGNAT",signals=["volume"],peak={"mbps":120},peak_pps={"pps":1},port_evidence=[dict(src_port=13500,dst="198.51.100.1",dst_port=80,mbps=100)])
         text=n.message(Settings("dummy",["dummy"]),datetime(2026,12,14,13,20),181,f)
         self.assertIn("13500",text);self.assertIn("198.51.100.1:80",text)
+
+    def test_private_candidate_does_not_send_unrelated_public_port_evidence(self):
+        from fmn_filters.notify_telegram import Settings
+        f=dict(src="192.0.2.1",protocol="tcp",category="CGNAT",classification="private_candidate",
+               signals=["sinal privado"],peak={"mbps":120},peak_pps={"pps":1},
+               port_evidence=[dict(src_port=13500,dst="198.51.100.1",dst_port=80,mbps=100)])
+        text=n.message(Settings("dummy",["dummy"]),datetime(2026,12,14,13,20),181,f)
+        self.assertIn("painel autorizado",text)
+        self.assertNotIn("13500",text)
+        self.assertNotIn("198.51.100.1",text)
