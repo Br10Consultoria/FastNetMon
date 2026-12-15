@@ -117,6 +117,28 @@ def analyze_private(events,face,cfg,snapshot):
             for key in keys: private_counts[key]+=1
         if x["severity"]=="high": high_public.update(keys)
     result=c.analyze([e[0] for e in private],private_face,cfg["limits"],classifier=classify_private)
+    # Retain original public source ports only for the ranked private origins.
+    ranked={(x["src"],x["protocol"]):x for x in result["rank"] if x["signals"]}
+    tuples=defaultdict(dict)
+    for original in events:
+        row,sport,first,last=original[:4]
+        _,src,dst,proto,port,inp,out,b,p,r=row
+        match=cache.get((src,sport,proto))
+        if not match or match["state"]!="candidate" or not start_ts<=first<=last<end_ts:
+            continue
+        key=(match["candidates"][0],proto)
+        if key not in ranked: continue
+        entry=tuples[key].setdefault((src,sport,dst,port),[c.new_metric(),first,last])
+        c.add(entry[0],b,p,r)
+        entry[1]=min(entry[1],first);entry[2]=max(entry[2],last)
+    from datetime import datetime,timezone
+    for key,f in ranked.items():
+        ordered=sorted(tuples[key].items(),key=lambda kv:(-kv[1][0][0],-kv[1][0][1],kv[0]))
+        f["port_evidence"]=[dict(public_ip=k[0],src_port=k[1],dst=k[2],dst_port=k[3],
+            first_utc=datetime.fromtimestamp(v[1],timezone.utc).isoformat(),
+            last_utc=datetime.fromtimestamp(v[2],timezone.utc).isoformat(),
+            **c.metrics(v[0],c.WINDOW*60)) for k,v in ordered[:8]]
+        f["port_evidence_limited"]=len(ordered)>8
     result.update(state="observed" if private else "no_mapping",basis="reviewed_netmap",
                   mapping_states=dict(states),eligible_records=sum(v["records"] for v in coverage.values()),
                   mapped_records=sum(v["mapped"] for v in coverage.values()),
@@ -217,5 +239,9 @@ def persist(db,report,end,index):
         cur.execute("""INSERT INTO orby_cgnat_private_windows(bucket_end,if_index,detail)
 VALUES (%s,%s,%s) ON DUPLICATE KEY UPDATE detail=VALUES(detail)""",
                     (end,index,json.dumps(report,ensure_ascii=False,allow_nan=False)))
+    db.commit()
+
+def prune(db):
+    with db.cursor() as cur:
         cur.execute("DELETE FROM orby_cgnat_private_windows WHERE bucket_end<UTC_TIMESTAMP()-INTERVAL 7 DAY LIMIT 1000")
     db.commit()
