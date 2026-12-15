@@ -181,7 +181,7 @@ def add_context(db,report,end,index):
     from statistics import median
     with db.cursor() as cur:
         cur.execute("""SET STATEMENT max_statement_time=5 FOR SELECT detail
-FROM orby_cgnat_private_windows WHERE if_index=%s AND bucket_end BETWEEN %s AND %s
+FROM orbymon_private.orby_cgnat_private_windows WHERE if_index=%s AND bucket_end BETWEEN %s AND %s
 AND MOD(MINUTE(bucket_end),5)=MOD(%s,5) ORDER BY bucket_end DESC LIMIT 12""",
                     (index,end-timedelta(hours=1),end-timedelta(minutes=5),end.minute))
         previous=[json.loads(r[0]) for r in cur.fetchall()]
@@ -242,12 +242,12 @@ def enrich_destinations(db,report,end,asn_mmdb=None):
 def persist(db,report,end,index):
     # Separate restricted table; not part of Grafana summaries or Telegram payloads.
     with db.cursor() as cur:
-        cur.execute("""INSERT INTO orby_cgnat_private_windows(bucket_end,if_index,detail)
+        cur.execute("""INSERT INTO orbymon_private.orby_cgnat_private_windows(bucket_end,if_index,detail)
 VALUES (%s,%s,%s) ON DUPLICATE KEY UPDATE detail=VALUES(detail)""",
                     (end,index,json.dumps(report,ensure_ascii=False,allow_nan=False)))
     db.commit()
 
 def prune(db):
     with db.cursor() as cur:
-        cur.execute("DELETE FROM orby_cgnat_private_windows WHERE bucket_end<UTC_TIMESTAMP()-INTERVAL 7 DAY LIMIT 1000")
+        cur.execute("DELETE FROM orbymon_private.orby_cgnat_private_windows WHERE bucket_end<UTC_TIMESTAMP()-INTERVAL 7 DAY LIMIT 1000")
     db.commit()
