@@ -9,7 +9,7 @@ GROUPS=[
 ("Tráfego e capacidade",["orbyflow-huawei-consolidado.json","orbyflow-portas-scans.json","orbyflow-grupos-asn.json","orbyflow-mikrotik-ip-analytics.json"]),
 ("Redes e trânsito BGP",["orbyflow-redes-bgp.json","orbyflow-asns-monitorados.json"]),
 ("Segurança e investigação",["orbyflow-overview.json","orbyflow-f4-ataques.json","orbyflow-analise-ataques.json","orbyflow-ataques-originados.json","orbyflow-alarmes.json","orbyflow-c2-botnets.json","orbyflow-reputacao.json"]),
-("CGNAT",["orbyflow-cgnat-investigacao.json","orbyflow-cgnat.json","orbyflow-cgnat-portas.json","orbyflow-cgnat-assinantes.json"]),
+("CGNAT",["orbyflow-cgnat-netmap.json","orbyflow-cgnat-investigacao.json","orbyflow-cgnat.json","orbyflow-cgnat-portas.json","orbyflow-cgnat-assinantes.json"]),
 ("Detalhes Huawei (legado)",["orbyflow-huawei-live.json","orbyflow-ip-analytics.json"])]
 
 def read(path):
@@ -63,6 +63,18 @@ def organize(directory,output,ch,vendor):
             d["links"]=[l for l in d.get("links",[]) if l.get("url")!="/d/orbyflow-central"]
             d["links"].insert(0,{"type":"link","title":"Central OrbyFlow","url":"/d/orbyflow-central","keepTime":True,"includeVars":False})
             available[name]=d
+    # Link the managed NETMAP board from security dashboards without changing
+    # their original detection engine or claiming private F4/NAT coverage.
+    for name in ("orbyflow-cgnat-investigacao.json","orbyflow-cgnat.json",
+                 "orbyflow-f4-ataques.json","orbyflow-analise-ataques.json",
+                 "orbyflow-ataques-originados.json","orbyflow-portas-scans.json",
+                 "orbyflow-c2-botnets.json"):
+        if name not in available: continue
+        d=available[name]
+        d["links"]=[l for l in d.get("links",[]) if l.get("url")!="/d/orbyflow-cgnat-netmap"]
+        if "orbyflow-cgnat-netmap.json" in available:
+            d["links"].append({"type":"link","title":"NETMAP — investigação CGNAT",
+                "url":"/d/orbyflow-cgnat-netmap","keepTime":True,"includeVars":False})
     available["orbyflow-huawei-consolidado.json"]=consolidate(ch)
     available["orbyflow-huawei-consolidado.json"]["links"]=[{"type":"link","title":"Central OrbyFlow","url":"/d/orbyflow-central","keepTime":True}]
     for name,d in available.items(): write(output/name,d)
@@ -76,7 +88,7 @@ def organize(directory,output,ch,vendor):
             d=available[name]
             lines.append("- ["+d["title"]+"](/d/"+d["uid"]+")")
         if group=="CGNAT" and vendor=="mikrotik":
-            lines.append("\n**MikroTik:** análise de fluxos disponível quando a fonte está configurada; correlação NAT por assinante/porta ainda não homologada.")
+            lines.append("\n**MikroTik:** investigação NETMAP usa fluxos Huawei e mapeamento revisado, quando configurado. Os painéis NAT A10 não se aplicam a este modo. Consulte a cobertura NETMAP e o painel administrativo autorizado.")
         if group=="CGNAT" and vendor=="unknown":
             lines.append("\nFabricante não definido: painéis A10 mantidos, sem afirmar disponibilidade da telemetria.")
         if lines:
