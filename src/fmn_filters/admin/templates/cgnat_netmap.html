@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% block title %}CGNAT — NETMAP{% endblock %}{% block body %}
+<h1>Gerenciar mapeamento NETMAP</h1>
+<p><a href="{{url_for('cgnat_outbound_page')}}">Voltar à investigação CGNAT</a></p>
+<p>Vigência indeterminada até a próxima ativação. Importação exclusivamente local; não executa comandos no roteador. Importe o novo export imediatamente quando as regras mudarem. A nova versão entra em vigor na hora da confirmação (UTC); as anteriores são preservadas.</p>
+{% if error %}<p class="flash">{{error}}</p>{% endif %}
+<section class="card"><h2>Importar regras NAT</h2>
+<p>No MikroTik, exporte apenas NAT: <code>/ip firewall nat export file=nat-orbyflow</code>. Envie o arquivo .rsc ou cole o conteúdo. Regras desativadas são ignoradas. Somente NETMAP TCP/UDP simples e alcançável é suportado; não simula a precedência de todas as regras NAT, exceções ou roteamento.</p>
+<form method="post" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{session.csrf}}"><input type="hidden" name="action" value="preview">
+<p><label>Arquivo <input type="file" name="export" accept=".rsc,.txt"></label></p>
+<p><label>Ou cole as regras <textarea name="export_text" rows="8" cols="70"></textarea></label></p>
+<button>Importar e revisar</button></form></section>
+{% if preview %}<section class="card"><h2>Prévia de ativação</h2>
+<p>{{preview.rules}} regras · {{preview.tcp}} TCP · {{preview.udp}} UDP · {{preview.public|length}} blocos públicos · {{preview.private|length}} blocos privados. Sem sobreposição de IP público/porta/protocolo nas regras importadas.</p>
+<div class="scroll"><table><tr><th>Rede privada</th><th>Rede pública</th><th>Protocolo</th><th>Portas</th></tr>{% for r in rules %}<tr><td>{{r.private}}</td><td>{{r.public}}</td><td>{{r.protocol}}</td><td>{{r.first_port}}–{{r.last_port}}</td></tr>{% endfor %}</table></div>
+<form method="post"><input type="hidden" name="csrf" value="{{session.csrf}}"><input type="hidden" name="action" value="activate"><input type="hidden" name="review" value="{{review}}">
+<p><label><input type="checkbox" name="confirmed" value="yes" required> Conferi as regras, exceções e precedência no export; este mapeamento está vigente e pode permanecer até a próxima alteração.</label></p>
+<button>Ativar mapeamento revisado</button></form></section>{% endif %}
+<section class="card"><h2>Histórico de versões</h2><table><tr><th>Versão</th><th>Início UTC</th><th>Operador</th><th>Regras</th><th>Estado</th></tr>{% for id,at,actor,count in history %}<tr><td>{{id}}</td><td>{{at}}</td><td>{{actor}}</td><td>{{count}}</td><td>{{'Ativa — indeterminada' if loop.first else 'Substituída'}}</td></tr>{% else %}<tr><td colspan="5">Nenhuma versão gerenciada; verifique o snapshot local ou importe um export.</td></tr>{% endfor %}</table></section>
+{% endblock %}
