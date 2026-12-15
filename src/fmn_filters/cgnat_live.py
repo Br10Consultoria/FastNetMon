@@ -167,6 +167,8 @@ def main(argv=None):
         from .netmap_lookup import load_snapshot
         try:
             snapshot=load_snapshot(snapshot_path)
+            if not a.dry_run and snapshot[1]<=datetime.now(timezone.utc)+timedelta(days=1):
+                print("AVISO NETMAP vigencia termina em",snapshot[1].isoformat(),flush=True)
         except (OSError,ValueError,TypeError,KeyError) as exc:
             print("NETMAP indisponivel:",type(exc).__name__,flush=True)
             if a.netmap_snapshot: return 1
@@ -243,10 +245,21 @@ def main(argv=None):
                         db.rollback()
                         print("NETMAP historico indisponivel",flush=True)
                     try:
+                        private.enrich_destinations(db,pr,end,os.environ.get("ORBYMON_ASN_MMDB"))
+                    except Exception:
+                        db.rollback()
+                        pr["reputation_context"]="unavailable"
+                    try:
                         private.persist(db,pr,end,r["interface"]["index"])
                     except Exception as exc:
                         db.rollback()
                         print("NETMAP painel privado indisponivel:",type(exc).__name__,flush=True)
+            if snapshot_path:
+                try:
+                    private.prune(db)
+                except Exception:
+                    db.rollback()
+                    print("NETMAP retencao privada indisponivel",flush=True)
         finally: db.close()
     return int(any(r["state"]=="error" for r in reports))
 if __name__=="__main__": raise SystemExit(main())
