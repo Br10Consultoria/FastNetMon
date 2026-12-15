@@ -28,3 +28,12 @@ CREATE TABLE IF NOT EXISTS orbymon_private.orby_cgnat_private_windows (
  detail MEDIUMTEXT NOT NULL,
  PRIMARY KEY(bucket_end,if_index)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS orbymon_private.orby_netmap_versions (
+ id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+ effective_utc DATETIME(6) NOT NULL,
+ created_by VARCHAR(80) NOT NULL,
+ rule_count INT UNSIGNED NOT NULL,
+ body MEDIUMTEXT NOT NULL,
+ PRIMARY KEY(id), UNIQUE KEY effective_time(effective_utc)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
