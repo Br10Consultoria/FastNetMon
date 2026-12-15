@@ -20,3 +20,10 @@ CREATE TABLE IF NOT EXISTS orby_cgnat_signal_summary (
 CREATE OR REPLACE SQL SECURITY DEFINER VIEW orby_cgnat_window_status AS
 SELECT bucket_end,if_index,state,signals,checked_at
 FROM orby_cgnat_outbound_windows;
+
+-- Restricted per-private-IP NETMAP analysis, not granted to Grafana.
+CREATE TABLE IF NOT EXISTS orby_cgnat_private_windows (
+ bucket_end DATETIME NOT NULL, if_index BIGINT UNSIGNED NOT NULL,
+ detail MEDIUMTEXT NOT NULL,
+ PRIMARY KEY(bucket_end,if_index)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
