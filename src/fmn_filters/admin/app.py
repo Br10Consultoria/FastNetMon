@@ -892,6 +892,67 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
         return render_template("cgnat_search.html",f=f,rows=rows,limited=limited,error=error,
                                presets=search.PRESETS)
 
+    @app.route("/cgnat-netmap", methods=["GET","POST"])
+    def cgnat_netmap_page():
+        if not g.nat_access:
+            abort(403)
+        from datetime import datetime,timezone
+        from itsdangerous import URLSafeTimedSerializer,BadSignature
+        from .. import netmap_versions as versions
+        from ..netmap_lookup import import_text
+        from ..cgnat_outbound import load,effective_pools
+        preview,token,error=None,None,None
+        rules=[]
+        history=[]
+        serializer=URLSafeTimedSerializer(app.secret_key,salt="orby-netmap-review-v1")
+        try:
+            cfg=load()
+            pools=effective_pools(cfg,config.profile(config.bidir()))
+            history=store.with_connection(versions.history)
+            current=history[0][0] if history else 0
+            if request.method=="POST":
+                action=request.form.get("action")
+                if action=="preview":
+                    uploaded=request.files.get("export")
+                    pasted=request.form.get("export_text","")
+                    if uploaded and uploaded.filename and pasted.strip():
+                        raise ValueError("Envie o arquivo ou cole o export, não ambos.")
+                    if uploaded and uploaded.filename:
+                        content=uploaded.stream.read(220000)
+                        if len(content)>=220000: raise ValueError("Export muito grande.")
+                        try: pasted=content.decode("utf-8-sig")
+                        except UnicodeDecodeError: raise ValueError("Export deve estar em UTF-8.") from None
+                    obj=import_text(pasted,datetime.now(timezone.utc).isoformat())
+                    preview=versions.validate_candidate(obj,pools)
+                    rules=obj["rules"]
+                    token=serializer.dumps(dict(uid=g.user["id"],base=current,obj=obj))
+                    if len(token)>220000: raise ValueError("Prévia muito grande.")
+                elif action=="activate":
+                    if request.form.get("confirmed")!="yes":
+                        raise ValueError("Confirme a revisão e a vigência das regras.")
+                    try:
+                        signed=serializer.loads(request.form.get("review",""),max_age=900)
+                    except BadSignature:
+                        raise ValueError("Prévia inválida ou expirada; importe novamente.") from None
+                    if signed["uid"]!=g.user["id"]: abort(403)
+                    ident=store.with_connection(lambda db: versions.activate(
+                        db,signed["obj"],pools,g.user["username"],signed["base"]))
+                    audit("netmap_ativado","versao="+str(ident))
+                    flash("NETMAP ativado por tempo indeterminado. Próximas janelas usarão a nova versão.")
+                    return redirect(url_for("cgnat_netmap_page"))
+                else:
+                    raise ValueError("Operação inválida.")
+        except ValueError as exc:
+            error=str(exc)
+        except Exception as exc:
+            # Preserve HTTP authorization errors and never log exports or tokens.
+            from werkzeug.exceptions import HTTPException
+            if isinstance(exc,HTTPException): raise
+            app.logger.warning("NETMAP gestão indisponível: %s",type(exc).__name__)
+            error="Gestão NETMAP indisponível; confira instalação e permissões."
+        return render_template("cgnat_netmap.html",history=history,preview=preview,
+                               rules=rules,review=token,error=error)
+
     @app.route("/cgnat-saida")
     def cgnat_outbound_page():
         if not g.nat_access:
