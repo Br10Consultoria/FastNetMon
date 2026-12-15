@@ -9,20 +9,26 @@ import sys
 import os
 import tempfile
 import time
-from datetime import datetime
+from datetime import datetime,timezone
 from ipaddress import IPv4Network, IPv4Address
 from pathlib import Path
 
 MAX_RULES = 4096
+# Internal exclusive upper bound for an explicitly indefinite snapshot.
+FOREVER = datetime(9999,12,31,tzinfo=timezone.utc)
 
 def load_snapshot(path):
     p = Path(path)
     if p.stat().st_size > 2_000_000:
         raise ValueError("snapshot too large")
     obj = json.loads(p.read_text(encoding="utf-8"))
-    if set(obj) != {"valid_from", "valid_until", "rules"}:
+    return decode_snapshot(obj)
+
+def decode_snapshot(obj):
+    if not isinstance(obj,dict) or set(obj) != {"valid_from", "valid_until", "rules"}:
         raise ValueError("invalid snapshot fields")
-    start, end = (parse_time(obj[k]) for k in ("valid_from", "valid_until"))
+    start=parse_time(obj["valid_from"])
+    end=FOREVER if obj["valid_until"] is None else parse_time(obj["valid_until"])
     if end <= start or not isinstance(obj["rules"], list) or not 1 <= len(obj["rules"]) <= MAX_RULES:
         raise ValueError("invalid snapshot period or rule count")
     rules = []
@@ -65,9 +71,14 @@ def import_export(path, valid_from, valid_until):
     p = Path(path)
     if p.stat().st_size > 2_000_000:
         raise ValueError("export too large")
-    if parse_time(valid_until) <= parse_time(valid_from):
+    return import_text(p.read_text(encoding="utf-8"),valid_from,valid_until)
+
+def import_text(text,valid_from,valid_until=None):
+    if len(text.encode("utf-8"))>2_000_000:
+        raise ValueError("export too large")
+    if (FOREVER if valid_until is None else parse_time(valid_until)) <= parse_time(valid_from):
         raise ValueError("invalid validity interval")
-    raw = re.sub(r"\\\r?\n\s*", "", p.read_text(encoding="utf-8"))
+    raw = re.sub(r"\\\r?\n\s*", "", text)
     section = False
     chains = {}
     for line in raw.splitlines():
@@ -184,8 +195,8 @@ def main(argv=None):
     p.add_argument("--at")
     a = p.parse_args(argv)
     if a.import_export:
-        if not a.valid_from or not a.valid_until or a.snapshot:
-            p.error("import requires --valid-from and --valid-until")
+        if not a.valid_from or a.snapshot:
+            p.error("import requires --valid-from; omit --valid-until for indefinite validity")
         print("Review active rule order and exclusions before using this candidate snapshot.", file=sys.stderr)
         print(json.dumps(import_export(a.import_export,a.valid_from,a.valid_until),indent=2))
         return 0
