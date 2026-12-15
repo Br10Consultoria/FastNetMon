@@ -205,3 +205,40 @@ equipamento nem renovação periódica. A leitura local explícita por
 reproduzir o histórico gerenciado use `--netmap-managed --dry-run` com o
 ambiente do pipeline. O arquivo estático antigo não é atualizado pelo painel.
 
+
+
+## Grafana — NETMAP e investigação por IP privado
+
+O dashboard CGNAT de sinais de saída original permanece público. A nova
+página usa o histórico privado já gravado, inclusive as janelas anteriores
+a esta atualização ainda retidas. Não cria novos coletores nem altera F4,
+F2, regras NAT, Telegram ou equipamentos.
+
+Instale com MariaDB 10.6+ (JSON_TABLE), escolhendo uma opção:
+
+```bash
+bash scripts/deploy-netmap-grafana.sh --private-ips
+# ou, para Grafana compartilhado:
+bash scripts/deploy-netmap-grafana.sh --public-only
+```
+
+A primeira opção permite consultas às três views resumidas por IP privado.
+Todos os usuários com acesso ao datasource Grafana podem consultar essas
+views, mesmo se um dashboard estiver oculto. Use somente em Grafana
+restrito à equipe autorizada. Não concede acesso a regras NETMAP nem ao
+JSON bruto do histórico privado. O modo public-only revoga os grants
+específicos e gera apenas painéis de cobertura/estado. O script verifica
+as credenciais locais e os privilégios reais do datasource antes de
+instalar. Não muda as senhas existentes nem reinicia serviços.
+
+A Central OrbyFlow, CGNAT e painéis de segurança recebem links para
+`/d/orbyflow-cgnat-netmap`. O painel mostra cobertura, vigência, registros
+não mapeados, estado do detector, ranking por IP privado, classificação,
+picos, histórico, destinos, ASN e contexto de reputação, além de grupos
+distribuídos. As consultas funcionam via MariaDB também quando a coleta
+principal usa ClickHouse. Os dados são estimados, janelas sobrepostas
+não equivalem a incidentes independentes, e rankings são limitados.
+Os painéis legados A10 continuam exclusivos daquele tipo de telemetria;
+o NETMAP não preenche retroativamente todas as tabelas de outros motores.
+O script faz consultas SQL reais e valida JSON antes da instalação;
+verifique renderização e desempenho das consultas no Grafana do servidor.
