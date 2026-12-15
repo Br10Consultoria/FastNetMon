@@ -236,7 +236,7 @@ def enrich_destinations(db,report,end,asn_mmdb=None):
             hits[(dst,proto,int(port))].add(category)
     for key,items in evidence.items():
         if key in hits:
-            for e in items: e["reputation_context"]="destino/porta com registro de ameaça na janela: "+", ".join(sorted(hits[key]))
+            for e in items: e["reputation_context"]="destino/porta com historico de ameaca em intervalo sobreposto: "+", ".join(sorted(hits[key]))
     report["reputation_context"]="observed_hits_only"
 
 def persist(db,report,end,index):
