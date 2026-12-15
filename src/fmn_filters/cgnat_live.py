@@ -147,8 +147,10 @@ def main(argv=None):
     p.add_argument("--dry-run",action="store_true");p.add_argument("--json",action="store_true")
     p.add_argument("--ip",help="origem exata; somente dry-run")
     p.add_argument("--netmap-snapshot",help="snapshot NETMAP revisado; somente investigacao local dry-run")
+    p.add_argument("--private-summary",action="store_true",help="omite a listagem antiga de todas as portas; exige snapshot e dry-run")
     p.add_argument("--ports",action="store_true",help="imprime evidencias de porta de origem para --ip")
     a=p.parse_args(argv);end=live_end()
+    if a.private_summary and not (a.netmap_snapshot and a.dry_run): p.error("--private-summary exige --netmap-snapshot e --dry-run")
     if a.netmap_snapshot and not a.dry_run: p.error("--netmap-snapshot exige --dry-run")
     if a.ip and not a.dry_run: p.error("--ip exige --dry-run")
     if a.ports and not a.ip: p.error("--ports exige --ip")
@@ -190,7 +192,7 @@ def main(argv=None):
                         if f["signals"]:
                             print("NETMAP privado",f["src"],f["protocol"],f["classification"],
                                   f["peak"]["mbps"],"Mbps",f["peak_pps"]["pps"],"PPS",flush=True)
-    if a.netmap_snapshot:
+    if a.netmap_snapshot and not a.private_summary:
         from .netmap_lookup import annotate_report
         for r in reports:
             r["netmap_evidence"]=annotate_report(r,snapshot)
@@ -198,7 +200,7 @@ def main(argv=None):
                 for e in r["netmap_evidence"]:
                     print("NETMAP candidato",e["public_ip"],e["src_port"],e["protocol"],
                           e["first_utc"],e["last_utc"],e["netmap_candidate"],flush=True)
-    # Production opt-in: only local restricted evidence. The public reports are not mutated.
+    # Production opt-in: retain legacy local tuple evidence without private IDs in the public report.
     if not a.dry_run and snapshot is not None:
         try:
             from .netmap_lookup import archive_report
