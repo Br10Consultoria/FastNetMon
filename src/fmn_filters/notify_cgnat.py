@@ -33,8 +33,14 @@ def message(settings,bucket,index,f):
            "Janela até "+e(t.strftime("%d/%m/%Y %H:%M %Z"))+" · ifIndex "+str(index),
            "Origem pública: <code>"+e(f["src"])+"</code> · "+e(f["protocol"].upper()),
            e(f["category"])+" · "+e("; ".join(f["signals"])),
-           "Pico estimado: "+e(f["peak"]["mbps"])+" Mb/s · "+e(f["peak_pps"]["pps"])+" PPS",
-           "Principais tuplas observadas (porta origem → destino:porta):"]
+           "Pico publico estimado: "+e(f["peak"]["mbps"])+" Mb/s · "+e(f["peak_pps"]["pps"])+" PPS"]
+    if f.get("classification")=="private_candidate":
+        lines.append("Sinal privado calculado pelo NETMAP; detalhes e portas somente no painel autorizado. Os picos acima sao agregados publicos.")
+        lines.append("Candidato passivo, não confirma ataque ou assinante. Nenhum bloqueio aplicado.")
+        return "\n".join(x for x in lines if x)
+    if f.get("classification")=="shared_aggregate_candidate":
+        lines.append("Pressao agregada no IP compartilhado; nenhuma origem privada individual acima dos criterios de alta prioridade.")
+    lines.append("Principais tuplas observadas (porta origem → destino:porta):")
     for x in f.get("port_evidence",[])[:5]:
         lines.append("<code>"+e(x["src_port"])+" → "+e(x["dst"])+":"+e(x["dst_port"])+"</code> · "+e(x["mbps"])+" Mb/s médios")
     if not f.get("port_evidence"): lines.append("Porta de origem indisponível; consulte painel.")
