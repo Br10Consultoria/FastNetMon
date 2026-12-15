@@ -83,3 +83,25 @@ class PrivateTests(unittest.TestCase):
         pub=live.analyze_events(events,FACE,CFG,CFG["cgnat_pools"],summary)
         self.assertEqual(pub["rank"][0]["classification"],"shared_aggregate_candidate")
         self.assertEqual(pub["rank"][0]["severity"],"high")
+
+    def test_collect_keeps_private_result_outside_public_report(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import os
+        end=T+timedelta(minutes=1)
+        raw=dict(type="FLOW",first="2026-12-15T12:38:30",last="2026-12-15T12:39:00",
+                 src4_addr="201.130.30.131",dst4_addr="198.51.100.1",proto=6,
+                 src_port=15332,dst_port=443,input_snmp=181,output_snmp=175,direction=1,
+                 in_bytes=2485125000,in_packets=1683456,tcp_flags="A")
+        with TemporaryDirectory() as d:
+            names=c.expected_names(end-timedelta(minutes=5),end+timedelta(minutes=2),CFG["zone"])
+            for name in names:
+                path=Path(d)/name
+                path.write_text("x")
+                os.utime(path,(100,100))
+            private={}
+            reports=live.collect(CFG,end,folder=d,now=200,snapshot=SNAP,private_reports=private,
+                decoder=lambda path,*a,**k:(None,[raw] if path.name==names[0] else [],1))
+            self.assertEqual(reports[0]["state"],"observed")
+            self.assertEqual(private[181]["rank"][0]["src"],"100.80.7.3")
+            self.assertNotIn("100.80.",json.dumps(reports))
