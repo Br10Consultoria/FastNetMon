@@ -1,0 +1,60 @@
+"""Contrato: somente atribuicao por tupla completa e NETMAP vigente."""
+import unittest
+from datetime import datetime, timedelta, timezone
+from ipaddress import ip_network
+from fmn_filters import cgnat_live, threat_intel as ti
+from fmn_filters import threat_netmap as tn
+
+FACE = dict(index=181,side="input_if",face=1,role="post_nat",name="CGN-IN")
+BEGIN = datetime(2026,12,18,12,0)
+END = BEGIN + timedelta(minutes=5)
+
+def raw(**change):
+    r=dict(type="FLOW",first="2026-12-18T12:01:00",last="2026-12-18T12:02:00",
+        src4_addr="201.130.30.131",dst4_addr="45.9.9.9",proto=17,
+        src_port=13500,dst_port=443,input_snmp=181,output_snmp=175,
+        direction=1,in_bytes=10000,in_packets=100)
+    r.update(change)
+    return r
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.idx=ti.Index()
+        self.idx.add(ti.FEED_BY_NAME["feodo"],[(ti.ip_network("45.9.9.9"),0,"")])
+        self.idx.build()
+        first=BEGIN.replace(tzinfo=timezone.utc)
+        self.versions=([first],[(first,first+timedelta(days=1),[
+            (ip_network("100.80.6.0/30"),ip_network("201.130.30.128/30"),
+             "udp",13000,13999)])])
+        self.pools=[ip_network("201.130.30.128/25")]
+    def match(self,r):
+        event=cgnat_live.extract(r,BEGIN,END,FACE)
+        return tn.correlate_event(event,self.idx,self.pools,self.versions,181,{"45.9.9.9"}) if event else None
+    def test_exact_tuple_maps_candidate(self):
+        event=self.match(raw())
+        self.assertIsNotNone(event)
+        self.assertEqual(event[1:7],("100.80.6.3","201.130.30.131",13500,
+                                    "45.9.9.9",443,"udp"))
+        self.assertEqual(event[7],"bot")
+    def test_missing_port_no_attribution(self):
+        r=raw();r.pop("src_port")
+        self.assertIsNone(self.match(r))
+    def test_wrong_face_no_attribution(self):
+        self.assertIsNone(self.match(raw(direction=0)))
+    def test_unmatched_port_no_attribution(self):
+        self.assertIsNone(self.match(raw(src_port=8000)))
+    def test_unlisted_remote_no_attribution(self):
+        self.assertIsNone(self.match(raw(dst4_addr="45.9.9.8")))
+    def test_stale_version_no_attribution(self):
+        self.versions=([BEGIN.replace(tzinfo=timezone.utc)+timedelta(hours=1)],self.versions[1])
+        self.assertIsNone(self.match(raw()))
+    def test_activation_mid_flow_no_attribution(self):
+        newer=BEGIN.replace(tzinfo=timezone.utc)+timedelta(minutes=1,seconds=30)
+        old=self.versions[1][0]
+        self.versions=([self.versions[0][0],newer],[old,old])
+        self.assertIsNone(self.match(raw()))
+    def test_exact_idempotency_key(self):
+        self.assertEqual(self.match(raw())[0],self.match(raw())[0])
+        self.assertNotEqual(self.match(raw())[0],self.match(raw(src_port=13501))[0])
+
+if __name__=="__main__": unittest.main()

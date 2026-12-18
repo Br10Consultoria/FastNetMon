@@ -304,6 +304,27 @@ FROM orby_attack_events ORDER BY event_time DESC LIMIT %s""", (limit,))
             return []
         return [dict(zip(self.THREAT_COLS, r)) for r in rows]
 
+    THREAT_NETMAP_COLS = ("private_ip", "public_ip", "public_port", "remote_ip",
+                          "remote_port", "protocol", "category", "sources", "malware",
+                          "if_index", "first_seen", "last_seen", "bytes_est",
+                          "mapping_effective_utc")
+
+    def threat_netmap_hits(self, category="", ip="", days=7, limit=500):
+        where, params = ["last_seen>=UTC_TIMESTAMP()-INTERVAL %s DAY"], [int(days)]
+        if category in ("bot", "reputacao"):
+            where.append("category=%s")
+            params.append(category)
+        if ip:
+            where.append("(private_ip=%s OR public_ip=%s OR remote_ip=%s)")
+            params.extend([ip, ip, ip])
+        try:
+            rows = self._q("SELECT " + ",".join(self.THREAT_NETMAP_COLS) +
+                           " FROM orby_threat_netmap_view WHERE " + " AND ".join(where) +
+                           " ORDER BY last_seen DESC LIMIT %s", tuple(params) + (int(limit),))
+        except Exception:
+            return []
+        return [dict(zip(self.THREAT_NETMAP_COLS, r)) for r in rows]
+
     def threat_summary(self, days=7):
         try:
             return self._q("SELECT category,COUNT(DISTINCT cpe_ip),COUNT(*),COUNT(DISTINCT remote_ip) FROM orby_threat_hits "

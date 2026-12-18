@@ -2,7 +2,7 @@
   "id": null,
   "uid": "orbyflow-c2-botnets",
   "title": "C2 e botnets",
-  "description": "Clientes que enviaram tráfego para IPs de listas públicas de ameaças: C2/botnet e má reputação, com o assinante do CGNAT. O NetStream é amostrado: contato curto com C2 só aparece quando algum pacote cai na amostra.",
+  "description": "C2 e reputação com IP privado candidato e porta pública observada via NETMAP. F4/A10 legados são exibidos separadamente; NetStream é amostrado.",
   "tags": [
     "orbyflow",
     "seguranca",
@@ -50,7 +50,7 @@
       {
         "type": "textbox",
         "name": "ip",
-        "label": "IP (cliente, público ou listado)",
+        "label": "IP (privado, público ou listado)",
         "query": "",
         "current": {
           "text": "",
@@ -307,6 +307,184 @@
       }
     },
     {
+      "id": 9,
+      "type": "stat",
+      "title": "CGNAT: IPs privados com C2",
+      "description": "IPs privados candidatos NETMAP, não contagem de contratos.",
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 12,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(DISTINCT private_ip) AS value FROM orby_threat_netmap_view WHERE category='bot' AND last_seen>=$__timeFrom() AND first_seen<=$__timeTo() AND (${ip:sqlstring}='' OR private_ip=${ip:sqlstring} OR public_ip=${ip:sqlstring} OR remote_ip=${ip:sqlstring})"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "red"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "CGNAT: IPs privados com má reputação",
+      "description": "IPs privados candidatos NETMAP, não contagem de contratos.",
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 12,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(DISTINCT private_ip) AS value FROM orby_threat_netmap_view WHERE category='reputacao' AND last_seen>=$__timeFrom() AND first_seen<=$__timeTo() AND (${ip:sqlstring}='' OR private_ip=${ip:sqlstring} OR public_ip=${ip:sqlstring} OR remote_ip=${ip:sqlstring})"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "orange"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "CGNAT: IP privado e porta pública de origem",
+      "description": "Somente NETMAP vigente com tupla pública de origem observada. Porta privada não observada; sem retroatividade.",
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 24,
+        "h": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT private_ip AS 'IP privado (candidato)',public_ip AS 'IP público',public_port AS 'Porta origem pública',remote_ip AS 'Destino listado',remote_port AS 'Porta destino',UPPER(protocol) AS 'Protocolo',IF(category='bot','C2/botnet','Reputação') AS 'Categoria',sources AS 'Listas',NULLIF(malware,'') AS 'Malware',bytes_est AS 'Volume (estim.)',if_index AS 'ifIndex',first_seen AS 'Primeiro contato (UTC)',last_seen AS 'Último contato (UTC)',mapping_effective_utc AS 'NETMAP desde (UTC)' FROM orby_threat_netmap_view WHERE last_seen>=$__timeFrom() AND first_seen<=$__timeTo() AND (${ip:sqlstring}='' OR private_ip=${ip:sqlstring} OR public_ip=${ip:sqlstring} OR remote_ip=${ip:sqlstring}) ORDER BY last_seen DESC LIMIT 500"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "filterable": true,
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Volume (estim.)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "id": 5,
       "type": "table",
       "title": "Clientes falando com C2/botnet",
@@ -317,7 +495,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 22,
         "w": 24,
         "h": 10
       },
@@ -373,7 +551,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 15,
+        "y": 32,
         "w": 24,
         "h": 10
       },
@@ -429,7 +607,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 25,
+        "y": 42,
         "w": 12,
         "h": 8
       },
@@ -472,7 +650,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 25,
+        "y": 42,
         "w": 12,
         "h": 8
       },

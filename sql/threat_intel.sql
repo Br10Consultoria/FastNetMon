@@ -56,3 +56,35 @@ CREATE TABLE IF NOT EXISTS orby_threat_inbound (
  INDEX ix_threat_inbound_remote (remote_ip),
  INDEX ix_threat_inbound_target (target_ip)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Evidencia privada e restrita: apenas tuplas C2/reputacao observadas no Huawei
+-- e correlacionadas com NETMAP gerenciado vigente. Nenhuma porta privada inferida.
+CREATE DATABASE IF NOT EXISTS orbymon_private CHARACTER SET utf8mb4;
+CREATE TABLE IF NOT EXISTS orbymon_private.orby_threat_netmap_evidence (
+ event_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ private_ip VARCHAR(45) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ public_ip VARCHAR(45) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ public_port SMALLINT UNSIGNED NOT NULL,
+ remote_ip VARCHAR(45) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ remote_port SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+ protocol VARCHAR(12) CHARACTER SET ascii NOT NULL,
+ category VARCHAR(12) NOT NULL,
+ sources VARCHAR(255) NOT NULL DEFAULT '',
+ malware VARCHAR(120) NOT NULL DEFAULT '',
+ if_index BIGINT UNSIGNED NOT NULL,
+ first_seen DATETIME(6) NOT NULL,
+ last_seen DATETIME(6) NOT NULL,
+ bytes_est DOUBLE NOT NULL DEFAULT 0,
+ packets_est DOUBLE NOT NULL DEFAULT 0,
+ mapping_effective_utc DATETIME(6) NOT NULL,
+ PRIMARY KEY(event_id),
+ INDEX ix_threat_netmap_last(last_seen),
+ INDEX ix_threat_netmap_private(private_ip,last_seen),
+ INDEX ix_threat_netmap_remote(remote_ip,last_seen)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- Exponha somente as correlacoes de ameaca, nunca todas as regras NETMAP.
+CREATE OR REPLACE SQL SECURITY DEFINER VIEW orbymon.orby_threat_netmap_view AS
+SELECT private_ip,public_ip,public_port,remote_ip,remote_port,protocol,
+ category,sources,malware,if_index,first_seen,last_seen,bytes_est,packets_est,
+ mapping_effective_utc
+FROM orbymon_private.orby_threat_netmap_evidence;

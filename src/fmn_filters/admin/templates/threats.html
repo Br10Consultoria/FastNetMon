@@ -4,7 +4,7 @@
 <p class="muted">Clientes que <b>enviaram</b> tráfego para IPs de listas públicas de ameaças. <b>C2/botnet</b> = servidor de
 comando de malware (equipamento do cliente provavelmente infectado: roteador, câmera, PC). <b>Reputação</b> = IP de
 má reputação (varredura, spam, rede criminosa): vale olhar, nem sempre é infecção. Verificado a cada 10 minutos; o
-assinante do CGNAT vem do log do A10. O NetStream é amostrado: conversa curta com C2 só aparece quando algum pacote
+assinante no resumo legado vem do log A10 quando disponível. A correlação privada NETMAP é exibida separadamente. O NetStream é amostrado: conversa curta com C2 só aparece quando algum pacote
 cai na amostra, então os clientes infectados vão aparecendo ao longo dos dias.</p>
 
 <section class="card">
@@ -22,6 +22,33 @@ cai na amostra, então os clientes infectados vão aparecendo ao longo dos dias.
     <label>IP (cliente, público ou listado) <input name="ip" value="{{ form.ip }}" placeholder="100.64.70.39"></label>
     <button>Filtrar</button>
   </form>
+</section>
+
+<section class="card">
+  <h2>Correlações privadas CGNAT / NETMAP <span class="pill">{{ netmap_hits|length }}</span></h2>
+  <p class="muted">Somente fluxos Huawei pós-NAT com porta pública de origem observada e
+    NETMAP vigente com candidato único. IP privado é <b>candidato do mapeamento</b>,
+    não comprovação de contrato. A porta privada de origem não é observada nem inferida.
+    O histórico anterior à implantação não é preenchido automaticamente.</p>
+  {% if netmap_hits %}
+  <div class="scroll"><table>
+    <tr><th>IP privado</th><th>IP público</th><th>Porta origem pública</th>
+        <th>Destino listado</th><th>Porta destino</th><th>Protocolo</th>
+        <th>Categoria</th><th>Listas / malware</th><th>ifIndex</th>
+        <th>Volume estimado</th><th>Contato (UTC)</th><th>NETMAP desde (UTC)</th></tr>
+    {% for h in netmap_hits %}<tr>
+      <td><code>{{ h.private_ip }}</code></td>
+      <td><code>{{ h.public_ip }}</code></td>
+      <td>{{ h.public_port }}</td><td><code>{{ h.remote_ip }}</code></td>
+      <td>{{ h.remote_port or '—' }}</td><td>{{ h.protocol|upper }}</td>
+      <td>{{ categories.get(h.category,h.category) }}</td>
+      <td><small>{{ h.sources }}</small>{% if h.malware %}<br><b>{{ h.malware }}</b>{% endif %}</td>
+      <td>{{ h.if_index }}</td><td>{{ human_bytes(h.bytes_est) }}</td>
+      <td><small>{{ h.first_seen }} a {{ h.last_seen }}</small></td>
+      <td><small>{{ h.mapping_effective_utc }}</small></td>
+    </tr>{% endfor %}
+  </table></div>
+  {% else %}<p class="muted">Nenhuma tupla C2/reputação com atribuição NETMAP válida no período.</p>{% endif %}
 </section>
 
 <section class="card">

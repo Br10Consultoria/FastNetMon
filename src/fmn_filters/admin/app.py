@@ -612,6 +612,7 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
         disabled = {n.strip() for n in current.get("ORBYMON_THREAT_DISABLED", "").split(",") if n.strip()}
         summary = {r[0]: {"cpes": r[1], "pares": r[2], "remotos": r[3]} for r in store.threat_summary(days)}
         return render_template("threats.html", hits=store.threat_hits(cat, ip, days),
+                               netmap_hits=getattr(store, "threat_netmap_hits", lambda *_: [])(cat, ip, days),
                                inbound=store.threat_inbound(cat, ip, days), summary=summary,
                                sources=store.threat_sources(), feeds=FEEDS, disabled=disabled, categories=CATEGORIES,
                                form={"cat": cat, "dias": str(days), "ip": ip},

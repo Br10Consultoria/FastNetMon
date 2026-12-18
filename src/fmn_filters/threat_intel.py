@@ -583,6 +583,17 @@ def main(argv=None):
             now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
             start, end = window(args.state_dir, now)
             hits, events = run(flows, idx, start, end, None if args.dry_run else db, settings)
+            # Evidencia independente de NAT privado; falhas nao alteram a
+            # deteccao legada nem atribuem assinantes por IP publico.
+            if hits and not args.dry_run:
+                try:
+                    from .threat_netmap import run as correlate_netmap
+                    outcome = correlate_netmap(db, idx, hits, start, end)
+                    print("NETMAP C2: %s" % outcome, flush=True)
+                except Exception as exc:
+                    db.rollback()
+                    print("AVISO NETMAP C2 indisponivel: %s" % type(exc).__name__,
+                          file=sys.stderr, flush=True)
             incoming = scan_inbound(flows, idx, start, end, None if args.dry_run else db)
             if not args.dry_run:
                 save_window(args.state_dir, end)

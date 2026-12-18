@@ -22,12 +22,19 @@ for host in $(mariadb -NBe "SELECT Host FROM mysql.user WHERE User='$DB_USER'");
     mariadb -e "GRANT SELECT, INSERT, UPDATE, DELETE ON orbymon.$table TO '$DB_USER'@'$host'"
   done
   mariadb -e "GRANT SELECT, INSERT ON orbymon.orby_attack_events TO '$DB_USER'@'$host'"
+  mariadb -e "GRANT SELECT, INSERT, DELETE ON orbymon_private.orby_threat_netmap_evidence TO '$DB_USER'@'$host'"
+  if mariadb -NBe "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='orbymon_private' AND table_name='orby_netmap_versions'" | grep -qx 1; then
+    mariadb -e "GRANT SELECT ON orbymon_private.orby_netmap_versions TO '$DB_USER'@'$host'"
+  fi
   echo "permissoes concedidas a $DB_USER@$host"
 done
 if mariadb -NBe "SELECT 1 FROM mysql.user WHERE User='orbymon_admin'" | grep -q 1; then
-  for table in orby_threat_hits orby_threat_sources; do
+  for table in orby_threat_hits orby_threat_sources orby_threat_netmap_view; do
     mariadb -e "GRANT SELECT ON orbymon.$table TO 'orbymon_admin'@'127.0.0.1'"
   done
+fi
+if mariadb -NBe "SELECT COUNT(*) FROM mysql.user WHERE User='orbymon_grafana' AND Host='127.0.0.1'" | grep -qx 1; then
+  mariadb -e "GRANT SELECT ON orbymon.orby_threat_netmap_view TO 'orbymon_grafana'@'127.0.0.1'"
 fi
 
 echo "=== Configuracao ==="
