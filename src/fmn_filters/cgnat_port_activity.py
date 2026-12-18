@@ -3,7 +3,7 @@
 Uses the existing five-minute Huawei nfcapd scan (post-NAT only).
 Sampled NetStream cannot establish concurrent NAT translations or exhaustion.
 """
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from ipaddress import IPv4Address
 
@@ -30,7 +30,7 @@ class Collector:
 
     def observe_destination(self, private_ip, public_ip, protocol, source_port,
                             remote_ip, remote_port, bytes_est, packets_est,
-                            first, last):
+                            first, last, tcp_flags=""):
         """Bounded endpoint evidence; cannot infer application or concurrent NAT."""
         if self.destinations_capped or protocol not in ("tcp", "udp"):
             return
@@ -43,9 +43,9 @@ class Collector:
                 self.destinations_capped = True
                 self.destinations.clear()
                 return
-            item = [set(), 0, 0.0, 0.0, first, last]
+            item = [set(), 0, 0.0, 0.0, first, last, Counter()]
             self.destinations[key] = item
-        seen, count, volume, packets, earliest, latest = item
+        seen, count, volume, packets, earliest, latest, flags = item
         if source_port not in seen:
             if self.endpoint_port_pairs >= MAX_DESTINATION_PORT_PAIRS:
                 self.destinations_capped = True
@@ -58,6 +58,11 @@ class Collector:
         item[3] += float(packets_est)
         item[4] = min(earliest, first)
         item[5] = max(latest, last)
+        if protocol == "tcp":
+            value = str(tcp_flags).upper() if tcp_flags else "-"
+            if len(value) > 8 or any(ch not in "FSRPAUEC" for ch in value):
+                value = "-"
+            flags[value] += 1
 
     def detail_rows(self, activity_rows):
         """Only high-diversity origins; top six destination tuples per group."""
@@ -71,12 +76,18 @@ class Collector:
             origin = key[:3]
             if origin not in qualified:
                 continue
-            source_ports, count, volume, packets, first, last = values
+            source_ports, count, volume, packets, first, last, flags = values
+            flag_items = sorted(flags.items(), key=lambda x: (-x[1], x[0]))
+            flag_label = ",".join("%s:%d" % (key, total)
+                                  for key, total in flag_items[:12])
+            if len(flag_items) > 12:
+                flag_label += ",outros:%d" % sum(v for _, v in flag_items[12:])
             by_origin[origin].append(dict(
                 private_ip=key[0], public_ip=key[1], protocol=key[2],
                 remote_ip=key[3], remote_port=key[4],
                 distinct_ports=len(source_ports), flow_records=count,
                 public_ports_sample=",".join(str(n) for n in sorted(source_ports)[:8]),
+                tcp_flags_summary=flag_label,
                 bytes_est=round(volume, 2), packets_est=round(packets, 2),
                 first_seen=first, last_seen=last))
         details = []
@@ -157,8 +168,8 @@ class Collector:
 DETAIL_INSERT = """INSERT INTO orbymon_private.orby_cgnat_port_destinations
  (bucket_end,if_index,private_ip,public_ip,protocol,remote_ip,remote_port,
   distinct_ports,flow_records,bytes_est,packets_est,first_seen,last_seen,
-  destinations_total,public_ports_sample)
- VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"""
+  destinations_total,public_ports_sample,tcp_flags_summary)
+ VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"""
 
 INSERT = """INSERT INTO orbymon_private.orby_cgnat_port_activity
  (bucket_end,if_index,private_ip,public_ip,protocol,distinct_ports,
@@ -201,8 +212,8 @@ def persist(db, report, end, if_index):
                           d["first_seen"], timezone.utc).replace(tzinfo=None),
                       datetime.fromtimestamp(
                           d["last_seen"], timezone.utc).replace(tzinfo=None),
-                      d["destinations_total"], d["public_ports_sample"])
-                     for d in details]
+                      d["destinations_total"], d["public_ports_sample"],
+                      d["tcp_flags_summary"]) for d in details]
             cur.executemany(DETAIL_INSERT, payload)
         cur.execute("""DELETE FROM orbymon_private.orby_cgnat_port_destinations
                        WHERE bucket_end<UTC_TIMESTAMP()-INTERVAL 7 DAY LIMIT 5000""")
@@ -296,7 +307,9 @@ def main(argv=None):
                 print("DESTINO", d["remote_ip"], "PORTA", d["remote_port"],
                       "PORTAS_ORIGEM_DISTINTAS", d["distinct_ports"],
                       "FLUXOS", d["flow_records"], "BYTES_ESTIMADOS", d["bytes_est"],
-                      "TOTAL_DESTINOS", d["destinations_total"], flush=True)
+                      "TOTAL_DESTINOS", d["destinations_total"],
+                      "FLAGS_TCP_FLUXOS", d["tcp_flags_summary"] or "nao_aplicavel",
+                      flush=True)
     if not complete:
         return 1
     if not found:

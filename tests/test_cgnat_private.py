@@ -54,6 +54,16 @@ class PrivateTests(unittest.TestCase):
         self.assertEqual(details[0]["remote_port"],443)
         self.assertEqual(details[0]["distinct_ports"],25)
 
+    def test_netmap_keeps_tcp_flags_without_marking_attack(self):
+        events=[event(13120+i, dst="2.19.250.175", dport=443,
+                      mbps=.01, pps=1, flag="A" if i < 24 else "AP")
+                for i in range(26)]
+        result,_=p.analyze_private(events,FACE,CFG,SNAP)
+        self.assertEqual(result["signals"],0)
+        details=result["port_activity"]["destination_rows"]
+        self.assertEqual(len(details),1)
+        self.assertEqual(details[0]["tcp_flags_summary"],"A:24,AP:2")
+
     def test_correlate_private_ips_even_sharing_one_public_ip(self):
         events=[]
         for dst,dport in (("198.51.100.1",443),("198.51.100.2",8068)):

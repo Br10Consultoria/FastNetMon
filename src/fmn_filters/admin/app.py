@@ -1052,7 +1052,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
 SET STATEMENT max_statement_time=5 FOR
 SELECT bucket_end,protocol,public_ip,remote_ip,remote_port,distinct_ports,
        flow_records,bytes_est,packets_est,first_seen,last_seen,
-       destinations_total,public_ports_sample
+       destinations_total,public_ports_sample,tcp_flags_summary
 FROM orbymon_private.orby_cgnat_port_destinations
 WHERE private_ip=%s AND bucket_end>=UTC_TIMESTAMP()-INTERVAL 7 DAY
 ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200

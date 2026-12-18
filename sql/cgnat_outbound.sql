@@ -80,9 +80,16 @@ CREATE TABLE IF NOT EXISTS orbymon_private.orby_cgnat_port_destinations (
  last_seen DATETIME NOT NULL,
  destinations_total INT UNSIGNED NOT NULL,
  public_ports_sample VARCHAR(96) CHARACTER SET ascii NOT NULL,
+ tcp_flags_summary VARCHAR(256) CHARACTER SET ascii NOT NULL DEFAULT '',
  PRIMARY KEY(bucket_end,if_index,private_ip,public_ip,protocol,remote_ip,remote_port),
  INDEX ix_cgnat_port_dest_private(private_ip,bucket_end)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- MariaDB: migracao idempotente de instalacoes anteriores da tabela de destinos.
+-- Mantem detalhes historicos existentes sem sobrescrever ou reprocessar janelas.
+ALTER TABLE orbymon_private.orby_cgnat_port_destinations
+ ADD COLUMN IF NOT EXISTS tcp_flags_summary VARCHAR(256)
+ CHARACTER SET ascii NOT NULL DEFAULT '';
 
 -- Notificacoes opcionais, uma por origem/faixa/protocolo/periodo, sem tokens.
 CREATE TABLE IF NOT EXISTS orby_cgnat_port_notify_state (

@@ -109,7 +109,8 @@ def analyze_private(events,face,cfg,snapshot):
         ip=result["candidates"][0]
         port_activity.add(ip, src, proto, sport)
         port_activity.observe_destination(ip, src, proto, sport, dst, dport,
-                                          b, packets, first, last)
+                                          b, packets, first, last,
+                                          tcp_flags=event[4] if len(event)>4 else "")
         cv["mapped"]+=r;cv["mapped_bytes"]+=b
         public_keys[(ip,proto)].add(key)
         private.append(((row[0],ip,*row[2:]),*event[1:]))

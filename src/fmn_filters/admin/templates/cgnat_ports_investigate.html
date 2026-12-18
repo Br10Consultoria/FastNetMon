@@ -27,15 +27,15 @@
 </section>
 <section class="card">
 <h2>Principais destinos observados por janela</h2>
-<p>Evidências disponíveis <strong>somente para novas janelas</strong> após a atualização e origens com pelo menos 20 portas distintas. São até seis combinações destino/porta por origem e protocolo. Contagens de portas por destino podem se sobrepor; não devem ser somadas. A amostra de até oito portas públicas por destino permite conferir tuplas do NETMAP, mas não é uma lista completa. Ausência de linhas <strong>não</strong> significa ausência de conexões.</p>
+<p>Evidências disponíveis <strong>somente para novas janelas</strong> após a atualização e origens com pelo menos 20 portas distintas. São até seis combinações destino/porta por origem e protocolo. Contagens de portas por destino podem se sobrepor; não devem ser somadas. A amostra de até oito portas públicas por destino permite conferir tuplas do NETMAP, mas não é uma lista completa. As flags TCP mostram combinações agregadas por <strong>registro de fluxo</strong> (por exemplo, A:518, AP:2), não a quantidade de pacotes com cada flag. A ausência de SYN em uma face amostrada não comprova inexistência de conexão estabelecida. Ausência de linhas <strong>não</strong> significa ausência de conexões.</p>
 <div class="scroll"><table>
-<tr><th>Janela UTC</th><th>Origem pública</th><th>Destino</th><th>Protocolo</th><th>Porta destino</th><th>Portas origem distintas</th><th>Amostra de portas públicas</th><th>Fluxos</th><th>Bytes estimados</th><th>Pacotes estimados</th><th>Primeiro / último UTC</th><th>Destinos totais</th></tr>
+<tr><th>Janela UTC</th><th>Origem pública</th><th>Destino</th><th>Protocolo</th><th>Porta destino</th><th>Portas origem distintas</th><th>Amostra de portas públicas</th><th>Flags TCP (fluxos)</th><th>Fluxos</th><th>Bytes estimados</th><th>Pacotes estimados</th><th>Primeiro / último UTC</th><th>Destinos totais</th></tr>
 {% for d in destinations %}<tr>
 <td>{{ d[0] }}</td><td>{{ d[2] }}</td><td>{{ d[3] }}</td>
 <td>{{ d[1]|upper }}</td><td>{{ d[4] }}</td>
-<td>{{ d[5] }}</td><td>{{ d[12] }}</td><td>{{ d[6] }}</td><td>{{ d[7]|round(0)|int }}</td>
+<td>{{ d[5] }}</td><td>{{ d[12] }}</td><td>{{ d[13] or '—' }}</td><td>{{ d[6] }}</td><td>{{ d[7]|round(0)|int }}</td>
 <td>{{ d[8]|round(0)|int }}</td><td>{{ d[9] }} / {{ d[10] }}</td><td>{{ d[11] }}</td>
-</tr>{% else %}<tr><td colspan="12">Sem detalhes de destinos persistidos para o período. Consulte a coleta de portas ou os arquivos históricos disponíveis.</td></tr>{% endfor %}
+</tr>{% else %}<tr><td colspan="13">Sem detalhes de destinos persistidos para o período. Consulte a coleta de portas ou os arquivos históricos disponíveis.</td></tr>{% endfor %}
 </table></div>
 <p>Nenhum comando de bloqueio, firewall ou mitigação é executado nesta tela.</p>
 </section>

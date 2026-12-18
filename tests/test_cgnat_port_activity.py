@@ -53,6 +53,34 @@ class PortActivityTests(unittest.TestCase):
         self.assertEqual(entry["public_ports_sample"],
                          "13000,13001,13002,13003,13004,13005,13006,13007")
 
+    def test_tcp_flag_mix_counts_flow_records_not_packets(self):
+        c = activity.Collector(SNAP)
+        first = T.replace(tzinfo=timezone.utc).timestamp()
+        for i in range(30):
+            port = 13000 + (i % 25)
+            c.add("100.80.6.3", "201.130.30.131", "tcp", port)
+            c.observe_destination("100.80.6.3", "201.130.30.131",
+                                  "tcp", port, "2.19.250.175", 443,
+                                  64, 100, first-10, first,
+                                  tcp_flags="A" if i < 28 else "AP")
+        row = c.summarize()["destination_rows"][0]
+        self.assertEqual(row["distinct_ports"], 25)
+        self.assertEqual(row["flow_records"], 30)
+        self.assertEqual(row["packets_est"], 3000)
+        self.assertEqual(row["tcp_flags_summary"], "A:28,AP:2")
+
+    def test_flags_are_tcp_only_and_malformed_values_are_escaped_to_unknown(self):
+        c = activity.Collector(SNAP)
+        first = T.replace(tzinfo=timezone.utc).timestamp()
+        for i in range(20):
+            port = 13000+i
+            c.add("100.80.6.3", "201.130.30.131", "tcp", port)
+            c.observe_destination("100.80.6.3", "201.130.30.131", "tcp",
+                                  port, "2.19.250.175", 443,
+                                  64, 1, first, first, tcp_flags="<bad>")
+        self.assertEqual(c.summarize()["destination_rows"][0]["tcp_flags_summary"],
+                         "-:20")
+
     def test_detail_keeps_at_most_six_destinations_and_reports_total(self):
         c = activity.Collector(SNAP)
         first = T.replace(tzinfo=timezone.utc).timestamp()

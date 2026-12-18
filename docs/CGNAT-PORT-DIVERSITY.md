@@ -138,3 +138,23 @@ não apresenta uma atribuição como se fosse verificada.
 
 Não há backfill automático no MariaDB para janelas anteriores à instalação
 do recurso de detalhes; a linha do histórico agregado de portas permanece.
+
+### Flags TCP nos destinos (monitoramento, sem acao automatica)
+
+Cada destino TCP observado nas novas janelas passa a registrar uma lista
+limitada de combinacoes de flags, com **numero de registros de fluxo**
+por combinacao (ex.: `A:518,AP:2`). Não é contagem de pacotes por flag nem
+prova de handshake ou sessão estabelecida. Registros sem flags válidas
+são indicados por `-`; destinos UDP não possuem flags TCP.
+
+No painel autenticado **Investigação → CGNAT — investigar portas por IP**,
+a coluna **Flags TCP (fluxos)** apresenta o resumo. A consulta histórica
+pontual `python -m fmn_filters.cgnat_port_activity --private ... --public ...
+--end ...` também imprime `FLAGS_TCP_FLUXOS`. O histórico já gravado
+antes dessa versão não recebe flags retroativamente; as novas amostras são
+persistidas após aplicar `scripts/setup-cgnat-outbound.sh`.
+
+As flags A (ACK) e AP (ACK+PSH) em fluxos agregados não comprovam varredura,
+infecção, ataque nem impossibilidade de conexão. NetStream pós-NAT pode
+ser amostrado e unilateral, omitindo o handshake de outras direções. **Não
+criar bloqueios nem alarmes de ataque com base apenas nesse indicador.**
