@@ -29,7 +29,7 @@ class FeedTests(unittest.TestCase):
         entries = ti.parse_botnet_cl(json.dumps(SAMPLE))
         self.assertEqual(len(entries), 2)
         self.assertEqual((str(entries[0][0]),entries[0][1],entries[0][2]),
-                         ("45.9.9.9/32", 0, "hajime, mirai"))
+                         ("45.9.9.9/32", 0, "duplicate, hajime, mirai"))
         idx = ti.Index()
         idx.add(ti.FEED_BY_NAME["botnet_cl"], entries)
         idx.build()
