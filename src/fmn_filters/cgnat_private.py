@@ -89,7 +89,7 @@ def analyze_private(events,face,cfg,snapshot):
     port_activity=PortActivityCollector(snapshot)
     for event in events:
         row,sport,first,last=event[:4]
-        _,src,_,proto,_,_,_,b,_,r=row
+        _,src,dst,proto,dport,_,_,b,packets,r=row
         key=(src,proto)
         if src not in labels: labels[src]=c.category(src,face,infra,pools)
         if labels[src]!="CGNAT compartilhado":
@@ -108,6 +108,8 @@ def analyze_private(events,face,cfg,snapshot):
             continue
         ip=result["candidates"][0]
         port_activity.add(ip, src, proto, sport)
+        port_activity.observe_destination(ip, src, proto, sport, dst, dport,
+                                          b, packets, first, last)
         cv["mapped"]+=r;cv["mapped_bytes"]+=b
         public_keys[(ip,proto)].add(key)
         private.append(((row[0],ip,*row[2:]),*event[1:]))

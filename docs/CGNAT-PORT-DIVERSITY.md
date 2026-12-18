@@ -80,3 +80,61 @@ A integração C2 foi ajustada também para enviar **uma mensagem por IP privado
 mostrando até seis destinos/famílias, com intervalo mínimo de 60 minutos por chat
 e evidência nova. A mudança não modifica o histórico C2 anterior e usa o
 marcador `c2-netmap-v2` para diferenciar o novo agrupamento.
+
+## Investigação de destinos por IP privado (somente leitura)
+
+No menu autenticado **Investigação → CGNAT — investigar portas por IP**, informe
+o IP privado e clique em **Consultar histórico dos últimos sete dias**.
+As consultas são restritas aos operadores com `nat_access`, exigem sessão e
+CSRF, não colocam IPs de clientes em URLs e nunca enviam comandos ao BNG ou NAT.
+
+Além da diversidade de portas por IP, as **novas janelas** guardam até seis
+pares destino/porta TCP ou UDP para cada IP privado, IP público e protocolo
+que tenha pelo menos **20 portas públicas de origem distintas**. O detalhe
+contém IP/porta de destino, total de portas de origem públicas distintas
+observadas por destino, contagem de fluxos amostrados, bytes/pacotes estimados,
+primeira e última observação UTC e total de destinos na janela. Contagens por
+destino podem se sobrepor e não devem ser somadas como sessões NAT.
+
+A tabela `orbymon_private.orby_cgnat_port_destinations` possui retenção
+de sete dias e não é concedida ao usuário Grafana. O banco só recebe
+dados de janelas com cobertura completa e NETMAP unívoco. Se os limites
+internos de cardinalidade forem atingidos, detalhes são descartados (sem
+apresentar subconjunto como lista completa). O ranking privado de incidentes
+permanece limitado, mas o registro de destinos independe de existir sinal
+de ataque.
+
+O painel não importa retroativamente os destinos de janelas anteriores ao
+deploy. Para uma janela antiga cujos arquivos nfcapd ainda existam, use
+`cgnat_live.collect` em `--dry-run` e NETMAP histórico vigente: não regrave
+mapeamentos/relatórios históricos como se fossem alertas novos.
+
+**Política de segurança:** nenhuma mitigação, bloqueio, comando para roteador,
+BGP, firewall, Radius, alteração de assinatura ou alteração de sessão
+PPPoE é executada. A investigação de atividade de portas não equivale
+a evidência de infecção ou ataque.
+
+### Reinvestigar uma janela antiga sem gravar nem bloquear
+
+Se o arquivo nfcapd da janela ainda existir e estiver dentro das últimas 48
+horas, é possível consultar os destinos de um único IP privado/candidato
+sem criar registros no banco nem acionar Telegram:
+
+```bash
+cd /opt/orbymon
+PYTHONPATH=src .venv/bin/python -m fmn_filters.cgnat_port_activity \
+  --private 100.80.6.113 \
+  --public 201.130.30.241 \
+  --end 2026-12-18T14:50:00Z
+```
+
+A consulta exige IP privado, IP público post-NAT e fim UTC alinhado em cinco
+minutos; lê somente o snapshot NETMAP histórico e os fluxos existentes.
+Mostra até seis destinos/portas por origem e protocolo (mínimo 20 portas de
+origem distintas). Também informa até oito portas de origem públicas
+amostradas para validação de tuplas, contagens de fluxos, volume estimado,
+horários e versão NETMAP. Se os arquivos estiverem incompletos, o comando
+não apresenta uma atribuição como se fosse verificada.
+
+Não há backfill automático no MariaDB para janelas anteriores à instalação
+do recurso de detalhes; a linha do histórico agregado de portas permanece.

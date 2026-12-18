@@ -61,6 +61,29 @@ SELECT bucket_end,if_index,private_ip,public_ip,protocol,distinct_ports,
        allocated_ports,observed_pct,flow_records,mapping_effective_utc
 FROM orbymon_private.orby_cgnat_port_activity;
 
+-- Evidencias compactas de destinos: somente origens com >=20 portas de origem
+-- distintas observadas. Ate seis destinos por IP privado/publico/protocolo.
+-- Restrito ao painel autenticado, nao exposto no datasource Grafana.
+CREATE TABLE IF NOT EXISTS orbymon_private.orby_cgnat_port_destinations (
+ bucket_end DATETIME NOT NULL,
+ if_index BIGINT UNSIGNED NOT NULL,
+ private_ip VARCHAR(45) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ public_ip VARCHAR(45) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ protocol VARCHAR(4) CHARACTER SET ascii NOT NULL,
+ remote_ip VARCHAR(45) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ remote_port SMALLINT UNSIGNED NOT NULL,
+ distinct_ports INT UNSIGNED NOT NULL,
+ flow_records INT UNSIGNED NOT NULL,
+ bytes_est DOUBLE NOT NULL,
+ packets_est DOUBLE NOT NULL,
+ first_seen DATETIME NOT NULL,
+ last_seen DATETIME NOT NULL,
+ destinations_total INT UNSIGNED NOT NULL,
+ public_ports_sample VARCHAR(96) CHARACTER SET ascii NOT NULL,
+ PRIMARY KEY(bucket_end,if_index,private_ip,public_ip,protocol,remote_ip,remote_port),
+ INDEX ix_cgnat_port_dest_private(private_ip,bucket_end)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- Notificacoes opcionais, uma por origem/faixa/protocolo/periodo, sem tokens.
 CREATE TABLE IF NOT EXISTS orby_cgnat_port_notify_state (
  recipient_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,

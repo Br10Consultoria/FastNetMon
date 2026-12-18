@@ -1024,6 +1024,49 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
             error="Historico indisponivel; confira instalacao e permissoes."
         return render_template("cgnat_outbound.html",windows=[],reports=[],day=selected,error=error)
 
+    @app.route("/cgnat-portas-investigar", methods=["GET", "POST"])
+    def cgnat_ports_investigate():
+        """Investigação histórica restrita por IP privado; não altera roteadores."""
+        if not g.nat_access:
+            abort(403)
+        ip_text = ""
+        activity, destinations, error = [], [], None
+        if request.method == "POST":
+            try:
+                ip_text = request.form.get("ip", "").strip()[:45]
+                ip_obj = ipaddress.ip_address(ip_text)
+                if ip_obj.version != 4:
+                    raise ValueError("Informe um IP privado IPv4 válido.")
+                ip_text = str(ip_obj)
+                # Evitar IP do assinante em URL, log e histórico de navegação.
+                audit("cgnat_portas_consulta", "consulta histórica privada")
+                activity = store._q("""
+SET STATEMENT max_statement_time=5 FOR
+SELECT bucket_end,public_ip,protocol,distinct_ports,allocated_ports,
+       observed_pct,flow_records,if_index,mapping_effective_utc
+FROM orby_cgnat_port_activity_view
+WHERE private_ip=%s AND bucket_end>=UTC_TIMESTAMP()-INTERVAL 7 DAY
+ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
+""", (ip_text,))
+                destinations = store._q("""
+SET STATEMENT max_statement_time=5 FOR
+SELECT bucket_end,protocol,public_ip,remote_ip,remote_port,distinct_ports,
+       flow_records,bytes_est,packets_est,first_seen,last_seen,
+       destinations_total,public_ports_sample
+FROM orbymon_private.orby_cgnat_port_destinations
+WHERE private_ip=%s AND bucket_end>=UTC_TIMESTAMP()-INTERVAL 7 DAY
+ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
+""", (ip_text,))
+            except ValueError:
+                error = "Informe um endereço IPv4 válido."
+            except Exception as exc:
+                app.logger.warning("CGNAT histórico de destinos indisponível: %s",
+                                   type(exc).__name__)
+                error = "Consulta indisponível. Verifique a instalação e os privilégios do banco."
+        return render_template("cgnat_ports_investigate.html",
+                               ip=ip_text, activity=activity,
+                               destinations=destinations, error=error)
+
     @app.route("/cgnat-mikrotik", methods=["GET","POST"])
     def mikrotik_nat_page():
         if not g.nat_access:

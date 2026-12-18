@@ -593,6 +593,25 @@ class PanelTests(unittest.TestCase):
                 self.assertEqual(r.status_code,200)
                 self.assertIn(b"CGNAT",r.data)
 
+    def test_port_destination_investigation_requires_nat_permission_and_valid_ip(self):
+        path = "/cgnat-portas-investigar"
+        self.assertEqual(self.c.get(path).status_code, 302)
+        user = self.login()
+        self.assertEqual(self.c.get(path).status_code, 403)
+        self.env["ORBYMON_NAT_ALLOWED_UIDS"] = str(user["id"])
+        self.assertEqual(self.c.get(path).status_code, 200)
+        with mock.patch.object(self.db, "_q", return_value=[], create=True) as query:
+            bad = self.post(path, ip="100.80.6.113' OR 1=1")
+            self.assertEqual(bad.status_code, 200)
+            self.assertIn("Informe um endereço IPv4 válido".encode(), bad.data)
+            self.assertEqual(query.call_count, 0)
+            good = self.post(path, ip="100.80.6.113")
+            self.assertEqual(good.status_code, 200)
+            self.assertEqual(query.call_count, 2)
+            self.assertTrue(all("100.80.6.113" not in audit[2]
+                                for audit in self.db.audits))
+            self.assertIn(b"Somente leitura".lower(), good.data.lower())
+
     def test_nat_security_requires_allowlist(self):
         self.assertEqual(self.c.get("/cgnat-seguranca").status_code,302)
         user=self.login()

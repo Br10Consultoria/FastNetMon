@@ -31,6 +31,65 @@ class PortActivityTests(unittest.TestCase):
         self.assertEqual(row["flow_records"],4)
         self.assertEqual(row["observed_pct"],0.27)
 
+    def test_high_port_diversity_keeps_bounded_destination_evidence(self):
+        c = activity.Collector(SNAP)
+        first = T.replace(tzinfo=timezone.utc).timestamp()
+        for port in range(13000, 13025):
+            c.add("100.80.6.3", "201.130.30.131", "tcp", port)
+            c.observe_destination("100.80.6.3", "201.130.30.131",
+                                  "tcp", port, "63.140.38.248", 443,
+                                  100, 2, first-10, first)
+        c.observe_destination("100.80.6.3", "201.130.30.131",
+                              "tcp", 13000, "63.140.38.248", 443,
+                              40, 1, first-5, first)
+        result = c.summarize()
+        self.assertEqual(len(result["destination_rows"]), 1)
+        entry = result["destination_rows"][0]
+        self.assertEqual(entry["distinct_ports"], 25)
+        self.assertEqual(entry["flow_records"], 26)
+        self.assertEqual(entry["bytes_est"], 2540)
+        self.assertEqual(entry["remote_port"], 443)
+        self.assertEqual(entry["destinations_total"], 1)
+        self.assertEqual(entry["public_ports_sample"],
+                         "13000,13001,13002,13003,13004,13005,13006,13007")
+
+    def test_detail_keeps_at_most_six_destinations_and_reports_total(self):
+        c = activity.Collector(SNAP)
+        first = T.replace(tzinfo=timezone.utc).timestamp()
+        for port in range(13000, 13020):
+            c.add("100.80.6.3", "201.130.30.131", "tcp", port)
+        for i in range(9):
+            c.observe_destination("100.80.6.3", "201.130.30.131",
+                                  "tcp", 13000+i, "198.51.100."+str(i+1),
+                                  443, 25, 1, first, first)
+        result = c.summarize()
+        self.assertEqual(len(result["destination_rows"]), 6)
+        self.assertTrue(all(row["destinations_total"] == 9
+                            for row in result["destination_rows"]))
+
+    def test_no_detail_for_low_diversity_and_no_fake_zero_destination(self):
+        c = activity.Collector(SNAP)
+        first = T.replace(tzinfo=timezone.utc).timestamp()
+        c.add("100.80.6.3", "201.130.30.131", "tcp", 13000)
+        c.observe_destination("100.80.6.3", "201.130.30.131",
+                              "tcp", 13000, "198.51.100.1", 443,
+                              100, 1, first, first)
+        self.assertEqual(c.summarize()["destination_rows"], [])
+
+    def test_destination_overflow_discards_detail_not_port_counts(self):
+        c = activity.Collector(SNAP)
+        first = T.replace(tzinfo=timezone.utc).timestamp()
+        for port in range(13000, 13020):
+            c.add("100.80.6.3", "201.130.30.131", "tcp", port)
+        c.endpoint_port_pairs = activity.MAX_DESTINATION_PORT_PAIRS
+        c.observe_destination("100.80.6.3", "201.130.30.131",
+                              "tcp", 13000, "198.51.100.1", 443,
+                              100, 1, first, first)
+        report = c.summarize()
+        self.assertTrue(report["destinations_capped"])
+        self.assertEqual(report["destination_rows"], [])
+        self.assertEqual(report["rows"][0]["distinct_ports"], 20)
+
     def test_capacity_only_for_matching_private_and_protocol(self):
         c = activity.Collector(SNAP)
         self.assertEqual(c.capacity("100.80.6.3","201.130.30.131","udp"),0)

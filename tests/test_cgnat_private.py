@@ -40,6 +40,20 @@ class PrivateTests(unittest.TestCase):
         self.assertEqual(public["rank"][0]["severity"],"review")
         self.assertNotIn("100.80.",json.dumps(public))
 
+    def test_high_port_diversity_maps_https_destinations_without_alert(self):
+        events=[event(13120+i,dst="63.140.38.248",
+                      dport=443,mbps=.01,pps=1)
+                for i in range(25)]
+        report,_=p.analyze_private(events,FACE,CFG,SNAP)
+        self.assertEqual(report["signals"],0)
+        activities=report["port_activity"]
+        details=activities["destination_rows"]
+        self.assertEqual(len(details),1)
+        self.assertEqual(details[0]["private_ip"],"100.80.6.3")
+        self.assertEqual(details[0]["remote_ip"],"63.140.38.248")
+        self.assertEqual(details[0]["remote_port"],443)
+        self.assertEqual(details[0]["distinct_ports"],25)
+
     def test_correlate_private_ips_even_sharing_one_public_ip(self):
         events=[]
         for dst,dport in (("198.51.100.1",443),("198.51.100.2",8068)):
