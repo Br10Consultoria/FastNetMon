@@ -172,7 +172,7 @@ class NotifyTests(unittest.TestCase):
         self.assertIn("100.80.0.239",self.sent[0])
         self.assertIn("2395",self.sent[0])
         self.assertIn("mirai",self.sent[0])
-        self.assertIn("não prova infecção",self.sent[0])
+        self.assertIn("não comprova infecção",self.sent[0])
     def test_no_alert_for_only_reputation(self):
         # SQL always includes category='bot'; production DB enforces the filter.
         cur=self.db.cursor()
