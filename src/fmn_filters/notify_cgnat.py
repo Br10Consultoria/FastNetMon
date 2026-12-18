@@ -84,10 +84,18 @@ def main():
     p.add_argument("--env-file",default="/etc/orbymon/telegram.env")
     a=p.parse_args()
     try:
-        settings=Settings.from_env(read_env(Path(a.env_file)))
+        env=read_env(Path(a.env_file))
+        settings=Settings.from_env(env)
         from .mysql_sink import connection_from_env
         db=connection_from_env(read_timeout=15,write_timeout=15)
-        try: process(db,settings,dry_run=a.dry_run)
+        try:
+            process(db,settings,dry_run=a.dry_run)
+            if env.get("ORBYMON_NOTIFY_PORT_DIVERSITY")=="1":
+                from .notify_cgnat_ports import process as notify_ports
+                pct=int(env.get("ORBYMON_PORT_DIVERSITY_PCT","80"))
+                amount=int(env.get("ORBYMON_PORT_DIVERSITY_MIN_PORTS","300"))
+                notify_ports(db,settings,threshold_pct=pct,min_ports=amount,
+                             dry_run=a.dry_run)
         finally: db.close()
         return 0
     except Exception as exc:

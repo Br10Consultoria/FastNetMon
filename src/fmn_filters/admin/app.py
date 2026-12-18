@@ -401,6 +401,15 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                               ORBYMON_NOTIFY_SCAN_AUDIT="1" if f.get("scan_audit")=="1" else "0",
                               ORBYMON_NOTIFY_SCAN_REMINDER_MIN=str(scan_reminder),
                               ORBYMON_NOTIFY_C2_NETMAP="1" if f.get("c2_netmap")=="1" else "0")
+                # Opcional: atividade OBSERVADA na faixa de portas, nunca
+                # percentual de traducoes simultaneas no CGNAT.
+                pct=int(f.get("port_diversity_pct","80"))
+                minimum=int(f.get("port_diversity_min","300"))
+                if not 70<=pct<=100 or not 100<=minimum<=10000:
+                    raise ValueError("Limites de diversidade de portas invalidos")
+                values.update(ORBYMON_NOTIFY_PORT_DIVERSITY="1" if f.get("port_diversity")=="1" else "0",
+                              ORBYMON_PORT_DIVERSITY_PCT=str(pct),
+                              ORBYMON_PORT_DIVERSITY_MIN_PORTS=str(minimum))
                 config.save_telegram({**current,**values})
                 shown = dict(values, TELEGRAM_BOT_TOKEN="(alterado)" if f.get("token", "").strip() else "(mantido)")
                 return shown

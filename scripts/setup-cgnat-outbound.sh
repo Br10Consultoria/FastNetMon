@@ -30,11 +30,15 @@ while IFS= read -r host; do
   mariadb -e "GRANT SELECT,INSERT,UPDATE,DELETE ON orbymon.orby_cgnat_outbound_windows TO '$DB_USER'@'$host'"
   mariadb -e "GRANT SELECT,INSERT,UPDATE,DELETE ON orbymon.orby_cgnat_signal_summary TO '$DB_USER'@'$host'"
   mariadb -e "GRANT SELECT,INSERT,UPDATE,DELETE ON orbymon_private.orby_cgnat_private_windows TO '$DB_USER'@'$host'"
+  mariadb -e "GRANT SELECT,INSERT,UPDATE,DELETE ON orbymon_private.orby_cgnat_port_activity TO '$DB_USER'@'$host'"
   mariadb -e "GRANT SELECT ON orbymon_private.orby_netmap_versions TO '$DB_USER'@'$host'"
   mariadb -e "GRANT SELECT ON orbymon.orby_ip_ingested_files TO '$DB_USER'@'$host'"
+  mariadb -e "GRANT SELECT,INSERT,UPDATE ON orbymon.orby_cgnat_port_notify_state TO '$DB_USER'@'$host'"
+  mariadb -e "GRANT SELECT ON orbymon.orby_cgnat_port_activity_view TO '$DB_USER'@'$host'"
 done <<< "$HOSTS"
 mariadb -e "GRANT SELECT ON orbymon.orby_cgnat_outbound_windows TO 'orbymon_admin'@'127.0.0.1'"
 mariadb -e "GRANT SELECT ON orbymon_private.orby_cgnat_private_windows TO 'orbymon_admin'@'127.0.0.1'"
+mariadb -e "GRANT SELECT ON orbymon.orby_cgnat_port_activity_view TO 'orbymon_admin'@'127.0.0.1'"
 mariadb -e "GRANT SELECT,INSERT ON orbymon_private.orby_netmap_versions TO 'orbymon_admin'@'127.0.0.1'"
 # Migrate the existing reviewed local snapshot only with explicit approval.
 if [[ "${ORBYMON_NETMAP_KEEP_REVIEWED:-0}" == 1 && -s /etc/orbymon/netmap-reviewed.json ]]; then
@@ -62,6 +66,7 @@ fi
 if [[ $(mariadb -NBe "SELECT COUNT(*) FROM mysql.user WHERE User='orbymon_grafana' AND Host='127.0.0.1'") == 1 ]]; then
   mariadb -e "GRANT SELECT ON orbymon.orby_cgnat_signal_summary TO 'orbymon_grafana'@'127.0.0.1'"
   mariadb -e "GRANT SELECT ON orbymon.orby_cgnat_window_status TO 'orbymon_grafana'@'127.0.0.1'"
+  mariadb -e "GRANT SELECT ON orbymon.orby_cgnat_port_activity_view TO 'orbymon_grafana'@'127.0.0.1'"
 fi
 install -m 0644 deploy/systemd/orbymon-cgnat-outbound.{service,timer} deploy/systemd/orbymon-cgnat-snmp.{service,timer} deploy/systemd/orbymon-cgnat-notify.{service,timer} deploy/systemd/orbymon-cgnat-zabbix.{service,timer} /etc/systemd/system/
 systemctl daemon-reload

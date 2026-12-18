@@ -25,6 +25,10 @@ class PrivateTests(unittest.TestCase):
                 event(13783,mbps=.1,pps=10)]
         r,summary=p.analyze_private(events,FACE,CFG,SNAP)
         self.assertEqual(r["mapped_records"],2)
+        # Port diversity uses every unambiguous NETMAP attribution,
+        # including subscribers without attack signals.
+        self.assertEqual(r["port_activity"]["groups"],2)
+        self.assertTrue(all(x["distinct_ports"]==1 for x in r["port_activity"]["rows"]))
         rank={x["src"]:x for x in r["rank"]}
         bulk=rank["100.80.7.3"]
         self.assertEqual(bulk["classification"],"bulk_compatible")

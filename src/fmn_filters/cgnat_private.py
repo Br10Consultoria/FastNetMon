@@ -8,6 +8,7 @@ from ipaddress import ip_network
 import json
 from . import cgnat_outbound as c
 from .netmap_lookup import lookup,FOREVER
+from .cgnat_port_activity import Collector as PortActivityCollector
 
 def metadata(events):
     flags=defaultdict(lambda:defaultdict(c.new_metric))
@@ -85,6 +86,7 @@ def analyze_private(events,face,cfg,snapshot):
     high_public=set()
     private_counts=defaultdict(int)
     states=defaultdict(int)
+    port_activity=PortActivityCollector(snapshot)
     for event in events:
         row,sport,first,last=event[:4]
         _,src,_,proto,_,_,_,b,_,r=row
@@ -105,6 +107,7 @@ def analyze_private(events,face,cfg,snapshot):
         if result["state"]!="candidate":
             continue
         ip=result["candidates"][0]
+        port_activity.add(ip, src, proto, sport)
         cv["mapped"]+=r;cv["mapped_bytes"]+=b
         public_keys[(ip,proto)].add(key)
         private.append(((row[0],ip,*row[2:]),*event[1:]))
@@ -140,6 +143,7 @@ def analyze_private(events,face,cfg,snapshot):
             last_utc=datetime.fromtimestamp(v[2],timezone.utc).isoformat(),
             **c.metrics(v[0],c.WINDOW*60)) for k,v in ordered[:8]]
         f["port_evidence_limited"]=len(ordered)>8
+    result["port_activity"]=port_activity.summarize()
     result.update(state="observed" if private else "no_mapping",basis="reviewed_netmap",
                   mapping_states=dict(states),eligible_records=sum(v["records"] for v in coverage.values()),
                   mapped_records=sum(v["mapped"] for v in coverage.values()),

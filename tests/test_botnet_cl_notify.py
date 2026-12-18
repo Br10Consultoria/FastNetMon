@@ -183,6 +183,35 @@ class NotifyTests(unittest.TestCase):
                                        factory=self.bot),1)
         self.assertEqual(len(self.sent),0)
         self.assertEqual(len(self.db.state),0)
+    def test_group_destinations_per_private_without_spam(self):
+        second = ("100.80.0.239", "201.130.30.239", 2399,
+                  "45.9.9.8", 8443, "udp", "botnet.cl", "hajime",
+                  NOW-timedelta(minutes=3))
+        third = ("100.80.0.240", "201.130.30.240", 2401,
+                 "45.9.9.9", 80, "tcp", "botnet.cl", "mirai",
+                 NOW-timedelta(minutes=2))
+        self.db.rows = [ROW, second, third]
+        self.assertEqual(notify.process(self.db,self.settings,NOW,
+                                        factory=self.bot),2)
+        self.assertEqual(len(self.sent),2)
+        bundled = next(x for x in self.sent if "100.80.0.239" in x)
+        self.assertIn("45.9.9.8",bundled)
+        self.assertIn("45.9.9.9",bundled)
+        self.assertIn("hajime",bundled)
+        self.assertIn("mirai",bundled)
+        self.assertEqual(notify.process(self.db,self.settings,NOW,
+                                        factory=self.bot),0)
+
+    def test_group_new_dest_does_not_bypass_hourly_reminder(self):
+        self.assertEqual(notify.process(self.db,self.settings,NOW,
+                                        factory=self.bot),1)
+        self.db.rows = [("100.80.0.239", "201.130.30.239", 2400,
+                        "45.9.9.8", 80, "tcp", "botnet.cl", "linkfog",
+                        NOW-timedelta(minutes=1))]
+        self.assertEqual(notify.process(self.db,self.settings,NOW,
+                                        factory=self.bot),0)
+        self.assertEqual(len(self.sent),1)
+
     def test_failures_not_marked_sent(self):
         class Down:
             def __init__(self, *a): pass
@@ -192,7 +221,7 @@ class NotifyTests(unittest.TestCase):
         self.assertEqual(self.db.state,{})
     def test_html_escape_in_telegram(self):
         row=list(ROW); row[7]="<script>&"
-        msg=notify.message(self.settings,tuple(row))
+        msg=notify.message(self.settings,notify.group_contacts([tuple(row)])[0])
         self.assertNotIn("<script>",msg)
         self.assertIn("&lt;script&gt;&amp;",msg)
 

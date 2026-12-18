@@ -37,3 +37,35 @@ CREATE TABLE IF NOT EXISTS orbymon_private.orby_netmap_versions (
  body MEDIUMTEXT NOT NULL,
  PRIMARY KEY(id), UNIQUE KEY effective_time(effective_utc)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Diversidade de portas públicas OBSERVADAS em 5 min pelo Huawei NetStream amostrado.
+-- Não representa traduções NAT ativas nem esgotamento do CGNAT.
+CREATE TABLE IF NOT EXISTS orbymon_private.orby_cgnat_port_activity (
+ bucket_end DATETIME NOT NULL,
+ if_index BIGINT UNSIGNED NOT NULL,
+ private_ip VARCHAR(45) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ public_ip VARCHAR(45) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ protocol VARCHAR(4) CHARACTER SET ascii NOT NULL,
+ distinct_ports INT UNSIGNED NOT NULL,
+ allocated_ports INT UNSIGNED NOT NULL,
+ observed_pct DECIMAL(6,2) NOT NULL,
+ flow_records INT UNSIGNED NOT NULL,
+ mapping_effective_utc DATETIME NOT NULL,
+ PRIMARY KEY(bucket_end,if_index,private_ip,public_ip,protocol),
+ INDEX ix_cgnat_ports_private(private_ip,bucket_end),
+ INDEX ix_cgnat_ports_diversity(bucket_end,observed_pct)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE OR REPLACE SQL SECURITY DEFINER VIEW orbymon.orby_cgnat_port_activity_view AS
+SELECT bucket_end,if_index,private_ip,public_ip,protocol,distinct_ports,
+       allocated_ports,observed_pct,flow_records,mapping_effective_utc
+FROM orbymon_private.orby_cgnat_port_activity;
+
+-- Notificacoes opcionais, uma por origem/faixa/protocolo/periodo, sem tokens.
+CREATE TABLE IF NOT EXISTS orby_cgnat_port_notify_state (
+ recipient_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ case_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ last_bucket DATETIME NOT NULL, sent_at DATETIME NOT NULL,
+ PRIMARY KEY(recipient_hash,case_hash),
+ INDEX ix_port_notify_sent(sent_at)
+) ENGINE=InnoDB;

@@ -15,47 +15,72 @@ from .notify_scans import digest
 from .notify_telegram import Settings, Telegram
 
 MAX_MESSAGES = 5
-MAX_ROWS = 200
+MAX_ROWS = 1000
+MAX_DESTINATIONS = 6
 FRESH_MIN = 20
 REMINDER_MIN = 60
 
 
 def candidates(cur, now):
+    """Contatos recentes com C2 por IP privado, ordenados por ultima evidência."""
     cur.execute("""SET STATEMENT max_statement_time=5 FOR
 SELECT private_ip,public_ip,public_port,remote_ip,remote_port,protocol,
        sources,malware,last_seen
 FROM orby_threat_netmap_view
 WHERE category='bot' AND last_seen >= %s AND last_seen <= %s
-ORDER BY last_seen DESC LIMIT 201""", (now - timedelta(minutes=FRESH_MIN), now))
+ORDER BY last_seen DESC LIMIT 1001""", (now - timedelta(minutes=FRESH_MIN), now))
     rows = cur.fetchall()
     if len(rows) > MAX_ROWS:
-        raise RuntimeError("C2 NETMAP: limite de eventos excedido; consulte o painel")
-    # At most one message per private IP / remote destination / family per cycle.
-    result = {}
+        raise RuntimeError("C2 NETMAP: mais de 1000 evidencias recentes; consulte o painel")
+    return rows
+
+
+def group_contacts(rows):
+    """Um alerta por IP privado candidato; destinos e famílias consolidados."""
+    grouped = {}
     for row in rows:
-        key = (row[0], row[3], row[7])
-        result.setdefault(key, row)
-    return list(result.values())
+        private = row[0]
+        if private not in grouped:
+            grouped[private] = {"private": private, "latest": row[8],
+                                "contacts": [], "destinations": set(),
+                                "families": set(), "events": 0}
+        group = grouped[private]
+        group["latest"] = max(group["latest"], row[8])
+        group["events"] += 1
+        if row[7]:
+            group["families"].update(f.strip() for f in row[7].split(",") if f.strip())
+        key = (row[3], row[4], row[5], row[7])
+        if key not in group["destinations"] and len(group["contacts"]) < MAX_DESTINATIONS:
+            group["contacts"].append(row)
+        group["destinations"].add(key)
+    return sorted(grouped.values(), key=lambda item: item["latest"], reverse=True)
 
 
-def message(settings, row):
-    private, public, sport, remote, dport, proto, sources, malware, last = row
-    esc = lambda s: html.escape(str(s), quote=False)
-    stamp = last.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(settings.tz))
-    lines = ["🛡️ <b>OrbyFlow SOC — possível contato com C2</b>"]
+def message(settings, group):
+    e = lambda x: html.escape(str(x), quote=False)
+    stamp = group["latest"].replace(tzinfo=timezone.utc).astimezone(ZoneInfo(settings.tz))
+    lines = ["🛡️ <b>OrbyFlow SOC — contatos suspeitos com C2</b>"]
     if settings.site:
-        lines.append(esc(settings.site))
+        lines.append(e(settings.site))
     lines.extend((
-        "IP privado candidato: <code>" + esc(private) + "</code>",
-        "Origem pública: <code>" + esc(public) + ":" + esc(sport) + "</code>",
-        "Destino listado: <code>" + esc(remote) + ":" + esc(dport) + "</code> · " + esc(str(proto).upper()),
-        "Família/indicador: " + esc(malware or "não identificada"),
-        "Fontes: " + esc(sources),
-        "Observado: " + esc(stamp.strftime("%d/%m/%Y %H:%M %Z")),
-        "Indício de contato com IP listado, não prova infecção ou execução de comandos. "
-        "IP privado atribuído pelo NETMAP vigente; confirme a sessão PPPoE no horário. "
-        "Nenhum bloqueio aplicado."
+        "IP privado candidato: <code>" + e(group["private"]) + "</code>",
+        "Famílias: " + e(", ".join(sorted(group["families"]))[:180] or "não identificadas"),
+        "Destinos distintos: " + str(len(group["destinations"])) +
+            " · evidências na janela: " + str(group["events"]),
+        "Último contato: " + e(stamp.strftime("%d/%m/%Y %H:%M %Z")),
+        "<b>Exemplos (porta pública → destino):</b>"
     ))
+    for row in group["contacts"]:
+        private, public, sport, remote, dport, proto, sources, family, last = row
+        lines.append("<code>" + e(public) + ":" + e(sport) + " → " +
+                     e(remote) + ":" + e(dport) + "</code> · " +
+                     e(str(proto).upper()) + (" · " + e(family) if family else ""))
+    if len(group["destinations"]) > len(group["contacts"]):
+        lines.append("Mais " + str(len(group["destinations"]) - len(group["contacts"])) +
+                     " destinos/combinações no painel.")
+    lines.append("Contato observado com infraestrutura listada, não comprova infecção. "
+                 "IP privado é candidato NETMAP, não identifica contrato. "
+                 "Nenhum bloqueio aplicado.")
     return "\n".join(lines)
 
 
@@ -70,10 +95,11 @@ def process(db, settings, now=None, dry_run=False, factory=Telegram):
         if not locked or locked[0] != 1:
             return 0
         try:
-            rows = candidates(cur, now)
-            for row in rows:
-                private, _, _, remote, _, _, _, malware, last = row
-                case_hash = digest("c2-netmap-v1", private, remote, malware)
+            for group in group_contacts(candidates(cur, now)):
+                # v2: uma identidade por IP privado, não por destino; o novo case
+                # não modifica os estados v1 gravados anteriormente.
+                case_hash = digest("c2-netmap-v2", group["private"])
+                bucket = group["latest"]
                 for chat in dict.fromkeys(settings.chats):
                     if sent + failed >= MAX_MESSAGES:
                         break
@@ -81,13 +107,14 @@ def process(db, settings, now=None, dry_run=False, factory=Telegram):
                     cur.execute("SELECT last_bucket,sent_at FROM orby_threat_c2_notify_state "
                                 "WHERE recipient_hash=%s AND case_hash=%s", (recipient, case_hash))
                     old = cur.fetchone()
-                    if old and not (last > old[0] and now - old[1] >= timedelta(minutes=REMINDER_MIN)):
+                    if old and not (bucket > old[0] and
+                                   now - old[1] >= timedelta(minutes=REMINDER_MIN)):
                         continue
                     if dry_run:
                         sent += 1
                         continue
                     try:
-                        factory(settings.token, [chat]).send(message(settings, row))
+                        factory(settings.token, [chat]).send(message(settings, group))
                     except Exception as exc:
                         failed += 1
                         print("Telegram C2: erro de envio " + type(exc).__name__, flush=True)
@@ -95,7 +122,7 @@ def process(db, settings, now=None, dry_run=False, factory=Telegram):
                     cur.execute("INSERT INTO orby_threat_c2_notify_state "
                                 "(recipient_hash,case_hash,last_bucket,sent_at) VALUES (%s,%s,%s,%s) "
                                 "ON DUPLICATE KEY UPDATE last_bucket=VALUES(last_bucket),sent_at=VALUES(sent_at)",
-                                (recipient, case_hash, last, now))
+                                (recipient,case_hash,bucket,now))
                     db.commit()
                     sent += 1
                 if sent + failed >= MAX_MESSAGES:

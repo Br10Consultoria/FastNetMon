@@ -269,6 +269,21 @@ def main(argv=None):
                     except Exception:
                         db.rollback()
                         pr["reputation_context"]="unavailable"
+                    # A telemetria de portas tem tabela própria e não aumenta
+                    # o JSON privado persistido a cada 5 min.
+                    port_data=pr.pop("port_activity",None)
+                    if port_data and not port_data.get("capped"):
+                        try:
+                            from .cgnat_port_activity import persist as save_port_activity
+                            count=save_port_activity(db,
+                                {"port_activity":port_data,"valid_from":pr["valid_from"]},
+                                end,r["interface"]["index"])
+                            print("PORTAS NETMAP: grupos=%d (distintas observadas, nao sessoes NAT)"%count,flush=True)
+                        except Exception as exc:
+                            db.rollback()
+                            print("PORTAS NETMAP indisponivel:",type(exc).__name__,flush=True)
+                    elif port_data and port_data.get("capped"):
+                        print("PORTAS NETMAP: limite excedido, sem amostra desta janela",flush=True)
                     try:
                         private.persist(db,pr,end,r["interface"]["index"])
                     except Exception as exc:

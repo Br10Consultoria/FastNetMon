@@ -9,6 +9,11 @@ DASHBOARDS="orbyflow-huawei-live.json orbyflow-overview.json orbyflow-ip-analyti
 if [[ -s /etc/orbymon/cgnat-outbound.json ]] && command -v mariadb >/dev/null && [[ $(mariadb orbymon -NBe "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='orby_cgnat_signal_summary'") == 1 ]]; then
   DASHBOARDS+=" orbyflow-cgnat-investigacao.json"
 fi
+# So publicar dashboard privado de atividade de portas apos instalar
+# a tabela/view correspondentes (scripts/setup-cgnat-outbound.sh).
+if command -v mariadb >/dev/null && [[ $(mariadb orbymon -NBe "SELECT COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA='orbymon' AND TABLE_NAME='orby_cgnat_port_activity_view'") == 1 ]]; then
+  DASHBOARDS+=" orbyflow-cgnat-portas-observadas.json"
+fi
 [[ -d "$D" ]] || { echo "Diretorio Grafana ausente: $D" >&2; exit 1; }
 id grafana >/dev/null || { echo "Usuario grafana ausente" >&2; exit 1; }
 if command -v mariadb >/dev/null; then
