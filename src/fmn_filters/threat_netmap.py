@@ -75,7 +75,9 @@ def correlate_event(event, idx, pools, versions, face_index, remote_filter):
     mapping = lookup(snapshot, public, sport, proto, start_at.isoformat())
     if mapping["state"] != "candidate" or len(mapping["candidates"]) != 1:
         return None
-    infos = idx.lookup(remote)
+    # Para IOCs IP:porta (ex.: ThreatFox), a porta remota precisa
+    # coincidir. Listas somente por IP nao possuem esta restricao.
+    infos = {item for item in idx.lookup(remote) if item[2] in (0, dport)}
     if not infos:
         return None
     from .threat_intel import classify

@@ -53,6 +53,18 @@ class Tests(unittest.TestCase):
         old=self.versions[1][0]
         self.versions=([self.versions[0][0],newer],[old,old])
         self.assertIsNone(self.match(raw()))
+    def test_threatfox_port_must_match_destination(self):
+        specific=ti.Index()
+        specific.add(ti.FEED_BY_NAME["threatfox"],[
+            (ti.ip_network("45.9.9.9"),3524,"Mirai")])
+        specific.build()
+        first=cgnat_live.extract(raw(),BEGIN,END,FACE)
+        self.assertIsNone(tn.correlate_event(first,specific,self.pools,
+                                            self.versions,181,{"45.9.9.9"}))
+        correct=cgnat_live.extract(raw(dst_port=3524),BEGIN,END,FACE)
+        self.assertIsNotNone(tn.correlate_event(correct,specific,self.pools,
+                                               self.versions,181,{"45.9.9.9"}))
+
     def test_exact_idempotency_key(self):
         self.assertEqual(self.match(raw())[0],self.match(raw())[0])
         self.assertNotEqual(self.match(raw())[0],self.match(raw(src_port=13501))[0])
