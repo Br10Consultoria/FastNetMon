@@ -71,6 +71,26 @@ class FeedTests(unittest.TestCase):
             self.assertFalse(bad["botnet_cl"][0])
             self.assertEqual(snapshot, Path(d, "botnet_cl.txt").read_text())
 
+    def test_nested_controller_wrapper_from_v2(self):
+        data = {"status": "ok", "snapshot": {"hosts": [
+            {"ip": "45.9.9.9", "families": ["mirai"]},
+            {"ip": "45.9.9.9", "families": ["hajime"]},
+            {"ip": "8.8.8.8", "families": ["other"]}]}}
+        entries = ti.parse_botnet_cl(json.dumps(data))
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0][2], "hajime, mirai")
+
+    def test_attack_events_are_not_c2_hosts(self):
+        # This structure comes from botnet.cl /attacks, NOT the C2 feed:
+        # the target.prefix is a victim, never a controller to blacklist.
+        attacks = {"events": [{"id": "x", "family": "sixsayven",
+                    "target": {"prefix": "172.247.36.20/32"},
+                    "attack": {"protocol": "udp", "target_port": 80}}]}
+        with self.assertRaises(ValueError):
+            ti.parse_botnet_cl(json.dumps(attacks))
+        self.assertNotIn("172.247.36.20",
+            [str(item[0]) for item in ti.parse_botnet_cl(json.dumps(SAMPLE))])
+
     def test_other_feeds_still_registered(self):
         self.assertEqual(ti.FEED_BY_NAME["threatfox"].fmt,"threatfox")
         self.assertEqual(ti.FEED_BY_NAME["urlhaus"].fmt,"urlhaus")

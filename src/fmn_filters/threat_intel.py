@@ -128,25 +128,47 @@ def parse_threatfox(text):
 
 
 def parse_botnet_cl(text):
-    """C2 IPv4 exatos do JSON do botnet.cl; familias servem como contexto.
+    """Extrai somente controladores C2 (IP + familias), nunca alvos de ataques.
 
-    Falha de formato nunca substitui a ultima copia valida. Não importa alvos
-    de ataques nem agrega blocos: somente controladores com IP literal global.
+    A API v2 pode embalar a lista em objetos de metadados; a validacao
+    considera a estrutura de cada controlador, e nao uma chave fixa do JSON.
+    O campo target.prefix em /attacks nao e uma origem C2.
     """
     import re
     try:
         data = json.loads(text)
     except (TypeError, ValueError):
         raise ValueError("botnet.cl: JSON invalido") from None
-    if isinstance(data, dict):
-        data = next((data[k] for k in ("items", "data", "controllers", "c2", "results")
-                     if isinstance(data.get(k), list)), None)
-    if not isinstance(data, list) or len(data) > 100000:
-        raise ValueError("botnet.cl: formato ou quantidade invalida")
-    out = []
-    seen = set()
-    for row in data:
-        if not isinstance(row, dict):
+
+    def find_controllers(node, depth=0):
+        if depth > 4:
+            return None
+        if isinstance(node, list):
+            if len(node) > 100000:
+                raise ValueError("botnet.cl: lista de controladores muito grande")
+            # Nao importa listas de eventos de ataque nem listas de IPs sem
+            # familias. O JSON /api/v2/c2 tem registros com ip e families.
+            if any(isinstance(item, dict) and isinstance(item.get("ip"), str)
+                   and isinstance(item.get("families"), list) for item in node):
+                return node
+            return None
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in ("events", "attacks", "targets", "victims"):
+                    continue
+                if isinstance(value, (list, dict)):
+                    rows = find_controllers(value, depth + 1)
+                    if rows is not None:
+                        return rows
+        return None
+
+    rows = find_controllers(data)
+    if rows is None:
+        raise ValueError("botnet.cl: formato de controladores C2 invalido")
+
+    names_by_ip = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("families"), list):
             continue
         try:
             a = ip_address(str(row.get("ip") or ""))
@@ -154,19 +176,15 @@ def parse_botnet_cl(text):
             continue
         if a.version != 4 or not a.is_global:
             continue
-        families = row.get("families") or []
-        if not isinstance(families, list):
-            families = []
-        names = sorted(set(re.sub(r"[^A-Za-z0-9._ -]", "", f)[:40].strip()
-                           for f in families if isinstance(f, str) and f.strip()))
-        name = ", ".join(n for n in names if n)[:60] or "C2 - familia desconhecida"
-        if str(a) in seen:
-            continue
-        seen.add(str(a))
-        out.append((ip_network(str(a)), 0, name))
-    if not out:
+        families = row["families"]
+        names = {re.sub(r"[^A-Za-z0-9._ -]", "", name)[:40].strip()
+                 for name in families if isinstance(name, str)}
+        names_by_ip.setdefault(str(a), set()).update(n for n in names if n)
+
+    if not names_by_ip:
         raise ValueError("botnet.cl: sem controladores validos (cache anterior preservado)")
-    return out
+    return [(ip_network(ip), 0, ", ".join(sorted(names))[:60] or
+             "C2 - familia desconhecida") for ip, names in names_by_ip.items()]
 
 
 def parse_urlhaus(text):
