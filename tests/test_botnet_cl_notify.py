@@ -1,8 +1,11 @@
 """Regression tests: botnet.cl JSON, source freshness and Telegram C2 opt-in."""
 import json
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import io
 
 from fmn_filters import threat_intel as ti
 from fmn_filters import notify_threat_netmap as notify
@@ -41,6 +44,33 @@ class FeedTests(unittest.TestCase):
         data = {"items": [{"ip": "8.8.8.8", "families": ["<mirai>&'"]}]}
         parsed = ti.parse_botnet_cl(json.dumps(data))
         self.assertEqual(parsed[0][2], "mirai")
+    def test_cached_feed_refresh_and_invalid_payload_retains_last_good(self):
+        class Resp(io.BytesIO):
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        calls = []
+        invalid = [False]
+        def opener(req, timeout=60):
+            self.assertEqual(req.full_url, ti.BOTNET_CL_API)
+            self.assertTrue(req.headers.get("User-agent"))
+            calls.append(req.full_url)
+            return Resp(b'{}' if invalid[0] else json.dumps(SAMPLE).encode())
+        with TemporaryDirectory() as d:
+            now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+            settings = {"refresh_h": 6, "disabled": {
+                f.name for f in ti.FEEDS if f.name != "botnet_cl"}}
+            result = ti.refresh(d, settings, opener=opener, now=now)
+            self.assertEqual(result["botnet_cl"][2], 2)
+            snapshot = Path(d, "botnet_cl.txt").read_text()
+            self.assertNotIn("botnet_cl",
+                ti.refresh(d, settings, opener=opener, now=now + timedelta(minutes=1)))
+            self.assertEqual(len(calls), 1)
+            invalid[0] = True
+            bad = ti.refresh(d, settings, opener=opener,
+                             now=now + timedelta(minutes=20), log=lambda *a: None)
+            self.assertFalse(bad["botnet_cl"][0])
+            self.assertEqual(snapshot, Path(d, "botnet_cl.txt").read_text())
+
     def test_other_feeds_still_registered(self):
         self.assertEqual(ti.FEED_BY_NAME["threatfox"].fmt,"threatfox")
         self.assertEqual(ti.FEED_BY_NAME["urlhaus"].fmt,"urlhaus")
