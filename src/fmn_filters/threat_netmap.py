@@ -54,11 +54,16 @@ def load_versions(db, until):
     return starts, snapshots
 
 
-def correlate_event(event, idx, pools, versions, face_index, remote_filter):
+def correlate_event(event, idx, pools, versions, face_index, remote_filter=None):
     """Devolve apenas atribuicao candidata univoca, sem inferir porta privada."""
     row, sport, first, last = event[:4]
     _, public, remote, proto, dport, _, _, nbytes, packets, _ = row
-    if remote not in remote_filter or sport is None or proto not in ("tcp", "udp"):
+    if (remote_filter is not None and remote not in remote_filter) or sport is None or proto not in ("tcp", "udp"):
+        return None
+    # Faça a triagem do destino antes do lookup de cada regra NETMAP.
+    # IOCs IP:porta exigem porta de destino coincidente.
+    infos = {item for item in idx.lookup(remote) if item[2] in (0, dport)}
+    if not infos:
         return None
     public_addr = ip_address(public)
     if public_addr.version != 4 or not any(public_addr in n for n in pools):
@@ -75,11 +80,6 @@ def correlate_event(event, idx, pools, versions, face_index, remote_filter):
     mapping = lookup(snapshot, public, sport, proto, start_at.isoformat())
     if mapping["state"] != "candidate" or len(mapping["candidates"]) != 1:
         return None
-    # Para IOCs IP:porta (ex.: ThreatFox), a porta remota precisa
-    # coincidir. Listas somente por IP nao possuem esta restricao.
-    infos = {item for item in idx.lookup(remote) if item[2] in (0, dport)}
-    if not infos:
-        return None
     from .threat_intel import classify
     category, sources, _, malware = classify(infos)
     private = mapping["candidates"][0]
@@ -91,12 +91,15 @@ def correlate_event(event, idx, pools, versions, face_index, remote_filter):
             float(nbytes), float(packets), snapshot[0].replace(tzinfo=None))
 
 
-def run(db, idx, hits, begin, end, *, config_path=cg.CONFIG,
+def run(db, idx, begin, end, *, config_path=cg.CONFIG,
         folder=None, now=None, decoder=decode_file):
-    """Acrescenta evidencia sem modificar o rollup F4 ou os alertas existentes."""
-    remotes = {h["remote_ip"] for h in hits}
-    if not remotes:
-        return dict(stored=0, files=0, missing=0, skipped="no_hits")
+    """Examina diretamente fluxos Huawei; independe de novos hits no rollup F4.
+
+    Revarre pequena sobreposicao de janelas com INSERT IGNORE idempotente.
+    Nunca preenche fatos anteriores a vigencia do NETMAP.
+    """
+    if end <= begin:
+        return dict(stored=0, files=0, missing=0, skipped="empty_window")
     if end - begin > timedelta(minutes=40):
         begin = end - timedelta(minutes=40)
     cfg = cg.load(config_path)
@@ -139,7 +142,7 @@ def run(db, idx, hits, begin, end, *, config_path=cg.CONFIG,
                     event = extract(raw, begin, end, face)
                     if event is None:
                         continue
-                    evidence = correlate_event(event, idx, pools, versions, face["index"], remotes)
+                    evidence = correlate_event(event, idx, pools, versions, face["index"])
                 except (ValueError, KeyError, TypeError):
                     bad_records += 1
                     continue

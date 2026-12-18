@@ -2,6 +2,11 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 from ipaddress import ip_network
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import os
+import time
 from fmn_filters import cgnat_live, threat_intel as ti
 from fmn_filters import threat_netmap as tn
 
@@ -64,6 +69,43 @@ class Tests(unittest.TestCase):
         correct=cgnat_live.extract(raw(dst_port=3524),BEGIN,END,FACE)
         self.assertIsNotNone(tn.correlate_event(correct,specific,self.pools,
                                                self.versions,181,{"45.9.9.9"}))
+
+    def test_independent_raw_scan_with_no_f4_hits(self):
+        class Cursor:
+            rowcount = 1
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, sql, params=None): pass
+        class DB:
+            def __init__(self): self.commits = 0
+            def cursor(self): return Cursor()
+            def commit(self): self.commits += 1
+        db = DB()
+        with TemporaryDirectory() as directory:
+            name = "nfcapd.20261218120000"
+            file = Path(directory) / name
+            file.write_bytes(b"raw-test")
+            os.utime(file,(time.time()-120,time.time()-120))
+            cfg = dict(interfaces=[FACE],cgnat_pools=["201.130.30.128/25"],
+                       zone="America/Bahia")
+            with patch.object(tn.cg,"load",return_value=cfg), \
+                 patch("fmn_filters.bidir_config.read_config",return_value={}), \
+                 patch("fmn_filters.bidir_config.load_profile",return_value={}), \
+                 patch.object(tn,"load_versions",return_value=self.versions), \
+                 patch.object(tn.cg,"expected_names",return_value=[name]):
+                result=tn.run(db,self.idx,BEGIN,END,folder=directory,
+                    decoder=lambda path,now,**k:(None,[raw()],1))
+        self.assertEqual(result["matched"],1)
+        self.assertEqual(result["stored"],1)
+        self.assertEqual(result["files"],1)
+        self.assertEqual(db.commits,1)
+
+    def test_empty_time_window_no_scan(self):
+        class DB:
+            def cursor(self):
+                raise AssertionError("DB accessed for an empty window")
+        result=tn.run(DB(),self.idx,END,END)
+        self.assertEqual(result["skipped"],"empty_window")
 
     def test_exact_idempotency_key(self):
         self.assertEqual(self.match(raw())[0],self.match(raw())[0])

@@ -10,6 +10,7 @@ Exibir no Grafana e no painel `Investigação > C2 e botnets` o IP privado **can
 - Porta privada de origem **nao e conhecida** e nao deve ser inferida a partir de `to-ports`. O candidato NETMAP nao equivale a cadastro de assinante e nao prova infeccao.
 - Sem captura de pacote, sem Radius, sem consultar/mudar o roteador, sem bloqueios. Coleta NetStream amostrada pode omitir conversas curtas.
 - Uma versao NETMAP ativada agora NAO serve para atribuir historicamente trafego antes de sua vigencia.
+- Correlacao independente de hits do rollup F4: cada ciclo pesquisa diretamente nos fluxos Huawei uma janela de 15 minutos, inclusive quando o cursor F4 produz janela vazia. Usa INSERT IGNORE para evitar duplicacao.
 - Processamento bruto por ciclo limitado (40 min de janela, 80 arquivos, 3000 evidencias, 180s); arquivos faltantes/falhas/cortes aparecem nos logs. Dados novos entram quando novos fluxos forem observados, sem preenchimento automatico dos ultimos 7 dias.
 - Registros privados ficam em `orbymon_private.orby_threat_netmap_evidence`; o Grafana e o admin consultam apenas a view `orbymon.orby_threat_netmap_view`, sem acesso ao inventario de regras NAT ou a todos os fluxos privados.
 

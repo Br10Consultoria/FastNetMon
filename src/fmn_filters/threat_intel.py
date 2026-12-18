@@ -583,12 +583,15 @@ def main(argv=None):
             now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
             start, end = window(args.state_dir, now)
             hits, events = run(flows, idx, start, end, None if args.dry_run else db, settings)
-            # Evidencia independente de NAT privado; falhas nao alteram a
-            # deteccao legada nem atribuem assinantes por IP publico.
-            if hits and not args.dry_run:
+            # A pesquisa CGNAT usa os arquivos Huawei diretamente: mesmo quando
+            # o cursor F4 tem janela vazia ou nao produz hits novos. A sobreposicao
+            # de 15 min cobre a cadencia de 10 min do timer, sem duplicar registros.
+            # Nunca associa assinante sem tupla post-NAT e NETMAP vigente.
+            if not args.dry_run:
                 try:
                     from .threat_netmap import run as correlate_netmap
-                    outcome = correlate_netmap(db, idx, hits, start, end)
+                    scan_begin = end - timedelta(minutes=15)
+                    outcome = correlate_netmap(db, idx, scan_begin, end)
                     print("NETMAP C2: %s" % outcome, flush=True)
                 except Exception as exc:
                     db.rollback()
