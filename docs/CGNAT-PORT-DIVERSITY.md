@@ -13,7 +13,9 @@ janela. Para determinar consumo real do CGNAT, integrar contador de sessões NAT
 equipamento (A10/Hillstone/MikroTik). Nunca chamar a métrica de “portas em uso”.
 
 - A coleta é reaproveitada do `orbymon-cgnat-outbound.service` com `cgnat_live`
-  (timer de 1 minuto). **Não há segundo leitor de nfcapd**, SNMP ou alteração de roteador.
+  (timer de 1 minuto), mas a nova tabela recebe apenas janelas terminadas em
+  minutos múltiplos de cinco para controlar crescimento. **Não há segundo leitor
+  de nfcapd**, SNMP ou alteração de roteador.
 - Apenas faces Huawei com `role=post_nat` e um mapeamento único de IP/porta/protocolo
   durante toda a duração do fluxo.
 - O cálculo exige arquivos de janela/margem completos e NETMAP vigente.
@@ -42,6 +44,7 @@ Com os testes `OK`:
 bash scripts/setup-cgnat-outbound.sh
 bash scripts/deploy-live-dashboards.sh
 systemctl restart orbymon-admin.service
+# O histórico novo só aparece após a próxima janela UTC alinhada em 5 min.
 systemctl start orbymon-cgnat-outbound.service
 journalctl -u orbymon-cgnat-outbound.service -n 40 --no-pager
 mariadb orbymon -e "SELECT COUNT(*) FROM orby_cgnat_port_activity_view;"

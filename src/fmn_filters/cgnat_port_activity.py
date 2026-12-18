@@ -108,6 +108,6 @@ def persist(db, report, end, if_index):
                      for r in rows]
             cur.executemany(INSERT,payload)
         cur.execute("""DELETE FROM orbymon_private.orby_cgnat_port_activity
-                       WHERE bucket_end<UTC_TIMESTAMP()-INTERVAL 7 DAY LIMIT 1000""")
+                       WHERE bucket_end<UTC_TIMESTAMP()-INTERVAL 7 DAY LIMIT 5000""")
     db.commit()
     return len(rows)

@@ -272,7 +272,9 @@ def main(argv=None):
                     # A telemetria de portas tem tabela própria e não aumenta
                     # o JSON privado persistido a cada 5 min.
                     port_data=pr.pop("port_activity",None)
-                    if port_data and not port_data.get("capped"):
+                    # Amostras de portas persistidas apenas a cada 5 minutos
+                    # (a coleta live segue executando a cada minuto).
+                    if port_data and not port_data.get("capped") and end.minute%5==0:
                         try:
                             from .cgnat_port_activity import persist as save_port_activity
                             count=save_port_activity(db,
