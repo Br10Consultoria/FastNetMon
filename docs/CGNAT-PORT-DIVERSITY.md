@@ -158,3 +158,36 @@ As flags A (ACK) e AP (ACK+PSH) em fluxos agregados não comprovam varredura,
 infecção, ataque nem impossibilidade de conexão. NetStream pós-NAT pode
 ser amostrado e unilateral, omitindo o handshake de outras direções. **Não
 criar bloqueios nem alarmes de ataque com base apenas nesse indicador.**
+
+### Painel de comparação comportamental passiva (24 horas)
+
+Em **Investigação → CGNAT — comportamento 24h** (`/cgnat-linha-base`),
+a página autenticada com autorização NAT consulta três perspectivas:
+
+1. Cobertura da fonte de portas (`orby_cgnat_port_activity_view`):
+   janelas distintas, primeiro e último horário e IPs privados com algum
+   mapeamento candidato NETMAP.
+2. Top 40 por diversidade máxima, usando **todos os registros de
+   diversidade de portas**, agrupados por IP privado, IP público, protocolo
+   e tamanho da faixa. Mostra janelas observadas, média e máximo de portas
+   distintas e percentual, além de quantas janelas ultrapassaram 20%.
+   **20% é marcador descritivo, não um limite de alarme**.
+3. Top 40 pares privados/destino/porta com pelo menos 3 janelas na tabela
+   restrita de destinos; o conjunto de origem **não inclui todo o tráfego**:
+   apenas origens com 20 ou mais portas distintas, e no máximo seis destinos
+   por origem e janela.
+
+A comparação será rotulada como **amostra insuficiente** até o histórico
+apresentar pelo menos 23 horas de extensão temporal e 200 das 288 janelas
+possíveis de cinco minutos. Mesmo depois disso, ainda será uma comparação
+amostral do fluxo observado, sem prova de segurança, infestação, sessões
+NAT simultâneas, erros CGNAT ou abuso. IPs de assinantes continuam no painel
+restrito; o formulário de investigação de IP utiliza POST e não coloca o IP
+privado no URL de busca.
+
+Não existem novas tabelas, triggers, cron jobs, notificações ou
+classificadores de ataque neste painel. São exclusivamente três consultas
+SELECT com tempo de execução limitado. A atualização da aplicação exige
+apenas reiniciar `orbymon-admin.service` após os testes. A presença de
+conexões recorrentes em portas TCP pouco usuais não prova malícia; eventual
+investigação deve cruzar horários, flags, NETMAP e logs PPPoE/NAT.

@@ -2,7 +2,7 @@
 {% block title %}CGNAT — investigação de portas por assinante{% endblock %}
 {% block body %}
 <h1>CGNAT — investigação por IP privado</h1>
-<p><a href="{{ url_for('cgnat_outbound_page') }}">Voltar à investigação de saída</a></p>
+<p><a href="{{ url_for('cgnat_outbound_page') }}">Voltar à investigação de saída</a> · <a href="{{url_for('cgnat_baseline_page')}}">Comparação de comportamento (24h)</a></p>
 <p>Consulta histórica <strong>somente leitura</strong>, com dados Huawei NetStream amostrados e mapeamento NETMAP revisado. Portas distintas vistas em cinco minutos <strong>não</strong> são sessões NAT simultâneas, nem comprovam ataque, infecção ou esgotamento.</p>
 <form method="post" class="card" autocomplete="off">
   {% include "_csrf.html" %}

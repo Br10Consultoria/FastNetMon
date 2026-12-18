@@ -1024,6 +1024,71 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
             error="Historico indisponivel; confira instalacao e permissoes."
         return render_template("cgnat_outbound.html",windows=[],reports=[],day=selected,error=error)
 
+    @app.route("/cgnat-linha-base")
+    def cgnat_baseline_page():
+        """Painel passivo 24h; nenhum limiar altera deteccao ou mitigacao."""
+        if not g.nat_access:
+            abort(403)
+        from datetime import datetime, timezone
+        coverage, origins, peers, error = None, [], [], None
+        sufficient = False
+        try:
+            coverage = store._q("""
+SET STATEMENT max_statement_time=10 FOR
+SELECT COUNT(DISTINCT bucket_end),MIN(bucket_end),MAX(bucket_end),
+       COUNT(DISTINCT private_ip)
+FROM orby_cgnat_port_activity_view
+WHERE bucket_end>=UTC_TIMESTAMP()-INTERVAL 24 HOUR
+""", one=True)
+            coverage = coverage or (0, None, None, 0)
+            windows = int(coverage[0])
+            oldest, newest = coverage[1], coverage[2]
+            span_hours = ((newest-oldest).total_seconds()/3600
+                          if newest and oldest else 0.0)
+            # "Baseline" requires a complete-day span and at least 200/288
+            # five-minute windows. Until then, all values are provisional.
+            sufficient = bool(span_hours >= 23.0 and windows >= 200)
+            origins = store._q("""
+SET STATEMENT max_statement_time=10 FOR
+SELECT private_ip,public_ip,protocol,allocated_ports,
+       COUNT(DISTINCT bucket_end) AS janelas,
+       ROUND(AVG(distinct_ports),1) AS media_portas,
+       MAX(distinct_ports) AS pico_portas,
+       ROUND(AVG(observed_pct),2) AS media_pct,
+       MAX(observed_pct) AS pico_pct,
+       SUM(observed_pct>=20) AS janelas_acima_20,
+       MAX(bucket_end) AS ultima_janela
+FROM orby_cgnat_port_activity_view
+WHERE bucket_end>=UTC_TIMESTAMP()-INTERVAL 24 HOUR
+GROUP BY private_ip,public_ip,protocol,allocated_ports
+ORDER BY pico_pct DESC,janelas DESC
+LIMIT 40
+""")
+            # Deliberately separate: this table only holds top-six endpoints
+            # from origins with >=20 distinct public source ports per window.
+            peers = store._q("""
+SET STATEMENT max_statement_time=10 FOR
+SELECT private_ip,remote_ip,remote_port,protocol,
+       COUNT(DISTINCT bucket_end) AS janelas,
+       MAX(distinct_ports) AS pico_portas,
+       SUM(flow_records) AS registros,
+       MAX(bucket_end) AS ultima_janela
+FROM orbymon_private.orby_cgnat_port_destinations
+WHERE bucket_end>=UTC_TIMESTAMP()-INTERVAL 24 HOUR
+GROUP BY private_ip,remote_ip,remote_port,protocol
+HAVING COUNT(DISTINCT bucket_end)>=3
+ORDER BY janelas DESC,pico_portas DESC
+LIMIT 40
+""")
+            audit("cgnat_linha_base_consulta","24h observacao passiva")
+        except Exception as exc:
+            app.logger.warning("CGNAT linha-base indisponivel: %s", type(exc).__name__)
+            error="Consulta indisponível ou demorou demais. Confira o banco e o histórico."
+        return render_template("cgnat_baseline.html",
+                               coverage=coverage, origins=origins,
+                               peers=peers, sufficient=sufficient,
+                               error=error)
+
     @app.route("/cgnat-portas-investigar", methods=["GET", "POST"])
     def cgnat_ports_investigate():
         """Investigação histórica restrita por IP privado; não altera roteadores."""

@@ -612,6 +612,48 @@ class PanelTests(unittest.TestCase):
                                 for audit in self.db.audits))
             self.assertIn(b"Somente leitura".lower(), good.data.lower())
 
+    def test_cgnat_baseline_is_nat_restricted_read_only_and_preliminary(self):
+        path = "/cgnat-linha-base"
+        self.assertEqual(self.c.get(path).status_code, 302)
+        user = self.login()
+        self.assertEqual(self.c.get(path).status_code, 403)
+        self.env["ORBYMON_NAT_ALLOWED_UIDS"] = str(user["id"])
+        start = datetime(2026, 12, 18, 15, 40)
+        end = datetime(2026, 12, 18, 16, 30)
+        origins = [("100.80.3.80", "201.130.30.208", "tcp", 1008,
+                    11, 5, 10, 0.50, 0.99, 0, end)]
+        peers = [("100.80.3.80", "107.151.196.33", 701, "tcp",
+                  11, 3, 176, end)]
+        with mock.patch.object(self.db, "_q",
+                               side_effect=[(11, start, end, 12), origins, peers],
+                               create=True) as query:
+            resp = self.c.get(path)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertIn("amostra ainda insuficiente".encode(), resp.data.lower())
+        self.assertIn(b"107.151.196.33", resp.data)
+        self.assertEqual(query.call_count, 3)
+        sql = [call.args[0] for call in query.call_args_list]
+        self.assertTrue(all("SELECT " in text for text in sql))
+        self.assertIn("FROM orby_cgnat_port_activity_view", sql[1])
+        self.assertIn("FROM orbymon_private.orby_cgnat_port_destinations", sql[2])
+        self.assertTrue(any(a[1] == "cgnat_linha_base_consulta"
+                            for a in self.db.audits))
+
+    def test_cgnat_baseline_readiness_does_not_imply_security(self):
+        path = "/cgnat-linha-base"
+        user = self.login()
+        self.env["ORBYMON_NAT_ALLOWED_UIDS"] = str(user["id"])
+        start = datetime(2026, 12, 17, 16, 35)
+        end = datetime(2026, 12, 18, 16, 30)
+        with mock.patch.object(self.db, "_q",
+                               side_effect=[(280, start, end, 2000), [], []],
+                               create=True):
+            resp = self.c.get(path)
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("Comparação diária disponível".encode(), resp.data)
+        self.assertIn("não demonstra ataque".encode(), resp.data)
+        self.assertIn("Nenhum alerta ou bloqueio".encode(), resp.data)
+
     def test_nat_security_requires_allowlist(self):
         self.assertEqual(self.c.get("/cgnat-seguranca").status_code,302)
         user=self.login()

@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}CGNAT — comportamento observado 24h{% endblock %}
+{% block body %}
+<h1>CGNAT — linha de base de comportamento (24 horas)</h1>
+<p><a href="{{url_for('cgnat_ports_investigate')}}">Investigar um IP privado</a> · <a href="{{url_for('cgnat_outbound_page')}}">Investigação de saída</a></p>
+<p>Consulta <strong>somente leitura</strong> do Huawei NetStream amostrado e NETMAP revisado. Mostra portas públicas distintas observadas em janelas de 5 minutos; não equivale a ocupação de sessões NAT, não demonstra ataque e não executa mitigação. Valores em UTC.</p>
+{% if error %}<p class="flash">{{error}}</p>{% endif %}
+{% if coverage and not error %}
+<section class="card">
+<h2>Cobertura das últimas 24 horas</h2>
+<p><strong>{{coverage[0]}}</strong> janelas de 5 minutos com registros NETMAP · <strong>{{coverage[3]}}</strong> IPs privados candidatos distintos · de <strong>{{coverage[1] or '—'}}</strong> até <strong>{{coverage[2] or '—'}}</strong> UTC.</p>
+{% if sufficient %}
+<p>Há extensão temporal de pelo menos 23 horas e no mínimo 200 janelas registradas. Comparação diária disponível, ainda limitada à amostragem e ao histórico coletado.</p>
+{% else %}
+<p><strong>Amostra ainda insuficiente para uma linha de base diária.</strong> São necessárias pelo menos 23 horas de extensão temporal e 200 janelas de cinco minutos com registros. Os valores abaixo são apenas observação inicial.</p>
+{% endif %}
+<p>Janela sem registro não significa ausência de tráfego. O total de IPs considera somente candidatos com atribuição NETMAP observada.</p>
+</section>
+<section class="card">
+<h2>Diversidade de portas por IP privado — fonte geral</h2>
+<p>Até 40 grupos com maiores picos observados em 24 horas, considerando <strong>todos</strong> os grupos da tabela de atividade, não apenas os elegíveis ao detalhamento. Cada grupo separa IP privado, IP público, protocolo e tamanho da faixa NETMAP. Média por janela registrada; não é média diária contínua.</p>
+<div class="scroll"><table>
+<tr><th>IP privado</th><th>IP público</th><th>Protocolo</th><th>Faixa</th><th>Janelas</th><th>Média portas</th><th>Pico portas</th><th>Média (%)</th><th>Pico (%)</th><th>Janelas ≥20%</th><th>Última UTC</th></tr>
+{% for x in origins %}
+<tr><td><code>{{x[0]}}</code></td><td>{{x[1]}}</td><td>{{x[2]|upper}}</td><td>{{x[3]}}</td><td>{{x[4]}}</td><td>{{x[5]}}</td><td>{{x[6]}}</td><td>{{x[7]}}</td><td>{{x[8]}}</td><td>{{x[9]}}</td><td>{{x[10]}}</td></tr>
+{% else %}<tr><td colspan="11">Sem atividade agregada observada.</td></tr>{% endfor %}
+</table></div>
+<p><strong>20%</strong> é apenas marcador descritivo para contagem de janelas, não limiar de alarme nem critério de ataque ou esgotamento.</p>
+</section>
+<section class="card">
+<h2>Destinos recorrentes — subconjunto detalhado</h2>
+<p>Até 40 pares origem/destino/porta vistos em <strong>3 ou mais janelas</strong> nos dados detalhados. <strong>Atenção:</strong> o histórico de destinos contém no máximo os seis principais destinos por origem/protocolo e apenas janelas nas quais houve ao menos 20 portas distintas na origem. Portanto, não é um inventário completo de conexões; a ausência de destino não comprova ausência de tráfego.</p>
+<div class="scroll"><table>
+<tr><th>IP privado</th><th>Destino</th><th>Porta</th><th>Protocolo</th><th>Janelas</th><th>Pico portas por destino</th><th>Fluxos amostrados</th><th>Última UTC</th></tr>
+{% for x in peers %}
+<tr><td><code>{{x[0]}}</code></td><td>{{x[1]}}</td><td>{{x[2]}}</td><td>{{x[3]|upper}}</td><td>{{x[4]}}</td><td>{{x[5]}}</td><td>{{x[6]}}</td><td>{{x[7]}}</td></tr>
+{% else %}<tr><td colspan="8">Nenhum destino atende aos critérios do detalhamento no período.</td></tr>{% endfor %}
+</table></div>
+<p>Recorrência e portas pouco usuais são motivos para revisão, não evidência suficiente para classificar ou bloquear um cliente.</p>
+</section>
+{% endif %}
+<p>Nenhum alerta ou bloqueio é criado, e nenhuma regra de firewall, NETMAP, BNG, Radius, BGP ou NAT é alterada.</p>
+{% endblock %}
