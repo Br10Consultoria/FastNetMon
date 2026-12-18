@@ -674,6 +674,8 @@ def main(argv=None):
                         from .notify_threat_netmap import process as notify_c2
                         sent = notify_c2(db, Settings.from_env(t_env))
                         print("C2 NETMAP Telegram: enviados=%d" % sent, flush=True)
+                    else:
+                        print("C2 NETMAP Telegram: desativado (habilite no painel Telegram)", flush=True)
                 except Exception as exc:
                     db.rollback()
                     print("AVISO C2 NETMAP Telegram: %s" % type(exc).__name__,

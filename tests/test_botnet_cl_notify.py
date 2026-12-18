@@ -6,6 +6,7 @@ from unittest.mock import Mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import io
+import os
 
 from fmn_filters import threat_intel as ti
 from fmn_filters import notify_threat_netmap as notify
@@ -95,6 +96,31 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(ti.FEED_BY_NAME["threatfox"].fmt,"threatfox")
         self.assertEqual(ti.FEED_BY_NAME["urlhaus"].fmt,"urlhaus")
         self.assertEqual(ti.FEED_BY_NAME["botnet_cl"].category,"bot")
+
+
+class StandaloneCliTests(unittest.TestCase):
+    def test_load_db_env_uses_file_if_shell_has_no_db_variables(self):
+        with TemporaryDirectory() as d:
+            path = Path(d, "pipeline.env")
+            path.write_text("ORBYMON_DB_HOST='127.0.0.1'\n"
+                            "ORBYMON_DB_NAME='orbymon'\n"
+                            "ORBYMON_DB_USER='test_user'\n"
+                            "ORBYMON_DB_PASSWORD='test_password'\n")
+            blank = {}
+            notify.load_db_env(path, blank)
+            self.assertEqual(blank["ORBYMON_DB_HOST"], "127.0.0.1")
+            self.assertEqual(blank["ORBYMON_DB_PASSWORD"], "test_password")
+
+    def test_existing_db_settings_have_precedence(self):
+        # Mesmo com arquivo diferente, as credenciais ja carregadas vencem.
+        supplied = dict(ORBYMON_DB_HOST="localhost", ORBYMON_DB_NAME="orbymon",
+                        ORBYMON_DB_USER="u", ORBYMON_DB_PASSWORD="existing")
+        notify.load_db_env("/missing/path.env", supplied)
+        self.assertEqual(supplied["ORBYMON_DB_PASSWORD"], "existing")
+
+    def test_missing_db_file_explains_missing_variables_without_secrets(self):
+        with self.assertRaisesRegex(ValueError, "ORBYMON_DB_HOST"):
+            notify.load_db_env("/missing/path.env", {})
 
 
 class FakeCursor:

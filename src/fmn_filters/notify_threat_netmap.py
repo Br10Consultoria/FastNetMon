@@ -8,6 +8,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 import argparse
 import html
+import os
 
 from .admin.config_store import read_env
 from .notify_scans import digest
@@ -109,10 +110,35 @@ def process(db, settings, now=None, dry_run=False, factory=Telegram):
     return sent
 
 
+DB_ENV_KEYS = ("ORBYMON_DB_HOST", "ORBYMON_DB_NAME", "ORBYMON_DB_USER",
+               "ORBYMON_DB_PASSWORD", "ORBYMON_DB_PORT",
+               "ORBYMON_DB_CONNECT_TIMEOUT", "ORBYMON_DB_READ_TIMEOUT",
+               "ORBYMON_DB_WRITE_TIMEOUT")
+
+
+def load_db_env(path, env=None):
+    """CLI avulsa: carrega as credenciais ausentes sem executar pipeline.env.
+
+    Systemd ja fornece as variaveis; jamais sobrescrever sua configuracao.
+    """
+    env = os.environ if env is None else env
+    required = DB_ENV_KEYS[:4]
+    if all(env.get(key) for key in required):
+        return
+    source = read_env(Path(path))
+    for key in DB_ENV_KEYS:
+        if not env.get(key) and source.get(key):
+            env[key] = source[key]
+    missing = [key for key in required if not env.get(key)]
+    if missing:
+        raise ValueError("Variáveis ausentes de pipeline.env: " + ", ".join(missing))
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Avisos passivos C2/NETMAP com deduplicação")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--env-file", default="/etc/orbymon/telegram.env")
+    p.add_argument("--db-env-file", default="/etc/orbymon/pipeline.env")
     a = p.parse_args(argv)
     try:
         env = read_env(Path(a.env_file))
@@ -120,6 +146,8 @@ def main(argv=None):
             print("Telegram C2 NETMAP desativado: habilite no painel Telegram", flush=True)
             return 0
         settings = Settings.from_env(env)
+        # Uma execucao manual nao herda EnvironmentFile do systemd.
+        load_db_env(a.db_env_file)
         from .mysql_sink import connection_from_env
         db = connection_from_env(read_timeout=15, write_timeout=15)
         try:
