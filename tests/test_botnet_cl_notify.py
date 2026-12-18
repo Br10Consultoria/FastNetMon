@@ -1,0 +1,125 @@
+"""Regression tests: botnet.cl JSON, source freshness and Telegram C2 opt-in."""
+import json
+import unittest
+from datetime import datetime, timedelta
+from unittest.mock import Mock
+
+from fmn_filters import threat_intel as ti
+from fmn_filters import notify_threat_netmap as notify
+from fmn_filters.notify_telegram import Settings
+
+SAMPLE = [
+    {"ip": "45.9.9.9", "families": ["mirai", "hajime"],
+     "first_seen": "2026-12-18T11:00:00Z", "last_seen": "2026-12-18T12:00:00Z"},
+    {"ip": "10.0.0.1", "families": ["ignored"]},
+    {"ip": "45.9.9.9", "families": ["duplicate"]},
+    {"ip": "192.0.2.2", "families": ["reserved"]},
+    {"ip": "8.8.8.8", "families": ["sample"]},
+]
+NOW = datetime(2026, 12, 18, 13, 40)
+ROW = ("100.80.0.239", "201.130.30.239", 2395, "45.9.9.9", 443,
+       "tcp", "botnet.cl (C2 ativos e famílias)", "mirai", NOW-timedelta(minutes=4))
+
+
+class FeedTests(unittest.TestCase):
+    def test_botnet_cl_accepts_list_and_enriches_family(self):
+        entries = ti.parse_botnet_cl(json.dumps(SAMPLE))
+        self.assertEqual(len(entries), 2)
+        self.assertEqual((str(entries[0][0]),entries[0][1],entries[0][2]),
+                         ("45.9.9.9/32", 0, "hajime, mirai"))
+        idx = ti.Index()
+        idx.add(ti.FEED_BY_NAME["botnet_cl"], entries)
+        idx.build()
+        self.assertEqual(ti.classify(idx.lookup("45.9.9.9"))[0], "bot")
+        self.assertIn("hajime", ti.classify(idx.lookup("45.9.9.9"))[3])
+    def test_botnet_cl_rejects_wrong_schema_and_empty(self):
+        for obj in ({"unexpected": []}, [], {"items": []}, "text"):
+            with self.subTest(obj=obj):
+                with self.assertRaises(ValueError):
+                    ti.parse_botnet_cl(json.dumps(obj))
+    def test_botnet_cl_accepts_wrappers_and_escapes_untrusted_names(self):
+        data = {"items": [{"ip": "8.8.8.8", "families": ["<mirai>&'"]}]}
+        parsed = ti.parse_botnet_cl(json.dumps(data))
+        self.assertEqual(parsed[0][2], "mirai")
+    def test_other_feeds_still_registered(self):
+        self.assertEqual(ti.FEED_BY_NAME["threatfox"].fmt,"threatfox")
+        self.assertEqual(ti.FEED_BY_NAME["urlhaus"].fmt,"urlhaus")
+        self.assertEqual(ti.FEED_BY_NAME["botnet_cl"].category,"bot")
+
+
+class FakeCursor:
+    def __init__(self, state, rows):
+        self.state, self.rows = state, rows
+        self.sql = ""
+        self.params = None
+    def __enter__(self): return self
+    def __exit__(self, *args): return False
+    def execute(self, sql, params=None):
+        self.sql = sql
+        self.params = params
+        if sql.startswith("INSERT INTO orby_threat_c2_notify_state"):
+            self.state[(params[0],params[1])] = (params[2],params[3])
+    def fetchone(self):
+        if "GET_LOCK" in self.sql: return (1,)
+        if "RELEASE_LOCK" in self.sql: return (1,)
+        if "SELECT last_bucket" in self.sql:
+            return self.state.get(tuple(self.params))
+        return None
+    def fetchall(self): return self.rows
+
+
+class FakeDB:
+    def __init__(self, rows):
+        self.rows, self.state, self.commits = rows, {}, 0
+    def cursor(self): return FakeCursor(self.state, self.rows)
+    def commit(self): self.commits += 1
+
+
+class NotifyTests(unittest.TestCase):
+    def setUp(self):
+        self.db = FakeDB([ROW])
+        self.settings = Settings("123:token",["-1001"],tz="America/Bahia")
+        self.sent = []
+        sent = self.sent
+        class Bot:
+            def __init__(self, token, chats):
+                assert chats == ["-1001"]
+            def send(self, text):
+                sent.append(text)
+        self.bot=Bot
+    def test_send_once_and_not_repeated(self):
+        self.assertEqual(notify.process(self.db,self.settings,NOW,
+                                       factory=self.bot),1)
+        self.assertEqual(notify.process(self.db,self.settings,NOW,
+                                       factory=self.bot),0)
+        self.assertEqual(len(self.sent),1)
+        self.assertIn("100.80.0.239",self.sent[0])
+        self.assertIn("2395",self.sent[0])
+        self.assertIn("mirai",self.sent[0])
+        self.assertIn("não prova infecção",self.sent[0])
+    def test_no_alert_for_only_reputation(self):
+        # SQL always includes category='bot'; production DB enforces the filter.
+        cur=self.db.cursor()
+        notify.candidates(cur,NOW)
+        self.assertIn("category='bot'",cur.sql)
+    def test_dry_run_does_not_write_or_send(self):
+        self.assertEqual(notify.process(self.db,self.settings,NOW,True,
+                                       factory=self.bot),1)
+        self.assertEqual(len(self.sent),0)
+        self.assertEqual(len(self.db.state),0)
+    def test_failures_not_marked_sent(self):
+        class Down:
+            def __init__(self, *a): pass
+            def send(self, text): raise OSError("offline")
+        with self.assertRaises(RuntimeError):
+            notify.process(self.db,self.settings,NOW,factory=Down)
+        self.assertEqual(self.db.state,{})
+    def test_html_escape_in_telegram(self):
+        row=list(ROW); row[7]="<script>&"
+        msg=notify.message(self.settings,tuple(row))
+        self.assertNotIn("<script>",msg)
+        self.assertIn("&lt;script&gt;&amp;",msg)
+
+
+if __name__ == "__main__":
+    unittest.main()

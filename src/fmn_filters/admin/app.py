@@ -399,7 +399,8 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                 values.update(ORBYMON_NOTIFY_SCAN_TCP="1" if f.get("scan_tcp")=="1" else "0",
                               ORBYMON_NOTIFY_SCAN_UDP="1" if f.get("scan_udp")=="1" else "0",
                               ORBYMON_NOTIFY_SCAN_AUDIT="1" if f.get("scan_audit")=="1" else "0",
-                              ORBYMON_NOTIFY_SCAN_REMINDER_MIN=str(scan_reminder))
+                              ORBYMON_NOTIFY_SCAN_REMINDER_MIN=str(scan_reminder),
+                              ORBYMON_NOTIFY_C2_NETMAP="1" if f.get("c2_netmap")=="1" else "0")
                 config.save_telegram({**current,**values})
                 shown = dict(values, TELEGRAM_BOT_TOKEN="(alterado)" if f.get("token", "").strip() else "(mantido)")
                 return shown

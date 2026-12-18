@@ -119,6 +119,12 @@ cai na amostra, então os clientes infectados vão aparecendo ao longo dos dias.
   </div>
   <label>Atualizar as listas a cada (horas) <input name="refresh_h" type="number" min="1" max="168" value="{{ every }}"></label>
   <label class="check"><input type="checkbox" name="events_rep" value="1" {{ 'checked' if events_rep }}> Avisar também (Ataques e Telegram) quando o IP for só de má reputação <small class="muted">— gera mais avisos; C2/botnet sempre avisa</small></label>
+  <h2>botnet.cl — C2 por família</h2>
+  <p class="muted">Feed público de controladores C2 observados (<a href="https://botnet.cl/c2" target="_blank" rel="noopener noreferrer">botnet.cl</a>).
+  Não precisa de chave, é verificado a cada 15 minutos e sua família aparece como indicador.
+  Somente a comunicação amostrada e correlacionada ao NETMAP habilita o alerta Telegram,
+  se a opção estiver ligada na página <a href="{{ url_for('telegram') }}">Telegram</a>.
+  A associação passiva não prova infecção.</p>
   <h2>ThreatFox (abuse.ch)</h2>
   <p class="muted">A maior lista de C2 ativa (Mirai, Cobalt Strike, AsyncRAT...). Precisa de uma Auth-Key gratuita: crie em
   <a href="https://auth.abuse.ch/" rel="noopener noreferrer" target="_blank">auth.abuse.ch</a>. Sem a chave, essa lista fica de fora.</p>

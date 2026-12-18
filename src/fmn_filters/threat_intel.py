@@ -35,6 +35,7 @@ import urllib.request
 FIREHOL = "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/"
 THREATFOX_API = "https://threatfox-api.abuse.ch/api/v1/"
 URLHAUS_API = "https://urlhaus-api.abuse.ch/v1/urls/recent/"
+BOTNET_CL_API = "https://botnet.cl/api/v2/c2"
 MAX_DOWNLOAD = 64 * 1024 * 1024
 STATE_DIR = "/var/lib/orbymon/threat"
 MAX_WINDOW = timedelta(hours=6)
@@ -54,6 +55,7 @@ class Feed:
 
 FEEDS = (
     Feed("feodo", "Feodo Tracker (abuse.ch)", "bot", "https://feodotracker.abuse.ch/downloads/ipblocklist.txt"),
+    Feed("botnet_cl", "botnet.cl (C2 ativos e famílias)", "bot", BOTNET_CL_API, "botnet_cl"),
     Feed("threatfox", "ThreatFox (abuse.ch)", "bot", THREATFOX_API, "threatfox"),
     Feed("c2intel", "C2IntelFeeds (Cobalt Strike e outros, 30 dias)", "bot",
          "https://raw.githubusercontent.com/drb-ra/C2IntelFeeds/master/feeds/IPC2s-30day.csv", "c2intel"),
@@ -125,6 +127,48 @@ def parse_threatfox(text):
     return out
 
 
+def parse_botnet_cl(text):
+    """C2 IPv4 exatos do JSON do botnet.cl; familias servem como contexto.
+
+    Falha de formato nunca substitui a ultima copia valida. Não importa alvos
+    de ataques nem agrega blocos: somente controladores com IP literal global.
+    """
+    import re
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        raise ValueError("botnet.cl: JSON invalido") from None
+    if isinstance(data, dict):
+        data = next((data[k] for k in ("items", "data", "controllers", "c2", "results")
+                     if isinstance(data.get(k), list)), None)
+    if not isinstance(data, list) or len(data) > 100000:
+        raise ValueError("botnet.cl: formato ou quantidade invalida")
+    out = []
+    seen = set()
+    for row in data:
+        if not isinstance(row, dict):
+            continue
+        try:
+            a = ip_address(str(row.get("ip") or ""))
+        except ValueError:
+            continue
+        if a.version != 4 or not a.is_global:
+            continue
+        families = row.get("families") or []
+        if not isinstance(families, list):
+            families = []
+        names = sorted(set(re.sub(r"[^A-Za-z0-9._ -]", "", f)[:40].strip()
+                           for f in families if isinstance(f, str) and f.strip()))
+        name = ", ".join(n for n in names if n)[:60] or "C2 - familia desconhecida"
+        if str(a) in seen:
+            continue
+        seen.add(str(a))
+        out.append((ip_network(str(a)), 0, name))
+    if not out:
+        raise ValueError("botnet.cl: sem controladores validos (cache anterior preservado)")
+    return out
+
+
 def parse_urlhaus(text):
     """Somente host IPv4/IPv6 literal de URL ativa. Nunca resolver dominios
     via DNS: um site compartilhado/CDN nao comprova que o IP inteiro e malicioso.
@@ -183,12 +227,14 @@ def fetch(feed, settings, opener=urllib.request.urlopen, timeout=60):
             raise ValueError("ThreatFox: status nao aceito")
     if feed.fmt == "urlhaus":
         parse_urlhaus(text)  # valida formato antes de substituir cache
+    if feed.fmt == "botnet_cl":
+        parse_botnet_cl(text)  # exige estrutura válida, evita cache vazio
     return text
 
 
 def parse(feed, text):
     return {"threatfox": parse_threatfox, "c2intel": parse_c2intel,
-            "urlhaus": parse_urlhaus}.get(feed.fmt, parse_plain)(text)
+            "urlhaus": parse_urlhaus, "botnet_cl": parse_botnet_cl}.get(feed.fmt, parse_plain)(text)
 
 
 def refresh(state_dir, settings, db=None, opener=urllib.request.urlopen, now=None, force=False, log=print):
@@ -201,8 +247,11 @@ def refresh(state_dir, settings, db=None, opener=urllib.request.urlopen, now=Non
         if feed.name in settings.get("disabled", ()):
             continue
         path = state_dir / (feed.name + ".txt")
+        # botnet.cl publica atualizacoes a cada 5 min; 15 min é suficiente
+        # para nosso timer de 10 min, sem sobrecarregar o provedor.
+        ttl = timedelta(minutes=15) if feed.name == "botnet_cl" else every
         if not force and path.exists() and \
-                datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).replace(tzinfo=None) > now - every:
+                datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).replace(tzinfo=None) > now - ttl:
             continue
         try:
             text = fetch(feed, settings, opener)
@@ -596,6 +645,20 @@ def main(argv=None):
                 except Exception as exc:
                     db.rollback()
                     print("AVISO NETMAP C2 indisponivel: %s" % type(exc).__name__,
+                          file=sys.stderr, flush=True)
+            # Avisos por Telegram somente opt-in, baseados em evidências
+            # NETMAP realmente armazenadas. Sem alerta a partir de mera reputação.
+            if not args.dry_run:
+                try:
+                    t_env = read_env(Path("/etc/orbymon/telegram.env"))
+                    if t_env.get("ORBYMON_NOTIFY_C2_NETMAP") == "1":
+                        from .notify_telegram import Settings
+                        from .notify_threat_netmap import process as notify_c2
+                        sent = notify_c2(db, Settings.from_env(t_env))
+                        print("C2 NETMAP Telegram: enviados=%d" % sent, flush=True)
+                except Exception as exc:
+                    db.rollback()
+                    print("AVISO C2 NETMAP Telegram: %s" % type(exc).__name__,
                           file=sys.stderr, flush=True)
             incoming = scan_inbound(flows, idx, start, end, None if args.dry_run else db)
             if not args.dry_run:

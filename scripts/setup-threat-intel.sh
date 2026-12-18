@@ -23,6 +23,8 @@ for host in $(mariadb -NBe "SELECT Host FROM mysql.user WHERE User='$DB_USER'");
   done
   mariadb -e "GRANT SELECT, INSERT ON orbymon.orby_attack_events TO '$DB_USER'@'$host'"
   mariadb -e "GRANT SELECT, INSERT, DELETE ON orbymon_private.orby_threat_netmap_evidence TO '$DB_USER'@'$host'"
+  mariadb -e "GRANT SELECT, INSERT, UPDATE ON orbymon.orby_threat_c2_notify_state TO '$DB_USER'@'$host'"
+  mariadb -e "GRANT SELECT ON orbymon.orby_threat_netmap_view TO '$DB_USER'@'$host'"
   if mariadb -NBe "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='orbymon_private' AND table_name='orby_netmap_versions'" | grep -qx 1; then
     mariadb -e "GRANT SELECT ON orbymon_private.orby_netmap_versions TO '$DB_USER'@'$host'"
   fi

@@ -17,6 +17,7 @@
   </div>
   <h2>Investigação passiva — avisos adicionais</h2>
   <p class="muted">Opt-in. Enviados aos mesmos chats do bot, somente se habilitados. Dados amostrados e suspeitas, nunca confirmação de abuso.</p>
+  <label><input type="checkbox" name="c2_netmap" value="1" {{'checked' if t.get('ORBYMON_NOTIFY_C2_NETMAP')=='1'}}> Contatos C2/botnets com IP privado candidato (Huawei + NETMAP) — até 5 alertas por ciclo, intervalo de 60 minutos por cliente/destino/família. Sem bloqueio.</label>
   <label><input type="checkbox" name="scan_tcp" value="1" {{'checked' if t.get('ORBYMON_NOTIFY_SCAN_TCP')=='1'}}> Possíveis scans TCP</label>
   <label><input type="checkbox" name="scan_udp" value="1" {{'checked' if t.get('ORBYMON_NOTIFY_SCAN_UDP')=='1'}}> Possíveis scans UDP</label>
   <label><input type="checkbox" name="scan_audit" value="1" {{'checked' if t.get('ORBYMON_NOTIFY_SCAN_AUDIT')=='1'}}> SMTP TCP/25 e auditoria de firewall</label>

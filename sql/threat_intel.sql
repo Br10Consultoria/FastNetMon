@@ -57,6 +57,16 @@ CREATE TABLE IF NOT EXISTS orby_threat_inbound (
  INDEX ix_threat_inbound_target (target_ip)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Deduplicacao por destinatario e evento C2 privado; tokens/chats nunca persistidos.
+CREATE TABLE IF NOT EXISTS orby_threat_c2_notify_state (
+ recipient_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ case_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ last_bucket DATETIME(6) NOT NULL,
+ sent_at DATETIME(6) NOT NULL,
+ PRIMARY KEY(recipient_hash, case_hash),
+ INDEX ix_c2_notify_sent(sent_at)
+) ENGINE=InnoDB;
+
 -- Evidencia privada e restrita: apenas tuplas C2/reputacao observadas no Huawei
 -- e correlacionadas com NETMAP gerenciado vigente. Nenhuma porta privada inferida.
 CREATE DATABASE IF NOT EXISTS orbymon_private CHARACTER SET utf8mb4;
