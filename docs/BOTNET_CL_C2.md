@@ -66,3 +66,27 @@ As Auth-Keys do ThreatFox e URLhaus são independentes e não são alteradas.
 Inspecione a origem `botnet_cl` e confira o dashboard antes de interpretar alertas. O NetStream é
 amostrado; um contato não observado não aparece. IP privado NETMAP é candidato, não vínculo de contrato.
 Verifique no BNG/histórico PPPoE e confirme indicadores por outras fontes antes de qualquer intervenção.
+
+## Diagnóstico: NETMAP C2 indisponível
+
+O correlacionador adicional de C2/NETMAP depende da configuração local
+`/etc/orbymon/cgnat-outbound.json` com as faces Huawei pós-NAT corretas.
+Instalações que não possuem esse módulo agora reportam
+`NETMAP C2: {... 'skipped': 'cgnat_outbound_not_configured'}`
+em vez de um aviso genérico de `FileNotFoundError`. Isso **não ativa a
+correlação**: apenas informa que ela não foi configurada.
+
+Verificação somente leitura:
+
+```bash
+ls -ld /etc/orbymon/cgnat-outbound.json /var/lib/orbymon/flows/huawei
+sudo -u orbymon test -r /etc/orbymon/cgnat-outbound.json && echo "config legível" || echo "config ausente ou ilegível"
+sudo -u orbymon bash -c 'cd /opt/orbymon && PYTHONPATH=src .venv/bin/python -c "from fmn_filters.cgnat_outbound import load; c=load(); print([(f[\"index\"],f[\"role\"]) for f in c[\"interfaces\"]])"'
+```
+
+Em caso de configuração ausente, não definir ifIndex nem inventar mapeamento:
+revisar interfaces Huawei, face pós-NAT, NETMAP efetivo e permissões antes
+de habilitar, conforme `scripts/setup-cgnat-outbound.sh`. Configuração
+inválida, permissões negadas e erros de acesso ao banco continuam falhando
+explicitamente, sem ser tratados como componente opcional.
+

@@ -102,7 +102,12 @@ def run(db, idx, begin, end, *, config_path=cg.CONFIG,
         return dict(stored=0, files=0, missing=0, skipped="empty_window")
     if end - begin > timedelta(minutes=40):
         begin = end - timedelta(minutes=40)
-    cfg = cg.load(config_path)
+    try:
+        cfg = cg.load(config_path)
+    except FileNotFoundError:
+        # Instalacoes sem CGNAT/NETMAP sao suportadas. Nao confundir modulo
+        # opcional ausente com falha de coleta C2; outros erros propagam.
+        return dict(stored=0, files=0, missing=0, skipped="cgnat_outbound_not_configured")
     faces = [f for f in cfg["interfaces"] if f["role"] == "post_nat"]
     if not faces:
         return dict(stored=0, files=0, missing=0, skipped="no_post_nat_face")
