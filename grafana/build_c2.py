@@ -26,7 +26,7 @@ NETMAP_COLS = ("private_ip AS 'IP privado (candidato)',public_ip AS 'IP público
                "sources AS 'Listas',NULLIF(malware,'') AS 'Malware',"
                "bytes_est AS 'Volume (estim.)',if_index AS 'ifIndex',"
                "first_seen AS 'Primeiro contato (UTC)',last_seen AS 'Último contato (UTC)',"
-               "mapping_effective_utc AS 'NETMAP desde (UTC)')")
+               "mapping_effective_utc AS 'NETMAP desde (UTC)'")
 COLS = ("NULLIF(cpe_ip,public_ip) AS 'Assinante (se identificado)',public_ip AS 'IP público',NULLIF(pool,'') AS 'Pool',remote_ip AS 'IP listado',"
         "UPPER(CONVERT(protocol USING utf8mb4)) AS 'Protocolo',NULLIF(remote_port,0) AS 'Porta observada',NULLIF(listed_port,0) AS 'Porta do indicador',"
         "sources AS 'Listas',NULLIF(malware,'') AS 'Malware',flows AS 'Fluxos',bytes AS 'Volume (estim.)',"
