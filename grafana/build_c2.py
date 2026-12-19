@@ -27,8 +27,8 @@ NETMAP_COLS = ("private_ip AS 'IP privado (candidato)',public_ip AS 'IP público
                "bytes_est AS 'Volume (estim.)',if_index AS 'ifIndex',"
                "first_seen AS 'Primeiro contato (UTC)',last_seen AS 'Último contato (UTC)',"
                "mapping_effective_utc AS 'NETMAP desde (UTC)')")
-COLS = ("cpe_ip AS 'Cliente',NULLIF(public_ip,cpe_ip) AS 'IP público',NULLIF(pool,'') AS 'Pool',remote_ip AS 'IP listado',"
-        "CONCAT(UPPER(CONVERT(protocol USING utf8mb4)),'/',IF(remote_port>0,remote_port,IF(listed_port>0,listed_port,'—'))) AS 'Porta',"
+COLS = ("NULLIF(cpe_ip,public_ip) AS 'Assinante (se identificado)',public_ip AS 'IP público',NULLIF(pool,'') AS 'Pool',remote_ip AS 'IP listado',"
+        "UPPER(CONVERT(protocol USING utf8mb4)) AS 'Protocolo',NULLIF(remote_port,0) AS 'Porta observada',NULLIF(listed_port,0) AS 'Porta do indicador',"
         "sources AS 'Listas',NULLIF(malware,'') AS 'Malware',flows AS 'Fluxos',bytes AS 'Volume (estim.)',"
         "first_seen AS 'Primeiro contato (UTC)',last_seen AS 'Último contato (UTC)'")
 
@@ -52,8 +52,8 @@ def build():
     bot = bytes_col(table(5, "Clientes falando com C2/botnet",
                           "SELECT " + COLS + " FROM orby_threat_hits WHERE category='bot' AND " + WHERE +
                           " ORDER BY last_seen DESC LIMIT 500", 5, 10,
-                          "Servidor de comando de malware: o equipamento do cliente (roteador, câmera, PC) provavelmente "
-                          "está infectado. Também vira alerta em Ataques e no Telegram (uma vez por dia por par)."))
+                          "Contato amostrado com IP listado como C2. A lista é um indicador, não uma prova de infecção. "
+                          "A identificação do assinante depende da correlação NAT. Alertas no Telegram por par/dia."))
     rep = bytes_col(table(6, "Clientes falando com IP de má reputação",
                           "SELECT " + COLS + " FROM orby_threat_hits WHERE category='reputacao' AND " + WHERE +
                           " ORDER BY bytes DESC LIMIT 500", 15, 10,
@@ -67,7 +67,7 @@ def build():
     p = [
         at(stat(1, "Clientes falando com C2/botnet", "SELECT COUNT(DISTINCT cpe_ip) AS value FROM orby_threat_hits "
                 "WHERE category='bot' AND " + WHERE, 0, 6, "none", red,
-                "Clientes (assinante do CGNAT ou IP dedicado) que enviaram tráfego para um IP de comando de botnet."),
+                "Origens locais com tráfego amostrado para IP listado como C2. Sem comprovação automática de infecção."),
            0, 0, 6),
         at(stat(2, "IPs de C2 contactados", "SELECT COUNT(DISTINCT remote_ip) AS value FROM orby_threat_hits WHERE "
                 "category='bot' AND " + WHERE, 6, 6, "none", red), 0, 6, 6),
