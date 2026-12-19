@@ -20,6 +20,7 @@ class DashboardImportTests(unittest.TestCase):
                                       "orbyflow-mikrotik-ip-analytics.json",
                                       "orbyflow-huawei-live.json", "orbyflow-reputacao.json", "orbyflow-overview.json",
                                       "orbyflow-cgnat-portas.json",       # gerado por grafana/build_cgnat_ports.py
+                                      "orbyflow-cgnat-portas-observadas.json",  # observabilidade privada CGNAT
                                       "orbyflow-cgnat-assinantes.json",  # gerado por grafana/build_cgnat_subscribers.py
                                       "orbyflow-ataques-originados.json",  # separado da reputacao pelo import_v2
                                       "orbyflow-alarmes.json",   # gerado por grafana/build_alarms.py
@@ -46,7 +47,8 @@ class DashboardImportTests(unittest.TestCase):
             for p in d["panels"]:
                 for t in p.get("targets", []):
                     self.assertEqual(t["datasource"], {"type": "mysql", "uid": "orbyflow-mysql"})
-        self.assertEqual(len(uids), 15)
+        self.assertEqual(len(uids), 16)
+        self.assertEqual(len(uids), len(list(DASH.glob("*.json"))), "UID Grafana duplicado")
 
     def test_cgnat_ports_dashboard_is_generated(self):
         sys.path.insert(0, str(ROOT / "grafana"))
@@ -59,6 +61,17 @@ class DashboardImportTests(unittest.TestCase):
         import build_c2 as c2
         self.assertEqual(json.loads((DASH / "orbyflow-c2-botnets.json").read_text()), c2.build(),
                          "rode python3 grafana/build_c2.py")
+        c2_panel = json.loads((DASH / "orbyflow-c2-botnets.json").read_text())
+        netmap_sql = next(p for p in c2_panel["panels"] if p["id"] == 11)["targets"][0]["rawSql"]
+        self.assertIn("mapping_effective_utc AS 'NETMAP desde (UTC)' FROM", netmap_sql)
+        self.assertNotIn("mapping_effective_utc AS 'NETMAP desde (UTC)') FROM", netmap_sql)
+        for pid in (5, 6):
+            sql = next(p for p in c2_panel["panels"] if p["id"] == pid)["targets"][0]["rawSql"]
+            self.assertIn("AS 'Porta observada'", sql)
+            self.assertIn("AS 'Porta do indicador'", sql)
+            self.assertNotIn("IF(remote_port>0,remote_port,IF(listed_port>0", sql)
+            self.assertIn("NULLIF(cpe_ip,public_ip)", sql)
+
         import build_attack_analysis as aa
         self.assertEqual(json.loads((DASH / "orbyflow-analise-ataques.json").read_text()), aa.build(),
                          "rode python3 grafana/build_attack_analysis.py")

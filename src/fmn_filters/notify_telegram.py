@@ -130,6 +130,25 @@ def fmt_duration(delta):
     return "%d min" % minutes if minutes < 60 else "%dh%02d" % (minutes // 60, minutes % 60)
 
 
+def fmt_estimated_bytes(value):
+    """Volume estimado NetStream: nao corresponde a taxa instantanea (bps)."""
+    try:
+        amount = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not (0 <= amount < float("inf")):
+        return None
+    for size, unit in ((1024 ** 3, "GiB"), (1024 ** 2, "MiB"), (1024, "KiB")):
+        if amount >= size:
+            return ("%.1f %s" % (amount / size, unit)).replace(".", ",")
+    return "%d B" % amount
+
+
+def is_c2_incident(inc):
+    """Compatibilidade sem migracao: produtor C2 usa prefixo fixo na regra."""
+    return str(inc.get("rule_name", "")).startswith("C2/botnet:")
+
+
 def entity_of(ev):
     return ev["subscriber_ip"] or ev["local_ip"]
 
@@ -172,7 +191,7 @@ class Formatter:
         lines = []
         if ev["scope"] in ("cgnat_pool", "cgnat_subscriber"):
             lines.append("IP público: <code>%s</code>%s" % (e(ev["local_ip"]), " (%s)" % e(ev["pool"]) if ev["pool"] else ""))
-            if ev["subscriber_ip"]:
+            if ev["subscriber_ip"] and (ev.get("detection") != "c2" or ev["subscriber_ip"] != ev["local_ip"]):
                 lines.append("Assinante: <code>%s</code>" % e(ev["subscriber_ip"]))
             elif ev["scope"] == "cgnat_pool":
                 lines.append("Assinante: vários ou não identificado (pool compartilhado)")
@@ -210,19 +229,37 @@ class Formatter:
         elif ev["detection"] == "c2":
             try:
                 details = json.loads(ev["details"] or "{}")
+                if not isinstance(details, dict):
+                    details = {}
             except (TypeError, ValueError):
                 details = {}
-            body = [self.header("🦠", "Cliente falando com C2/botnet") + " · " + sev,
+            body = [self.header("🦠", "Contato suspeito com destino listado como C2/botnet") + " · " + sev,
                     "<b>%s</b>" % e(ev["rule_name"])]
             body += self.who(ev)
-            port = ev["remote_port"] or details.get("porta_listada") or 0
-            body.append("IP de comando: <code>%s</code>%s · %s" % (
-                e(str(details.get("remote_ip", "?"))), (" porta %s" % port) if port else "",
-                (ev["protocol"] or "-").upper()))
+            if ev["scope"] in ("cgnat_pool", "cgnat_subscriber") and (
+                    not ev["subscriber_ip"] or ev["subscriber_ip"] == ev["local_ip"]):
+                body.append("Assinante CGNAT: não identificado nesta observação")
+            remote = str(details.get("remote_ip") or "?")
+            proto = (ev.get("protocol") or "-").upper()
+            port = int(ev.get("remote_port") or 0)
+            body.append("Destino listado: <code>%s</code> · %s%s" % (
+                e(remote), e(proto), (" · porta observada %d" % port) if port else
+                " · porta observada não disponível"))
+            listed_port = details.get("porta_listada")
+            if listed_port:
+                body.append("Porta do indicador: %s (não confirmada no fluxo)" % e(str(listed_port)))
             if details.get("listas"):
-                body.append("Listas: %s" % e(str(details["listas"])))
-            body.append("Equipamento do cliente provavelmente infectado (roteador, câmera, PC). "
-                        "Detalhes: painel → C2 e botnets.")
+                body.append("Fonte: %s" % e(str(details["listas"])))
+            evidence = []
+            if details.get("fluxos") is not None:
+                evidence.append("%s registro(s) de fluxo amostrado(s)" % e(str(details["fluxos"])))
+            size = fmt_estimated_bytes(details.get("bytes"))
+            if size is not None:
+                evidence.append("%s estimados" % size)
+            if evidence:
+                body.append("Evidência NetStream: " + " · ".join(evidence))
+            body.append("Correspondência com lista de ameaças: suspeita para investigação, "
+                        "não comprova infecção nem ataque.")
         else:
             inbound = ev["direction"] == "in"
             body = [self.header("🚨" if inbound else "📤", "Ataque recebido" if inbound else "Ataque originado")
@@ -263,6 +300,18 @@ class Formatter:
         return "\n".join(body) + self.link(entity_of(ev), ev["event_time"])
 
     def reminder(self, inc, now):
+        if is_c2_incident(inc):
+            return "\n".join([
+                self.header("🦠", "Nova observação de contato suspeito C2/botnet"),
+                "<b>%s</b>" % html.escape(inc["rule_name"]),
+                "IP público/local: <code>%s</code>%s" % (
+                    html.escape(inc["local_ip"]),
+                    " · assinante <code>%s</code>" % html.escape(inc["subscriber_ip"])
+                    if inc["subscriber_ip"] and inc["subscriber_ip"] != inc["local_ip"] else ""),
+                "Observações agrupadas: %d" % inc["events"],
+                "Última observação: %s" % self.local(inc["last_seen"]),
+                "Indicador de ameaça, não comprova infecção.",
+            ]) + self.link(inc["subscriber_ip"] or inc["local_ip"], inc["last_seen"])
         return "\n".join([
             self.header("⏳", "Ataque ainda em andamento") + " · há " + fmt_duration(now - inc["first_seen"]),
             "<b>%s</b>" % html.escape(inc["rule_name"]),
@@ -273,6 +322,19 @@ class Formatter:
         ]) + self.link(inc["subscriber_ip"] or inc["local_ip"], inc["last_seen"])
 
     def closed(self, inc):
+        if is_c2_incident(inc):
+            return "\n".join([
+                self.header("✅", "Observação C2 sem novas detecções"),
+                "<b>%s</b>" % html.escape(inc["rule_name"]),
+                "IP público/local: <code>%s</code>%s" % (
+                    html.escape(inc["local_ip"]),
+                    " · assinante <code>%s</code>" % html.escape(inc["subscriber_ip"])
+                    if inc["subscriber_ip"] and inc["subscriber_ip"] != inc["local_ip"] else ""),
+                "Primeira observação: %s" % self.local(inc["first_seen"]),
+                "Última observação: %s" % self.local(inc["last_seen"]),
+                "Detecções agrupadas: %d" % inc["events"],
+                "Sem novas detecções não confirma que o dispositivo esteja seguro.",
+            ])
         return "\n".join([
             self.header("✅", "Ataque encerrado"),
             "<b>%s</b>" % html.escape(inc["rule_name"]),
