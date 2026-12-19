@@ -62,6 +62,9 @@ class DashboardImportTests(unittest.TestCase):
         self.assertEqual(json.loads((DASH / "orbyflow-c2-botnets.json").read_text()), c2.build(),
                          "rode python3 grafana/build_c2.py")
         c2_panel = json.loads((DASH / "orbyflow-c2-botnets.json").read_text())
+        netmap_sql = next(p for p in c2_panel["panels"] if p["id"] == 11)["targets"][0]["rawSql"]
+        self.assertIn("mapping_effective_utc AS 'NETMAP desde (UTC)' FROM", netmap_sql)
+        self.assertNotIn("mapping_effective_utc AS 'NETMAP desde (UTC)') FROM", netmap_sql)
         for pid in (5, 6):
             sql = next(p for p in c2_panel["panels"] if p["id"] == pid)["targets"][0]["rawSql"]
             self.assertIn("AS 'Porta observada'", sql)
