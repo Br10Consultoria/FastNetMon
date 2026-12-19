@@ -78,10 +78,12 @@ def build():
                 "ThreatFox sem Auth-Key aparece aqui."), 0, 18, 6),
         at(stat(9, "CGNAT: IPs privados com C2",
                 "SELECT COUNT(DISTINCT private_ip) AS value FROM orby_threat_netmap_view "
-                "WHERE category='bot' AND " + NETMAP_WHERE, 0, 12, "none", red), 5, 0, 12),
+                "WHERE category='bot' AND " + NETMAP_WHERE, 0, 12, "none", red,
+                "IPs privados candidatos NETMAP, não contagem de contratos."), 5, 0, 12),
         at(stat(10, "CGNAT: IPs privados com má reputação",
                 "SELECT COUNT(DISTINCT private_ip) AS value FROM orby_threat_netmap_view "
-                "WHERE category='reputacao' AND " + NETMAP_WHERE, 12, 12, "none", orange), 5, 12, 12),
+                "WHERE category='reputacao' AND " + NETMAP_WHERE, 12, 12, "none", orange,
+                "IPs privados candidatos NETMAP, não contagem de contratos."), 5, 12, 12),
         netmap,
         at(bot, 22, 0, 24, 10),
         at(rep, 32, 0, 24, 10),
