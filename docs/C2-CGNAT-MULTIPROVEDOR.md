@@ -115,3 +115,40 @@ confiança com estados `resolvido`, `sem_porta_origem`,
 `ambiguo`, sem atribuir IP privado nos demais casos. Validar a taxa de
 cobertura e os relógios antes de emitir alertas enriquecidos. **Não foi
 implementada nem habilitada por este modelo/exportador**.
+
+## Alerta operacional: conexões recusadas no receptor A10
+
+No `src/fmn_filters/a10_nat.py`, `conexoes_recusadas` aumenta **somente**
+quando uma conexão TCP chega com `peer` fora de `allowed_sources`.
+**Não** equivale a conexões recusadas pelo A10, nem confirma saturação
+de CPU/porta. Confirmar endereço remoto real antes de modificar a allowlist.
+
+Se `eventos_allocated` e `eventos_freed` deixam de crescer enquanto
+`conexoes_recusadas` dispara, a atribuição CGNAT fica degradada e
+**não deve ser apresentada como confirmada**. Diagnóstico de leitura:
+
+```bash
+systemctl show orbymon-a10-nat.service -p Result -p NRestarts -p MemoryCurrent -p MemoryMax
+ss -lntp | grep ':5514'
+ss -tn state established '( sport = :5514 )'
+sudo -u orbymon env PYTHONPATH=/opt/orbymon/src /opt/orbymon/.venv/bin/python - <<'PY'
+from fmn_filters.bidir_config import read_config
+cfg=read_config('/etc/orbymon/bidir.json')
+print('Origens A10 autorizadas:', cfg.get('a10_sources'))
+PY
+# Capture somente SYN, sem payload NAT; avaliar em host autorizado.
+timeout 12 tcpdump -nn -i any -c 20 'tcp dst port 5514 and (tcp[tcpflags] & tcp-syn != 0)'
+```
+
+Observar `NAT estado=...` em `journalctl -u orbymon-a10-nat.service`.
+**Não** autorizar automaticamente um IP desconhecido: validar que pertence
+ao A10 e que é o endereço correto de origem de logs. Não reiniciar
+receptor nem A10 como primeira tentativa, pois reconexões e lacunas
+podem prejudicar a trilha de auditoria.
+
+Exportar NetFlow/IPFIX simples do A10 pode dar visibilidade adicional,
+mas não substitui eventos PortAllocated/PortFreed. Templates IPFIX
+específicos de NAT44/port-mapping, se suportados e validados na versão
+ACOS instalada, podem ser uma segunda fonte de correlação mediante
+coletor dedicado e testes de integridade, jamais uma substituição
+automática de logs contínuos já existentes.
