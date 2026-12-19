@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "purpose": "template_only_not_loaded_by_runtime",
+  "provider": {
+    "id": "PREENCHER_LOCALMENTE",
+    "site": "PREENCHER_LOCALMENTE"
+  },
+  "flow": {
+    "vendor": "huawei",
+    "source": "huawei",
+    "direction_out": "confirmar_por_ifIndex_e_flowDirection",
+    "post_nat_interface": {
+      "ifindex": null,
+      "side": "confirmar_input_if_ou_output_if",
+      "flowDirection": null
+    }
+  },
+  "cgnat": {
+    "vendor": "a10",
+    "mode": "dynamic_lsn",
+    "port_batch": true,
+    "mapping_evidence": "PortAllocated_e_PortFreed",
+    "private_prefixes": [
+      "PREENCHER_LOCALMENTE"
+    ],
+    "public_pools": [
+      "PREENCHER_LOCALMENTE"
+    ],
+    "nat_lookup_socket": "configurado_em_bidir_json",
+    "syslog": {
+      "transport": "tcp",
+      "port": 5514,
+      "timestamp_source": "validar_A10_e_servidor_NTP"
+    }
+  },
+  "correlation": {
+    "mandatory_tuple": [
+      "public_ip",
+      "public_source_port",
+      "protocol",
+      "timestamp_utc"
+    ],
+    "must_have_nat_log_continuity": true,
+    "no_association_without_tuple": true,
+    "do_not_use_netmap_static_for_dynamic_a10": true
+  },
+  "rollout": {
+    "use_existing_receiver_and_flow_rollup_first": true,
+    "validate_coverage_before_new_C2_attribution": true,
+    "do_not_upload_real_nat_logs_or_credentials_to_git": true
+  }
+}
