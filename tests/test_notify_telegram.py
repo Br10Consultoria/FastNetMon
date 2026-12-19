@@ -4,7 +4,7 @@ import json
 import unittest
 import urllib.error
 
-from fmn_filters.notify_telegram import (Formatter, Settings, Telegram, fmt_duration, fmt_pps, fmt_rate,
+from fmn_filters.notify_telegram import (Formatter, Settings, Telegram, fmt_duration, fmt_pps, fmt_rate, fmt_estimated_bytes,
                                          incident_key)
 
 ENV = {"TELEGRAM_BOT_TOKEN": "123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij", "TELEGRAM_CHAT_IDS": "-1001, 42",
@@ -54,6 +54,64 @@ class FormatTests(unittest.TestCase):
                                                                                "active_ports": 3000})))
         self.assertIn("excesso de conexões", nat)
         self.assertIn("9000/min", nat)
+
+    def test_c2_open_reports_evidence_not_zero_rate(self):
+        c2 = event(detection="c2", direction="out", rule_name="C2/botnet: linkfog",
+                   scope="cgnat_pool", local_ip="45.238.171.92", subscriber_ip="100.64.67.38",
+                   protocol="tcp", pps=0, mbps=0, remote_port=0,
+                   details=json.dumps({"remote_ip": "128.14.146.188",
+                                       "listas": "botnet.cl", "fluxos": 1, "bytes": 167936.0,
+                                       "porta_listada": 443}))
+        message = self.fmt.opened(c2)
+        for part in ("Contato suspeito com destino listado", "45.238.171.92",
+                     "Assinante: <code>100.64.67.38</code>",
+                     "128.14.146.188", "Fonte: botnet.cl",
+                     "porta observada não disponível",
+                     "Porta do indicador: 443 (não confirmada no fluxo)",
+                     "1 registro(s) de fluxo amostrado(s)", "164,0 KiB estimados",
+                     "não comprova infecção nem ataque"):
+            self.assertIn(part, message)
+        for bad in ("0 b/s", "0 pps", "Ataque originado", "provavelmente infectado"):
+            self.assertNotIn(bad, message)
+
+    def test_c2_public_ip_is_not_claimed_as_subscriber(self):
+        c2 = event(detection="c2", direction="out", rule_name="C2/botnet: hotota",
+                   scope="cgnat_pool", local_ip="45.238.171.5",
+                   subscriber_ip="45.238.171.5", pps=0, mbps=0, remote_port=0,
+                   details='{"remote_ip":"192.158.229.153","fluxos":1}')
+        message = self.fmt.opened(c2)
+        self.assertIn("Assinante CGNAT: não identificado", message)
+        self.assertNotIn("Assinante: <code>45.238.171.5</code>", message)
+        self.assertIn("192.158.229.153", message)
+
+    def test_c2_reminder_and_close_do_not_claim_attack_or_duration(self):
+        t0 = datetime(2026, 12, 19, 0, 1)
+        inc = {"rule_name": "C2/botnet: geonode", "local_ip": "45.238.171.92",
+               "subscriber_ip": "100.64.67.38", "first_seen": t0,
+               "last_seen": t0 + timedelta(minutes=3),
+               "events": 2, "peak_bps": 0, "peak_pps": 0}
+        for message in (self.fmt.reminder(inc, t0 + timedelta(minutes=5)),
+                        self.fmt.closed(inc)):
+            self.assertIn("C2", message)
+            self.assertIn("100.64.67.38", message)
+            for bad in ("Maior pico:", "0 b/s", "0 pps", "Duração:", "Ataque encerrado"):
+                self.assertNotIn(bad, message)
+        closed = self.fmt.closed(inc)
+        self.assertIn("Observação C2 sem novas detecções", closed)
+        self.assertIn("Primeira observação:", closed)
+        self.assertIn("Última observação:", closed)
+        self.assertIn("Detecções agrupadas: 2", closed)
+        self.assertIn("não confirma", closed)
+        flow = dict(inc, rule_name="IN UDP flood", peak_bps=2e6, peak_pps=1500)
+        self.assertIn("Ataque encerrado", self.fmt.closed(flow))
+        self.assertIn("Maior pico: 2,0 Mb/s", self.fmt.closed(flow))
+
+    def test_c2_estimated_bytes_validates_input(self):
+        self.assertEqual(fmt_estimated_bytes(167936), "164,0 KiB")
+        self.assertEqual(fmt_estimated_bytes(0), "0 B")
+        self.assertIsNone(fmt_estimated_bytes(None))
+        self.assertIsNone(fmt_estimated_bytes(float("nan")))
+        self.assertIsNone(fmt_estimated_bytes(-1))
 
     def test_html_is_escaped(self):
         text = self.fmt.opened(event(rule_name="<b>x</b>"))
