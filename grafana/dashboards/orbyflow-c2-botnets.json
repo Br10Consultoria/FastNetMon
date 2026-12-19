@@ -2,7 +2,7 @@
   "id": null,
   "uid": "orbyflow-c2-botnets",
   "title": "C2 e botnets",
-  "description": "C2 e reputação com IP privado candidato e porta pública observada via NETMAP. F4/A10 legados são exibidos separadamente; NetStream é amostrado.",
+  "description": "C2 e reputação: evidência NETMAP de IP privado candidato com porta pública observada. Resumos legados F4/A10 permanecem separados. O NetStream é amostrado: contato curto só aparece quando algum pacote cai na amostra.",
   "tags": [
     "orbyflow",
     "seguranca",
@@ -66,7 +66,7 @@
       "id": 1,
       "type": "stat",
       "title": "Clientes falando com C2/botnet",
-      "description": "Clientes (assinante do CGNAT ou IP dedicado) que enviaram tráfego para um IP de comando de botnet.",
+      "description": "Origens locais com tráfego amostrado para IP listado como C2. Sem comprovação automática de infecção.",
       "datasource": {
         "type": "mysql",
         "uid": "orbyflow-mysql"
@@ -432,7 +432,7 @@
       "id": 11,
       "type": "table",
       "title": "CGNAT: IP privado e porta pública de origem",
-      "description": "Somente NETMAP vigente com tupla pública de origem observada. Porta privada não observada; sem retroatividade.",
+      "description": "Atribuição candidata de NETMAP vigente com porta pública observada no Huawei. Não confirma contrato e não informa a porta privada. Sem histórico anterior automático.",
       "datasource": {
         "type": "mysql",
         "uid": "orbyflow-mysql"
@@ -488,7 +488,7 @@
       "id": 5,
       "type": "table",
       "title": "Clientes falando com C2/botnet",
-      "description": "Servidor de comando de malware: o equipamento do cliente (roteador, câmera, PC) provavelmente está infectado. Também vira alerta em Ataques e no Telegram (uma vez por dia por par).",
+      "description": "Contato amostrado com IP listado como C2. A lista é um indicador, não uma prova de infecção. A identificação do assinante depende da correlação NAT. Alertas no Telegram por par/dia.",
       "datasource": {
         "type": "mysql",
         "uid": "orbyflow-mysql"
@@ -509,7 +509,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT cpe_ip AS 'Cliente',NULLIF(public_ip,cpe_ip) AS 'IP público',NULLIF(pool,'') AS 'Pool',remote_ip AS 'IP listado',CONCAT(UPPER(CONVERT(protocol USING utf8mb4)),'/',IF(remote_port>0,remote_port,IF(listed_port>0,listed_port,'—'))) AS 'Porta',sources AS 'Listas',NULLIF(malware,'') AS 'Malware',flows AS 'Fluxos',bytes AS 'Volume (estim.)',first_seen AS 'Primeiro contato (UTC)',last_seen AS 'Último contato (UTC)' FROM orby_threat_hits WHERE category='bot' AND last_seen>=$__timeFrom() AND first_seen<=$__timeTo() AND (${ip:sqlstring}='' OR cpe_ip=${ip:sqlstring} OR remote_ip=${ip:sqlstring} OR public_ip=${ip:sqlstring}) ORDER BY last_seen DESC LIMIT 500"
+          "rawSql": "SELECT NULLIF(cpe_ip,public_ip) AS 'Assinante (se identificado)',public_ip AS 'IP público',NULLIF(pool,'') AS 'Pool',remote_ip AS 'IP listado',UPPER(CONVERT(protocol USING utf8mb4)) AS 'Protocolo',NULLIF(remote_port,0) AS 'Porta observada',NULLIF(listed_port,0) AS 'Porta do indicador',sources AS 'Listas',NULLIF(malware,'') AS 'Malware',flows AS 'Fluxos',bytes AS 'Volume (estim.)',first_seen AS 'Primeiro contato (UTC)',last_seen AS 'Último contato (UTC)' FROM orby_threat_hits WHERE category='bot' AND last_seen>=$__timeFrom() AND first_seen<=$__timeTo() AND (${ip:sqlstring}='' OR cpe_ip=${ip:sqlstring} OR remote_ip=${ip:sqlstring} OR public_ip=${ip:sqlstring}) ORDER BY last_seen DESC LIMIT 500"
         }
       ],
       "options": {
@@ -565,7 +565,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT cpe_ip AS 'Cliente',NULLIF(public_ip,cpe_ip) AS 'IP público',NULLIF(pool,'') AS 'Pool',remote_ip AS 'IP listado',CONCAT(UPPER(CONVERT(protocol USING utf8mb4)),'/',IF(remote_port>0,remote_port,IF(listed_port>0,listed_port,'—'))) AS 'Porta',sources AS 'Listas',NULLIF(malware,'') AS 'Malware',flows AS 'Fluxos',bytes AS 'Volume (estim.)',first_seen AS 'Primeiro contato (UTC)',last_seen AS 'Último contato (UTC)' FROM orby_threat_hits WHERE category='reputacao' AND last_seen>=$__timeFrom() AND first_seen<=$__timeTo() AND (${ip:sqlstring}='' OR cpe_ip=${ip:sqlstring} OR remote_ip=${ip:sqlstring} OR public_ip=${ip:sqlstring}) ORDER BY bytes DESC LIMIT 500"
+          "rawSql": "SELECT NULLIF(cpe_ip,public_ip) AS 'Assinante (se identificado)',public_ip AS 'IP público',NULLIF(pool,'') AS 'Pool',remote_ip AS 'IP listado',UPPER(CONVERT(protocol USING utf8mb4)) AS 'Protocolo',NULLIF(remote_port,0) AS 'Porta observada',NULLIF(listed_port,0) AS 'Porta do indicador',sources AS 'Listas',NULLIF(malware,'') AS 'Malware',flows AS 'Fluxos',bytes AS 'Volume (estim.)',first_seen AS 'Primeiro contato (UTC)',last_seen AS 'Último contato (UTC)' FROM orby_threat_hits WHERE category='reputacao' AND last_seen>=$__timeFrom() AND first_seen<=$__timeTo() AND (${ip:sqlstring}='' OR cpe_ip=${ip:sqlstring} OR remote_ip=${ip:sqlstring} OR public_ip=${ip:sqlstring}) ORDER BY bytes DESC LIMIT 500"
         }
       ],
       "options": {
