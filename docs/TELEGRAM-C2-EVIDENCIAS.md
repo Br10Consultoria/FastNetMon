@@ -24,6 +24,19 @@ campos `details.fluxos` e `details.bytes` contêm a evidência amostrada.
 - Correspondência com lista externa é **suspeita**, não comprovação de
   infecção ou abuso.
 
+## Alinhamento do dashboard C2 e testes
+
+- O dashboard C2 passa a separar **porta observada** no fluxo NetStream
+  de **porta do indicador** da lista; porta zero passa a ser nula/indisponível.
+- A coluna de IP privado não atribui o próprio endereço público como assinante.
+- O texto do painel deixa de presumir infecção a partir da lista.
+- O inventário de dashboards dos testes foi atualizado para **16**,
+  incluindo `orbyflow-cgnat-portas-observadas.json`, já presente no
+  provisionamento condicional CGNAT do servidor. Nenhum painel é removido.
+- O JSON `grafana/dashboards/orbyflow-c2-botnets.json` foi sincronizado
+  com o gerador `grafana/build_c2.py`. Depois da homologação, provisionar
+  os dashboards no momento apropriado da janela de atualização.
+
 Nenhum limite de detecção, regra de flood/scan, cálculo de CGNAT,
 coletor, roteador, base de dados ou esquema SQL é modificado. O tipo C2
 em incidentes existentes é reconhecido pelo prefixo estável
