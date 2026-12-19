@@ -107,6 +107,29 @@ class Tests(unittest.TestCase):
         result=tn.run(DB(),self.idx,END,END)
         self.assertEqual(result["skipped"],"empty_window")
 
+    def test_missing_optional_cgnat_config_skips_without_database_access(self):
+        class DB:
+            def cursor(self):
+                raise AssertionError("DB must not be used without CGNAT config")
+        with patch.object(tn.cg, "load", side_effect=FileNotFoundError("/etc/orbymon/cgnat-outbound.json")):
+            result = tn.run(DB(), self.idx, BEGIN, END)
+        self.assertEqual(result["skipped"], "cgnat_outbound_not_configured")
+        self.assertEqual(result["stored"], 0)
+
+    def test_invalid_cgnat_config_is_not_silenced(self):
+        class DB:
+            pass
+        with patch.object(tn.cg, "load", side_effect=ValueError("config invalida")):
+            with self.assertRaisesRegex(ValueError, "config invalida"):
+                tn.run(DB(), self.idx, BEGIN, END)
+
+    def test_unreadable_cgnat_config_is_not_silenced(self):
+        class DB:
+            pass
+        with patch.object(tn.cg, "load", side_effect=PermissionError("sem permissao")):
+            with self.assertRaises(PermissionError):
+                tn.run(DB(), self.idx, BEGIN, END)
+
     def test_exact_idempotency_key(self):
         self.assertEqual(self.match(raw())[0],self.match(raw())[0])
         self.assertNotEqual(self.match(raw())[0],self.match(raw(src_port=13501))[0])
