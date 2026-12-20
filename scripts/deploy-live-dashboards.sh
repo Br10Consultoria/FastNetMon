@@ -5,6 +5,20 @@ set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "Execute como root/sudo" >&2; exit 1; }
 BASE="$(cd "$(dirname "$0")/.." && pwd)"
 D=/var/lib/grafana/dashboards/orbymon
+# Usa URL configurada pelo operador para preparar investigações a partir
+# dos rankings. Não infere IP/dominio de host ou sistema.
+ADMIN_URL=""
+EXPECT_URL=0
+for arg in "$@"; do
+  if [[ "$EXPECT_URL" == 1 ]]; then ADMIN_URL="$arg"; EXPECT_URL=0; continue; fi
+  if [[ "$arg" == "--admin-url" ]]; then EXPECT_URL=1; fi
+done
+[[ "$EXPECT_URL" == 0 ]] || { echo "--admin-url sem valor" >&2; exit 2; }
+if [[ -z "$ADMIN_URL" && -s /etc/orbymon/dashboard-admin-url ]]; then
+  ADMIN_URL=$(head -n 1 /etc/orbymon/dashboard-admin-url)
+fi
+ADMIN_ARGS=()
+[[ -z "$ADMIN_URL" ]] || ADMIN_ARGS+=(--admin-url "$ADMIN_URL")
 DASHBOARDS="orbyflow-huawei-live.json orbyflow-overview.json orbyflow-ip-analytics.json orbyflow-mikrotik-ip-analytics.json orbyflow-cgnat.json orbyflow-f4-ataques.json orbyflow-reputacao.json orbyflow-cgnat-portas.json orbyflow-cgnat-assinantes.json orbyflow-ataques-originados.json orbyflow-alarmes.json orbyflow-c2-botnets.json orbyflow-grupos-asn.json orbyflow-analise-ataques.json"
 if [[ -s /etc/orbymon/cgnat-outbound.json ]] && command -v mariadb >/dev/null && [[ $(mariadb orbymon -NBe "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='orby_cgnat_signal_summary'") == 1 ]]; then
   DASHBOARDS+=" orbyflow-cgnat-investigacao.json"
@@ -90,7 +104,7 @@ if [[ -s /etc/orbymon/bidir.json ]]; then
   DASHBOARDS+=" orbyflow-redes-bgp.json orbyflow-asns-monitorados.json"
   if [[ "$SOURCE" == huawei ]]; then
     PYTHONPATH="$BASE/src" "$BASE/.venv/bin/python" "$BASE/grafana/build_port_investigation.py" \
-      --config /etc/orbymon/bidir.json --output "$TMP_DASH/orbyflow-portas-scans.json" "${CH_ARGS[@]}"
+      --config /etc/orbymon/bidir.json --output "$TMP_DASH/orbyflow-portas-scans.json" "${CH_ARGS[@]}" "${ADMIN_ARGS[@]}"
     MISSING=$(mariadb orbymon -NBe "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('orby_scan_findings','orby_scan_windows','orby_udp_findings','orby_udp_windows')")
     if [[ "$MISSING" == 4 ]]; then
       DASHBOARDS+=" orbyflow-portas-scans.json"
@@ -131,5 +145,14 @@ done
 # Passa fabricante CGNAT e URL do admin sem suposicoes: mesmo catalogo
 # em reinstalacao, atualizacao da frota ou install.sh.
 bash "$BASE/scripts/setup-dashboard-catalog.sh" "$@"
+# Proteção dos painéis oficiais: a definição de provisionamento não
+# permite salvar alterações pela UI. Não reiniciar Grafana de surpresa.
+PROVIDER=/etc/grafana/provisioning/dashboards/orbymon.yml
+PROVIDER_SRC="$BASE/grafana/provisioning/dashboards/orbymon.yml"
+if [[ -f "$PROVIDER" && ! -L "$PROVIDER" ]] && ! cmp -s "$PROVIDER" "$PROVIDER_SRC"; then
+  cp -p "$PROVIDER" "$PROVIDER.bak.$(date -u +%Y%m%dT%H%M%SZ)"
+  install -m 0644 "$PROVIDER_SRC" "$PROVIDER"
+  echo "[INFO] Provisionamento Grafana protegido atualizado. Reinicie grafana-server em janela autorizada para ativar allowUiUpdates=false."
+fi
 echo "Provisionamento: UIDs dos paineis ativos preservados. Grafana atualizara os arquivos em aproximadamente 30s."
 echo "Coleta NetFlow, NTP, A10 e servicos inalterados."
