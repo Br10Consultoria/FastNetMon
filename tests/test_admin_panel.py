@@ -958,12 +958,19 @@ class PanelTests(unittest.TestCase):
         self.assertIn(b"p:tcp-9200", page.data)
         self.assertIn(b"p:ssh-telnet", page.data)
         self.assertIn("Análise avançada".encode(), page.data)
-        self.assertIn("Consultas rápidas".encode(), self.c.get("/").data if b"Consultas" in self.c.get("/").data else self.c.get("/analise/rapida").data)
+        self.assertIn("Consultas rápidas".encode(), self.c.get("/analise/rapida").data)
 
     def test_quick_analysis_validates_ip_and_saves_template(self):
         self.login()
         from fmn_filters import flow_query as fq
         with mock.patch.object(fq, "run") as runner:
+            t0 = datetime(2026,12,20,14,20)
+            runner.return_value = fq.Result(
+                mode="dstip", order="bytes", expr="src ip 45.238.171.120",
+                expanded="src ip 45.238.171.120", start=t0,
+                end=t0+timedelta(minutes=15), files=1,
+                columns=[], rows=[], summary={"flows":1,"bytes":0,"packets":0,"avg_bps":0},
+                series=[], notes=[], elapsed=0.1)
             invalid = self.post("/analise/rapida", filter="p:ssh-telnet",
                                 ip="45.238.171.3;cat /etc/shadow", period="60",
                                 action="executar")
