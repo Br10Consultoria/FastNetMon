@@ -387,6 +387,14 @@ def annotate(res, scopes=None, ifnames=None, geo=None, nat=None):
                 scope, pool = (scopes.classify(val)[:2]) if scopes is not None else ("", "")
                 label = {"cgnat_pool": "pool " + pool, "dedicated": "dedicado", "cgnat_private": "assinante",
                          "infra": "infra"}.get(scope)
+                if scope == "dedicated" and scopes is not None and hasattr(scopes, "classification_origin"):
+                    origin = scopes.classification_origin(val)
+                    if origin == "protected_fallback":
+                        label = "rede protegida · papel não confirmado"
+                    elif origin == "explicit_dedicated":
+                        label = "dedicado (cadastrado)"
+                    elif origin == "ipv6_protected":
+                        label = "IPv6 protegido (vínculo não confirmado)"
                 if label:
                     tags[col] = label
                     port_col = {"Origem": "Porta orig.", "Destino": "Porta dest."}.get(col)
