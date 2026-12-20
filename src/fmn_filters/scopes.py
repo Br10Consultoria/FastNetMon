@@ -61,6 +61,34 @@ class ScopeMap:
             return (SCOPE_DEDICATED, "", 0)
         return external
 
+    def classification_origin(self, ip: str) -> str:
+        """Motivo do escopo, sem mudar a classificacao usada pela coleta.
+
+        'protected_fallback' NÃO significa IP dedicado/assinante confirmado.
+        A ordem espelha _classify: infra, privado, pool, dedicado, protegido.
+        """
+        try:
+            addr = ip_address(ip)
+        except ValueError:
+            return "invalid"
+        if addr.version != 4:
+            if any(addr in n for n in self._infra):
+                return "infrastructure"
+            if any(addr in n for n in self._v6):
+                return "ipv6_protected"
+            return "external"
+        if any(addr in n for n in self._private):
+            return "cgnat_private"
+        if any(addr in n for n in self._infra):
+            return "infrastructure"
+        if any(addr in net for net, _, _ in self._pools):
+            return "cgnat_pool"
+        if any(addr in n for n in self._dedicated):
+            return "explicit_dedicated"
+        if any(addr in n for n in self._protected):
+            return "protected_fallback"
+        return "external"
+
     def scope(self, ip: str) -> str:
         return self.classify(ip)[0]
 
