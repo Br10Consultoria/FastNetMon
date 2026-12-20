@@ -57,6 +57,16 @@ Para um IP de pool CGNAT, o tráfego agregado pode incluir vários assinantes.</
       <label>Máximo de linhas
         <input name="limit" type="number" min="1" max="500" value="{{ form.limit }}">
       </label>
+      <label>Ranking / agregação (opcional)
+        <select name="mode">
+          <option value="auto" {{ 'selected' if form.mode == 'auto' }}>Padrão do filtro</option>
+          {% for mode, data in (('flows','Fluxos individuais'),('dstip','IP de destino'),('srcip','IP de origem'),
+              ('dstport','Porta de destino'),('proto','Protocolo'),('srcas','AS origem'),('dstas','AS destino'),
+              ('inif','Interface de entrada'),('outif','Interface de saída')) %}
+          <option value="{{ mode }}" {{ 'selected' if form.mode == mode }}>{{ data }}</option>
+          {% endfor %}
+        </select>
+      </label>
     </div>
     <p class="muted">Para criar um filtro reutilizável com IP variável, salve uma expressão com <code>{ip}</code>
       no campo do endereço, por exemplo: <code>src ip {ip} and proto tcp and dst port 22</code>.
@@ -64,6 +74,7 @@ Para um IP de pool CGNAT, o tráfego agregado pode incluir vários assinantes.</
   </details>
   <div class="inline">
     <button type="submit" name="action" value="executar">Investigar tráfego</button>
+    <button type="submit" name="action" value="exportar" class="secondary">Exportar CSV</button>
     <a href="{{ url_for('analysis') }}">Análise avançada e criação de filtros</a>
   </div>
   <hr>
