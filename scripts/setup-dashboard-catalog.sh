@@ -60,6 +60,14 @@ for f in "$ARCH"/*.json "$D"/*.json; do
     [[ -f "$f" ]] || continue
     cp "$f" "$TMP/input/"
 done
+# Não expor painel de Portas/scans Huawei em instâncias sem coletor Huawei.
+SOURCE=none
+if [[ -s /etc/orbymon/bidir.json ]]; then
+    SOURCE=$(python3 -c "import json;print(json.load(open('/etc/orbymon/bidir.json')).get('source','none'))")
+fi
+if [[ "$SOURCE" != huawei ]]; then
+    rm -f "$TMP/input/orbyflow-portas-scans.json"
+fi
 CH=()
 [[ ! -f /etc/grafana/provisioning/datasources/orbyflow-clickhouse.yaml ]] || CH+=(--clickhouse)
 ADMIN_ARGS=()
@@ -68,6 +76,12 @@ python3 "$BASE/grafana/organize_dashboards.py" --directory "$TMP/input" --output
 # Preserve originals before any modification. Never delete flow or custom dashboard files.
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)-$$
 install -d -m 0700 "$ARCH/$STAMP"
+if [[ "$SOURCE" != huawei && -f "$D/orbyflow-portas-scans.json" ]]; then
+    # Painel antigo pode ter sido publicado quando a fonte era Huawei.
+    # Preservar no arquivo com timestamp e retirar do provider atual.
+    cp -p "$D/orbyflow-portas-scans.json" "$ARCH/$STAMP/"
+    rm -f "$D/orbyflow-portas-scans.json"
+fi
 for f in "$TMP/output"/*.json; do
     name=$(basename "$f")
     [[ ! -f "$D/$name" ]] || cp -p "$D/$name" "$ARCH/$STAMP/"
