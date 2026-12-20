@@ -1528,11 +1528,11 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                             values = []
                             for col in result.columns:
                                 cell = str(row.get(col, ""))
-                                if cell.startswith(("=", "+", "-", "@", "\\t", "\\r", "\\n")):
+                                if cell[:1] in ("=", "+", "-", "@", chr(9), chr(13), chr(10)):
                                     cell = "'" + cell
                                 values.append(cell)
                             writer.writerow(values)
-                        return Response("\\ufeff" + output.getvalue(), mimetype="text/csv; charset=utf-8",
+                        return Response(chr(65279) + output.getvalue(), mimetype="text/csv; charset=utf-8",
                                         headers={"Content-Disposition":
                                                  "attachment; filename=orbyflow-consulta.csv"})
             except (ValueError, fq.QueryError) as exc:
