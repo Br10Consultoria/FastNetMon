@@ -33,6 +33,34 @@ código de terceiros e não reivindica paridade completa com o RR Flow.
    (tempo, tamanho, retenção, autenticação, auditoria). Sem execução shell
    ou mudanças em roteadores, BGP, firewall ou CGNAT.
 
+### Classificação de IP protegido não confirma dedicado
+
+O escopo existente `dedicated` continua válido para processamento e consultas
+atuais, para não reclassificar retroativamente arquivos ou interromper o F4.
+A classificação agora expõe também sua **origem**, sem modificar o detector:
+
+- `explicit_dedicated`: consta em `dedicated_public_cidrs`.
+- `cgnat_pool`: consta em `cgnat_pools`.
+- `protected_fallback`: está apenas no prefixo protegido, sem papel
+  explícito; **não é prova** de IP dedicado nem de titular.
+- `infrastructure`, `cgnat_private`, `ipv6_protected`, `external`:
+  demais origens operacionais.
+
+O resultado de Análise avançada e a tela Investigar passam a avisar sobre
+`protected_fallback`. O exemplo observado `45.238.171.3` é fallback do
+`45.238.170.0/23`; `45.238.171.120` é NAT-POOL-09 com até 32 usuários/IP.
+Antes de associar ataques por IP público ao cliente, confirme o tipo de
+endereço no BNG/A10/IPAM. Não alterar automaticamente os pools de produção.
+
+A porta TCP/9200 observada em `orby_scan_findings` pode ser convertida
+em 0 no `orby_flow_minute`, conforme `keep_ports`. Isso **não** significa
+que o receptor NAT perdeu a correlação de IP privado. Para investigar
+especificamente TCP/9200 passado, use o nfcapd bruto (porta pública de
+origem + timestamp + protocolo) e a consulta A10. Não aumentar
+`keep_ports.below` até 9201: isso multiplicaria a cardinalidade do rollup.
+Avaliar futuramente uma pequena lista `keep_ports.extra` para portas de
+risco, com simulação de aumento de linhas e retenção.
+
 ### Correção do painel Portas, scans e investigação (erro 1146)
 
 O dashboard tinha consultas a `orby_scan_findings` e `orby_udp_findings`
