@@ -1196,6 +1196,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         from ..scan_watch import KINDS
         result,error,rows,limited,selected=None,None,[],False,None
         coverage=None
+        subscriber_analysis=None
         protocol="tcp"
         hours=24
         try:
@@ -1214,12 +1215,18 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             if request.args.get("ip"):
                 selected=ic.key(request.args)
                 result=ic.detail(store._q,selected,protocol)
+                # Sem escrita/mitigação. Analisa até três janelas por consulta,
+                # apenas se o IP público for um pool CGNAT com porta preservada.
+                from ..scan_subscribers import candidate_windows
+                cfg=config.bidir()
+                subscriber_analysis=candidate_windows(
+                    store._q,selected,result["events"],cfg,config.profile(cfg),protocol)
         except ValueError as exc:
             error=str(exc)
         except Exception:
             app.logger.exception("Central de investigação indisponível")
             error="Central indisponível; confira instalação das tabelas e log do painel."
-        return render_template("investigation_center.html",rows=rows,limited=limited,selected=selected,result=result,error=error,hours=hours,kinds=KINDS,states=ic.STATES,coverage=coverage,timedelta=timedelta,protocol=protocol)
+        return render_template("investigation_center.html",rows=rows,limited=limited,selected=selected,result=result,error=error,hours=hours,kinds=KINDS,states=ic.STATES,coverage=coverage,timedelta=timedelta,protocol=protocol,subscriber_analysis=subscriber_analysis)
 
     @app.route("/trafego-portas", methods=["GET", "POST"])
     def ports_investigation():
