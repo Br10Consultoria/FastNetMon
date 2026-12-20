@@ -42,10 +42,10 @@ ANTES de publicar o dashboard. Não habilita timers automaticamente.
 `setup-port-investigation.sh` assegura também o esquema TCP.
 
 O painel passa a oferecer filtros sobre os achados por sentido, protocolo,
-origem, destino e porta. Para destino/porta, usa `detail.evidence`
+origem, destino, porta e interface por ifIndex. Para destino/porta/interface, usa `detail.evidence`
 (até 50 exemplos por achado); por isso filtragem por evidência **não
 prova ausência** de correspondências fora da amostra armazenada. Filtros
-de rede e interface do rollup não são aplicados às tabelas agregadas
+de grupo de rede do rollup não são aplicados às tabelas agregadas
 de achados, pois isso exigiria recalcular os grupos. As janelas dos
 detectores TCP/UDP aparecem em seções próprias para separar **sem
 sinais observados** de **detector sem janela processada**.
