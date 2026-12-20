@@ -71,6 +71,17 @@ if [[ "$DASHBOARDS" -eq 1 ]]; then
     echo "Grafana ausente. Use --apply sem --dashboards" >&2; exit 1;
   }
   id grafana >/dev/null 2>&1 || { echo "Usuario grafana ausente" >&2; exit 1; }
+  # Evita publicar dashboards A10 em provedores sem fornecedor identificado.
+  VENDOR=unknown
+  if [[ -s /etc/orbymon/dashboard-catalog.env ]]; then
+    VENDOR=$(sed -n 's/^CGNAT_VENDOR=//p' /etc/orbymon/dashboard-catalog.env)
+  elif [[ -s /root/.orbyflow-install-profile.json ]]; then
+    VENDOR=$(python3 -c "import json;print(json.load(open('/root/.orbyflow-install-profile.json')).get('cgnat_vendor','unknown'))")
+  fi
+  case "$VENDOR" in
+    a10|mikrotik|hillstone|none) echo "Fornecedor CGNAT confirmado: $VENDOR" ;;
+    *) echo "CGNAT_VENDOR nao definido. Configure o catalogo por fornecedor antes de --dashboards." >&2; exit 1 ;;
+  esac
 fi
 
 echo "=== FETCH E VERIFICACAO DE FAST-FORWARD ==="
