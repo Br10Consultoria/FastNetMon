@@ -9,6 +9,36 @@
 <section class="card"><h2>Relatório técnico — {{ip}}</h2><p><a href="{{url_for('ip_evidence_page',ip=ip,hours=24)}}">Análise consolidada deste IP (TCP, UDP, DDoS e reputação)</a></p><p>{{kinds.get(k,k)}} / {{t}} · {{'Originado' if d=='out' else 'Recebido'}}</p><p>Últimas ocorrências em até 30 dias de retenção, máximo 200. {% if result.truncated %}Histórico limitado.{% endif %}</p>
 <p><a href="{{url_for('ports_investigation',src=ip,direction=d,protocol=protocol,port=t if k!='vertical' else '',dst=t if k=='vertical' else '')}}">Consultar fluxos, ASN, interfaces, retorno potencial e exportar CSV</a></p>
 {% for end,nd,np,r,f in result.events %}<details><summary>{{end}} UTC · {{nd}} destinos · {{np}} portas · {{r}} registros</summary><p>Rede local registrada: {{f.networks|join(', ')}}</p>{% if f.criteria is defined %}<p>Limites na coleta: {{f.criteria.horizontal_min}} destinos / {{f.criteria.vertical_min}} portas. Atividade conhecida: {{f.known_pairs}} de {{f.total_pairs}} pares. {{f.known_reasons|join("; ")}}</p>{% endif %}<p><a href="{{url_for('ports_investigation',src=ip,direction=d,protocol=protocol,port=t if k!='vertical' else '',dst=t if k=='vertical' else '',start=(end-timedelta(minutes=10)).isoformat(timespec='minutes'),end=end.isoformat(timespec='minutes'))}}">Consultar exatamente esta janela</a></p><table><tr><th>Origem</th><th>Destino</th><th>Porta</th><th>Interfaces</th><th>Registros</th><th>Primeiro/último UTC</th></tr>{% for e in f.evidence %}<tr><td>{{e.src_ip}}</td><td>{{e.dst_ip}}</td><td>{{e.dst_port}}</td><td>{{e.input_if}} / {{e.output_if}}</td><td>{{e.records}}</td><td>{{e.first}} / {{e.last}}</td></tr>{% endfor %}</table>{% if f.truncated %}<p>Evidências limitadas na coleta; consulte fluxos.</p>{% endif %}</details>{% else %}<p>Sem ocorrência retida.</p>{% endfor %}
+<section class="card">
+<h2>Correlação de varreduras por IP privado (Huawei + A10)</h2>
+<p class="muted">Consulta passiva limitada às três janelas recentes. A associação é candidata:
+não confirma autoria, infecção ou ataque, e não gera alertas Telegram.</p>
+{% if subscriber_analysis %}
+  <p>Escopo: <b>{{subscriber_analysis.scope}}</b>{% if subscriber_analysis.pool %} · {{subscriber_analysis.pool}}{% endif %}.</p>
+  <p class="warn">{{subscriber_analysis.reason}}</p>
+  {% if subscriber_analysis.state == 'port_collapsed' %}
+    <p><a href="{{url_for('quick_analysis_page',filter='p:tcp-9200' if t=='9200' else 'p:trafego-origem',ip=ip,mode='flows',period='custom',start=(result.events[0][0]-timedelta(minutes=10)).isoformat(timespec='minutes') if result.events else '',end=result.events[0][0].isoformat(timespec='minutes') if result.events else '',tz='UTC')}}">
+    Ver registros nfcapd originais (quando disponíveis) — preencher e executar</a></p>
+  {% endif %}
+  {% for w in subscriber_analysis.windows %}
+    <h3>Janela terminada {{w.end}} UTC — {{w.destination_evidence}} destinos preservados no achado</h3>
+    {% if w.truncated %}<p class="warn">Amostra de destinos limitada; o resultado não cobre todos os pares.</p>{% endif %}
+    {% if w.error %}<p class="warn">{{w.error}}</p>{% endif %}
+    {% if w.limited %}<p class="warn">Muitos assinantes; lista limitada.</p>{% endif %}
+    {% if w.unresolved_records %}<p class="warn">{{w.unresolved_records}} registros amostrados sem IP privado resolvido.</p>{% endif %}
+    {% if w.candidates %}
+      <table>
+        <tr><th>IP privado candidato</th><th>Destinos vistos no rollup</th><th>Registros amostrados</th><th>Primeiro / último minuto UTC</th></tr>
+        {% for c in w.candidates %}
+        <tr><td><a href="{{url_for('ip_evidence_page',ip=c.ip,hours=24)}}">{{c.ip}}</a></td>
+        <td>{{c.destinations}}</td><td>{{c.sampled_records}}</td>
+        <td>{{c.first}} / {{c.last}}</td></tr>
+        {% endfor %}
+      </table>
+    {% else %}<p class="muted">Nenhum assinante identificado nesta evidência limitada.</p>{% endif %}
+  {% endfor %}
+{% endif %}
+</section>
 <h2>Reputação atual da origem — fontes locais</h2>{% if result.rep_error %}<p>Consulta indisponível ou limite excedido; não conclua ausência de listagem.</p>{% else %}<table><tr><th>IP/bloco</th><th>Fonte</th><th>Categoria</th><th>Primeiro / último UTC</th></tr>{% for e,s,c,a,b in result.reputation %}<tr><td>{{e}}</td><td>{{s}}</td><td>{{c}}</td><td>{{a}} / {{b}}</td></tr>{% else %}<tr><td colspan="4">Nenhuma correspondência ativa nos dados locais consultados.</td></tr>{% endfor %}</table>{% endif %}<p class="muted">A listagem de um prefixo não prova abuso de cada IP. Fontes podem estar atrasadas; confira Reputação. Ausência de listagem não confirma legitimidade.</p></section>
 <section class="card"><h2>Validação pelo administrador responsável</h2><form method="post">{% include "_csrf.html" %}{% for n,v in [('ip',ip),('direction',d),('kind',k),('target',t),('protocol',protocol)] %}<input type="hidden" name="{{n}}" value="{{v}}">{% endfor %}<label>Situação<select name="status">{% for s,l in states.items() %}<option value="{{s}}">{{l}}</option>{% endfor %}</select></label><label>Justificativa / resposta do responsável<textarea name="note" required maxlength="2000" rows="4"></textarea></label><button>Registrar validação</button></form><h2>Histórico de validação (até 100)</h2><table><tr><th>UTC</th><th>Situação</th><th>Justificativa</th><th>Usuário</th></tr>{% for at,s,n,a in result.notes %}<tr><td>{{at}}</td><td>{{states.get(s,s)}}</td><td>{{n}}</td><td>{{a}}</td></tr>{% endfor %}</table></section>
 {% endif %}{% endblock %}
