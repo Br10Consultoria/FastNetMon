@@ -61,6 +61,13 @@ PY
     # tabelas do dashboard C2 e botnets (vazias ate rodar scripts/setup-threat-intel.sh)
     mariadb orbymon < "$BASE/sql/threat_intel.sql"
     mariadb orbymon < "$BASE/sql/attack_analysis.sql"     # dashboard Analise de ataques (setup-attack-analysis.sh)
+    # O painel Portas, scans e investigacao consulta estas tabelas diretamente.
+    # CREATE IF NOT EXISTS evita grafico quebrado (1146) quando o dashboard
+    # foi instalado antes dos modulos. NAO ativa timer/mitigacao.
+    mariadb orbymon < "$BASE/sql/scan_watch.sql"
+    mariadb orbymon < "$BASE/sql/udp_watch.sql"
+    echo "[OK] tabelas de achados TCP/UDP asseguradas (sem ativar coletores)"
+
   fi
 fi
 # com o ClickHouse configurado (setup-clickhouse.sh), os dashboards de trafego leem dele
@@ -79,7 +86,15 @@ if [[ -s /etc/orbymon/bidir.json ]]; then
     --config /etc/orbymon/bidir.json --output "$TMP_DASH/orbyflow-asns-monitorados.json" --by-asn "${CH_ARGS[@]}"
   PYTHONPATH="$BASE/src" "$BASE/.venv/bin/python" "$BASE/grafana/build_port_investigation.py" \
     --config /etc/orbymon/bidir.json --output "$TMP_DASH/orbyflow-portas-scans.json" "${CH_ARGS[@]}"
-  DASHBOARDS+=" orbyflow-redes-bgp.json orbyflow-asns-monitorados.json orbyflow-portas-scans.json"
+  # Sem os esquemas não publique painel com consultas a tabelas inexistentes.
+  MISSING=$(mariadb orbymon -NBe "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('orby_scan_findings','orby_scan_windows','orby_udp_findings','orby_udp_windows')")
+  if [[ "$MISSING" == 4 ]]; then
+    DASHBOARDS+=" orbyflow-redes-bgp.json orbyflow-asns-monitorados.json orbyflow-portas-scans.json"
+  else
+    echo "[AVISO] painel portas/scans nao publicado: faltam tabelas TCP/UDP (encontradas: $MISSING/4)"
+    DASHBOARDS+=" orbyflow-redes-bgp.json orbyflow-asns-monitorados.json"
+  fi
+
 fi
 src_of() {
   if [[ -f "$TMP_DASH/$1" ]]; then echo "$TMP_DASH/$1"
