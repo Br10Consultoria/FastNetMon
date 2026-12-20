@@ -4,15 +4,17 @@ from pathlib import Path
 from build_asn_groups import MY,CH,target
 from build_transit_networks import groups_for,contains,variable
 from fmn_filters.bidir_config import read_config,load_profile
+from organize_dashboards import validated_admin_url
 ROOT=Path(__file__).resolve().parents[1]
 
-def build(ch,cfg,profile):
+def build(ch,cfg,profile,admin_url=""):
+    admin_url=validated_admin_url(admin_url)
     ds=CH if ch else MY
     groups=groups_for(cfg,profile)
     d=json.loads((ROOT/"grafana"/"dashboards"/"orbyflow-huawei-live.json").read_text())
     series_template=next(p for p in d["panels"] if p["type"]=="timeseries")
     table_template=next(p for p in d["panels"] if p["title"]=="Top portas TCP/UDP")
-    d.update(uid="orbyflow-portas-scans",title="Portas, scans e investigação",description="Tráfego observado nas bordas Huawei. Cadastro atual de prefixos; não são ataques confirmados.",version=1,refresh="1m",time={"from":"now-1h","to":"now"},panels=[])
+    d.update(uid="orbyflow-portas-scans",title="Portas, scans e investigação",description="Tráfego observado nas bordas Huawei. Cadastro atual de prefixos; não são ataques confirmados.",editable=False,version=1,refresh="1m",time={"from":"now-1h","to":"now"},panels=[])
     d["templating"]={"list":[variable("sentido","Sentido",[("Saída","out"),("Entrada","in")]),variable("rede","Rede",[("Todas monitoradas","all")]+[(n,str(i)) for i,(n,_) in enumerate(groups)]),variable("proto","Protocolo",[("TCP + UDP","all"),("TCP","tcp"),("UDP","udp")]),{"type":"textbox","name":"porta","label":"Porta destino (all ou número)","query":"all","current":{"text":"all","value":"all"},"hide":0,"skipUrlSync":False}]}
     for name,label in (("src_ip","IP origem (vazio = todos)"),("dst_ip","IP destino (vazio = todos)"),("iface","ifIndex entrada/saída (vazio = todos)")):
         d["templating"]["list"].append({"type":"textbox","name":name,"label":label,"query":"","current":{"text":"","value":""},"hide":0,"skipUrlSync":False})
@@ -56,6 +58,29 @@ def build(ch,cfg,profile):
             p["options"].update(enablePagination=True,cellHeight="sm",zebraStriping=True)
             for name,width in (("Nome_entrada",310),("Nome_saida",310),("Nome",260),("IP",180),("Fim (UTC)",190)):
                 p["fieldConfig"]["overrides"].append({"matcher":{"id":"byName","options":name},"properties":[{"id":"custom.width","value":width}]})
+        # Links de leitura: URL configurada explicitamente no servidor, sem
+        # executar consulta GET automaticamente no painel administrativo.
+        if admin_url and not graph:
+            query = None
+            field = None
+            if title == "Ranking de portas de destino":
+                field = "Porta"
+                query = 'dst_port=${__value.raw}&proto=${__data.fields["Protocolo"]}'
+            elif title == "Ranking de IPs de origem":
+                field = "IP"
+                query = 'ip=${__value.raw}&side=src'
+            elif title == "Ranking de IPs de destino":
+                field = "IP"
+                query = 'ip=${__value.raw}&side=dst'
+            if query:
+                url = admin_url + "/analise?" + query + "&from_ms=${__from}&to_ms=${__to}"
+                p["fieldConfig"]["overrides"].append({
+                    "matcher": {"id": "byName", "options": field},
+                    "properties": [{"id": "links", "value": [{
+                        "title": "Preparar investigação no Admin",
+                        "url": url, "targetBlank": True,
+                    }]}],
+                })
         d["panels"].append(p)
     add("Taxa por protocolo — bps","SELECT "+bucket+","+proto+" AS metric,SUM(total_bytes)*8/60 AS value"+where+" GROUP BY 1,2 ORDER BY 1",True,"bps")
     add("Pacotes por segundo — protocolo","SELECT "+bucket+","+proto+" AS metric,SUM(total_packets)/60 AS value"+where+" GROUP BY 1,2 ORDER BY 1",True,"pps")
@@ -109,6 +134,37 @@ def build(ch,cfg,profile):
             kind_label+" AS Tipo,src_ip AS Origem,target_key AS Alvo,destinations AS Destinos,ports AS Portas,"+
             "records AS Registros FROM "+event_table+" WHERE "+event_filter+
             " ORDER BY bucket_end DESC LIMIT 100",source=MY)
+    # Estado explícito: sem janela x janela sem sinais x janela com sinais.
+    # Erro no SQL continua erro visível no Grafana, nunca é convertido em vazio.
+    epoch_from="TIMESTAMPADD(SECOND,$__unixEpochFrom(),'1970-01-01 00:00:00')"
+    epoch_to="TIMESTAMPADD(SECOND,$__unixEpochTo(),'1970-01-01 00:00:00')"
+    def state_sql(proto_name,table,observed):
+        return (
+            "SELECT '"+proto_name+"' AS Detector,"
+            "CASE WHEN COUNT(*)=0 THEN 'Sem janela processada' "
+            "WHEN COALESCE(SUM(signals),0)=0 THEN 'Janelas processadas — sem sinais' "
+            "ELSE 'Janelas processadas — com sinais' END AS Estado,"
+            "COUNT(*) AS Janelas,"
+            "COALESCE(SUM("+observed+"),0) AS Pares_observados_F2,"
+            "COALESCE(SUM(signals),0) AS Sinais "
+            "FROM "+table+" WHERE bucket_end >= "+epoch_from+" AND bucket_end <= "+epoch_to
+        )
+    add("Estado dos detectores TCP/UDP — global, sem filtros",
+        state_sql("TCP","orby_scan_windows","observed")+" UNION ALL "+
+        state_sql("UDP","orby_udp_windows","observed_in+observed_out"),source=MY)
+    d["panels"][-1]["description"] = (
+        "Sem sinais não significa ausência de tráfego ou ataque. "
+        "Sem janela processada indica falta de cobertura no período. "
+        "Esta síntese é global; filtros de IP/porta não são aplicados."
+    )
+    for panel in d["panels"]:
+        if panel["title"] in ("Achados TCP globais recentes — filtros aplicados",
+                              "Candidatos UDP recentes — filtros aplicados"):
+            panel["description"] = (
+                "Sem linhas = nenhum candidato correspondente aos filtros e à janela, "
+                "desde que haja cobertura em 'Estado dos detectores'. "
+                "Isso não comprova ausência de ataques. Erros SQL são distintos."
+            )
     # Mostra saude do detector mesmo quando nao houve achados. 'Sem dados'
     # significa que nenhuma janela foi gravada, nao ausencia de ataques.
     for proto,table,observed in (("TCP","orby_scan_windows","observed"),
@@ -122,6 +178,7 @@ def build(ch,cfg,profile):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--config",required=True);p.add_argument("--output",required=True);p.add_argument("--clickhouse",action="store_true")
+    p.add_argument("--admin-url",default="",help="URL HTTPS explicita para atalhos de investigacao")
     a=p.parse_args();cfg=read_config(a.config)
-    Path(a.output).write_text(json.dumps(build(a.clickhouse,cfg,load_profile(cfg)),ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+    Path(a.output).write_text(json.dumps(build(a.clickhouse,cfg,load_profile(cfg),a.admin_url),ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
 if __name__=="__main__": main()
