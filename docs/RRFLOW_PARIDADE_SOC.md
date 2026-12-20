@@ -21,8 +21,9 @@ código de terceiros e não reivindica paridade completa com o RR Flow.
    reputação se configuradas na página C2 e botnets.
 3. **Análise > Construtor**: compõe expressão nfdump com escopo (recebido,
    originado, pool, pré-NAT), IP/CIDR de origem e destino, protocolo, lista de
-   portas (0–65535), flags TCP, interfaces por ifIndex e limiares de bytes/
-   pacotes por **registro de fluxo**. O operador monta campos com E, combina
+   portas (0–65535), flags TCP, ASN origem/destino, tipo/código ICMP,
+   interfaces por ifIndex, duração em ms e limiares de bytes/pacotes por
+   **registro de fluxo** (não por taxa total). O operador monta campos com E, combina
    blocos adicionais por E/OU e pode negar o bloco com NÃO.
 4. O filtro resultante é exibido no campo manual para revisão. Não roda
    automaticamente ao clicar em **Adicionar critérios ao filtro**.
@@ -31,6 +32,39 @@ código de terceiros e não reivindica paridade completa com o RR Flow.
 5. Toda consulta continua sujeita aos limites existentes do nfdump
    (tempo, tamanho, retenção, autenticação, auditoria). Sem execução shell
    ou mudanças em roteadores, BGP, firewall ou CGNAT.
+
+### Correção do painel Portas, scans e investigação (erro 1146)
+
+O dashboard tinha consultas a `orby_scan_findings` e `orby_udp_findings`
+sem garantir a presença das tabelas no MariaDB. O provisionador agora
+aplica `scan_watch.sql` e `udp_watch.sql` (CREATE TABLE IF NOT EXISTS)
+ANTES de publicar o dashboard. Não habilita timers automaticamente.
+`setup-port-investigation.sh` assegura também o esquema TCP.
+
+O painel passa a oferecer filtros sobre os achados por sentido, protocolo,
+origem, destino e porta. Para destino/porta, usa `detail.evidence`
+(até 50 exemplos por achado); por isso filtragem por evidência **não
+prova ausência** de correspondências fora da amostra armazenada. Filtros
+de rede e interface do rollup não são aplicados às tabelas agregadas
+de achados, pois isso exigiria recalcular os grupos. As janelas dos
+detectores TCP/UDP aparecem em seções próprias para separar **sem
+sinais observados** de **detector sem janela processada**.
+
+Comandos de diagnóstico sem alterações, no servidor após implantar:
+
+```bash
+sudo bash scripts/setup-attack-observation.sh --check
+```
+
+Instalação coordenada (somente depois da homologação e revisão de impacto):
+
+```bash
+sudo bash scripts/setup-attack-observation.sh --install
+```
+
+Esse instalador chama os scripts TCP/UDP e de operação passiva existentes.
+Os timers das análises de comportamento 1h e 6/24h ficam desativados para
+calibração. Nenhuma mitigação, BGP, firewall, Huawei ou A10 são alterados.
 
 ### Limitação importante da prova de ataque
 
