@@ -94,11 +94,15 @@ sudo bash scripts/update-fleet-safe.sh --apply
    idempotente para filtros, scans e notas de investigação.
 6. Reinicia **somente** o painel administrativo, se já estava ativo.
    **Não instala/habilita** servidores, coletores ou timers.
-7. Com `--dashboards`, recompila o painel de scans **somente**
-   se `source=huawei` e organiza os dashboards mantendo o
-   fornecedor CGNAT já gravado em `dashboard-catalog.env`.
-   Revise o fornecedor previamente: um estado `unknown` não
-   deve ser tratado como NAT A10 confirmado.
+7. Com `--dashboards`, chama **o mesmo provisionador completo**
+   `scripts/deploy-live-dashboards.sh` da instalação nova. Atualiza
+   os painéis oficiais compatíveis com as fontes, os dashboards
+   dinâmicos de ASN/BGP/scans, os pré-requisitos SQL e a Central.
+   Mantém o fornecedor CGNAT de `dashboard-catalog.env` ou do
+   perfil de instalação. Quando `unknown`, painéis **exclusivos A10
+   ficam ocultos** para evitar links enganosos. A rotina pode atualizar
+   tabelas auxiliares e permissões MariaDB/ClickHouse; não ativa
+   coletores/timers nem reconfigura equipamentos.
 
 **Nunca copie `/etc/orbymon` ou senhas entre os provedores.**
 Os mesmos executáveis podem funcionar com Huawei + A10,
@@ -156,3 +160,73 @@ A suíte local do PR #65 foi aprovada (812 testes contabilizados,
 que ainda precisam ser inspecionadas. A aplicação multisservidor deve
 ser sequencial, verificando primeiro um servidor e depois os demais,
 não um rollout cego em paralelo.
+
+## Novos dashboards em toda a frota (20/12/2026)
+
+Nos servidores **já instalados e com Grafana**, depois de atualizar o
+código na `main` execute:
+
+```bash
+cd /opt/orbymon
+sudo bash scripts/update-fleet-safe.sh --apply --dashboards \
+  --admin-url=https://HOST_REAL_DO_ADMIN:8443
+```
+
+A opção `--apply` sem `--dashboards` **não publica** a nova coleção
+de painéis. O comando acima roda preflight/testes, faz backup e
+publica o conjunto completo, preservando UID dos dashboards. Para
+servidores sem Grafana, use apenas `--apply`. Quando o catálogo
+estiver com fornecedor errado ou indefinido, corrija-o explicitamente:
+
+```bash
+sudo bash scripts/setup-dashboard-catalog.sh --cgnat a10 \
+  --admin-url https://HOST_REAL_DO_ADMIN:8443
+```
+
+Substitua `a10` somente pelo fornecedor **real**:
+`mikrotik`, `hillstone` ou `none`. Não classifique automaticamente
+um fornecedor apenas porque ele exporta NetStream Huawei.
+Este comando não instala coletores nem configura CGNAT.
+
+### Instalações novas
+
+`scripts/install.sh` agora executa `deploy-live-dashboards.sh`
+**depois** que o wizard aplica a topologia, informando o fornecedor
+CGNAT confirmado e a URL do painel. Exemplo para instalar amanhã,
+21/12/2026, após clonar a `main` atual:
+
+```bash
+cd /opt
+sudo git clone https://github.com/Br10Consultoria/FastNetMon.git orbymon
+cd /opt/orbymon
+sudo bash scripts/install.sh --public-host HOST_REAL --wizard
+```
+
+Para execução sem wizard (somente quando todos os parâmetros forem
+conhecidos), acrescente `--huawei` ou `--mikrotik` para exportadores;
+para fabricante NAT, use `--cgnat-vendor a10|mikrotik|hillstone|none`,
+e `--a10-ip ENDERECO_REAL` **somente** para A10 com logs autorizados.
+O fornecimento de apenas `--huawei` não confirma o NAT e deixa o
+catálogo em `unknown`, sem painéis exclusivos A10.
+
+Se `--sem-grafana` for selecionado, a publicação é corretamente pulada.
+Reexecutar o instalador preserva o `CGNAT_VENDOR` já definido se
+nenhuma nova escolha tiver sido fornecida.
+
+### Validação em cada servidor
+
+```bash
+cd /opt/orbymon
+git log -1 --oneline
+find /var/lib/grafana/dashboards/orbymon -maxdepth 1 \
+  -name 'orbyflow*.json' -printf '%f\n' | sort
+cat /etc/orbymon/dashboard-catalog.env
+systemctl is-active grafana-server orbymon-admin.service
+```
+
+Abra a **00 — Central OrbyFlow**, confira os links das consultas rápidas
+e o painel **Portas, scans e investigação**, quando NetStream Huawei
+e a estrutura de scans estiverem configurados. O Grafana provisiona
+os arquivos; isso não garante que os coletores de cada módulo
+tenham dados. Os painéis guardados fora do provider são preservados
+pelo catálogo para eventual restauração.
