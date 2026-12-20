@@ -122,6 +122,8 @@ for name in $DASHBOARDS; do
   install -o grafana -g grafana -m 0644 "$SRC" "$DEST"
   echo "[OK] $name$([[ "$SRC" == *dashboards-clickhouse* ]] && echo ' (ClickHouse)')"
 done
-bash "$BASE/scripts/setup-dashboard-catalog.sh"
+# Passa fabricante CGNAT e URL do admin sem suposicoes: mesmo catalogo
+# em reinstalacao, atualizacao da frota ou install.sh.
+bash "$BASE/scripts/setup-dashboard-catalog.sh" "$@"
 echo "Provisionamento: UIDs dos paineis ativos preservados. Grafana atualizara os arquivos em aproximadamente 30s."
 echo "Coleta NetFlow, NTP, A10 e servicos inalterados."
