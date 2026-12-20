@@ -950,7 +950,9 @@ class PanelTests(unittest.TestCase):
 
 
     def test_quick_analysis_page_requires_login_and_shows_presets(self):
-        self.assertIn(b"/login", self.c.get("/analise/rapida").data)
+        unauth = self.c.get("/analise/rapida")
+        self.assertEqual(unauth.status_code, 302)
+        self.assertIn("/login", unauth.headers["Location"])
         self.login()
         page = self.c.get("/analise/rapida")
         self.assertEqual(page.status_code, 200)
@@ -983,6 +985,11 @@ class PanelTests(unittest.TestCase):
             expr = runner.call_args.args[0]
             self.assertIn("src ip 45.238.171.120", expr)
             self.assertIn("dst port 9200", expr)
+            csv_page = self.post("/analise/rapida", filter="p:tcp-9200",
+                                 ip="45.238.171.120", period="15", action="exportar")
+            self.assertEqual(csv_page.status_code, 200)
+            self.assertIn("text/csv", csv_page.headers["Content-Type"])
+            self.assertEqual(csv_page.data[:3], bytes([239, 187, 191]))
         saved = self.post("/analise/rapida", filter="p:tcp-9200",
                           action="favoritar", name="Investigação TCP 9200")
         self.assertEqual(saved.status_code, 200)
