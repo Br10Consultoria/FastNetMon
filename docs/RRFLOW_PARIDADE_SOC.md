@@ -33,6 +33,69 @@ código de terceiros e não reivindica paridade completa com o RR Flow.
    (tempo, tamanho, retenção, autenticação, auditoria). Sem execução shell
    ou mudanças em roteadores, BGP, firewall ou CGNAT.
 
+### Consulta rápida por IP e período (nova)
+
+- Menu admin `Investigação → Consultas rápidas`, rota `/analise/rapida`.
+- 12 modelos em memória, disponíveis mesmo se o banco de filtros salvos
+  ainda não tiver sido atualizado: origens/destinos, scans SSH/Telnet,
+  TCP/9200, portas de administração, SMTP, SYN, reflexão UDP, ICMP e UDP saída.
+- Também lista os modelos de `orby_saved_filters` (inclusive filtros
+  personalizados já cadastrados pelo usuário).
+- Com modelo selecionado, requer apenas **IP IPv4/IPv6 e intervalo**.
+  Opções avançadas: fuso, intervalo UTC exato, lado do IP em modelos sem
+  marcador, modo de agregação e até 500 linhas.
+- Modelos podem salvar o parâmetro literal `{ip}`. A substituição utiliza
+  `ipaddress.ip_address` e ocorre antes da expansão nfdump, sem shell.
+  Modelos sem esse parâmetro mantêm sua expressão original e recebem um
+  filtro de IP por `AND`.
+- Botão **Salvar favorito reutilizável** grava o modelo (não fixa o IP).
+- Botão **Exportar CSV** reexecuta a consulta sob os mesmos limites,
+  com CSV injection protegida e no máximo 500 linhas.
+- Resultado inclui gráficos do nfdump, tabela, etiquetas de escopo e
+  atalhos para histórico, evidências IP (24h) e RDAP.
+- Tempo e origem da consulta registrados na auditoria. Controle de sessão,
+  2FA e CSRF existentes seguem em vigor.
+
+**Acesso no Grafana:** a tela `00 — Central OrbyFlow` é apenas um
+catálogo de dashboards Grafana; não é o painel administrativo.
+O catálogo agora aceita `--admin-url` para inserir links HTTPS reais,
+não inventados, para `/analise/rapida` e `/analise` no admin:
+
+```bash
+cd /opt/orbymon
+sudo bash scripts/setup-dashboard-catalog.sh --admin-url https://ENDERECO_REAL_DO_ADMIN:8443
+```
+
+O endereço deve ser o HTTPS interno/external já acessível com login/2FA.
+A configuração persiste em `/etc/orbymon/dashboard-admin-url`; não abre
+firewall nem faz proxy, e os links só aparecerão após o deployment
+da branch e execução do catálogo. O catálogo sem URL exibe instrução
+textual para acessar o admin.
+
+**Cautela:** consultas rápidas não são monitoramento contínuo nem
+alertas de ataque; são investigações sob demanda. Modelos padrão só
+selecionam tráfego, não inferem ataque pelo contato.
+
+### Diferenças RR Flow e próximos incrementos sem mitigação
+
+| Recurso | Disponibilidade no OrbyFlow | Próxima ação |
+| --- | --- | --- |
+| Filtros prontos por IP/tempo | Implementado na branch | Homologar |
+| Filtros E/OU/NÃO, ASN, ICMP, portas, ifIndex | Implementado na branch | Validar com nfdump da rede |
+| Filtros salvos e favoritos | Existente + parametrização na branch | Homologar |
+| Exportação de resultados | Existente em Portas + nova CSV rápida | Homologar |
+| Detector TCP/UDP e janelas | Existentes, instalados no servidor | Validar dashboards |
+| Análise comportamental 1h / 6h / 24h | Código existente, ativação parcial | Calibrar sem alertar por ruído |
+| Ferramentas Ping/Trace/DNS/RDAP/ASN | Existentes | Integrar mais atalhos |
+| Grupos favoritos (ASN/CDN) | Cadastro ASN/CDN existente | Conectar diretamente à análise rápida |
+| Comparação DNS entre resolvedores | Pendente | Projetar testes limitados |
+| IRR / Looking Glass por roteador | Pendente | Criar fonte confiável somente leitura |
+| Scanner de portas | Pendente | Restringir a alvos autorizados e quotas |
+| Painéis pessoais de gráficos/tabelas | Pendente | Persistência e permissões próprias |
+| Correlação de scans com assinantes | Parcial via F4; investigação manual | Desambiguar NAT por porta/hora |
+| Ranking completo de flag/país/sub-redes | Parcial | Expandir análise do resultado bruto |
+| Mitigação | **Excluída por solicitação** | Nenhuma alteração |
+
 ### Classificação de IP protegido não confirma dedicado
 
 O escopo existente `dedicated` continua válido para processamento e consultas
