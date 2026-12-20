@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Atualizacao padrao de instalacoes existentes do OrbyFlow.
 # --check: somente leitura; --apply: teste isolado, backup, fast-forward, migracoes.
-# --dashboards: opcional; publica apenas dashboard Huawei quando aplicavel e catalogo.
+# --dashboards: opcional; republica catálogo completo e paineis compativeis por fornecedor.
 # Nao altera configuracao de roteadores, pools CGNAT, timers ou mitigacao.
 set -euo pipefail
 umask 077
@@ -79,8 +79,9 @@ if [[ "$DASHBOARDS" -eq 1 ]]; then
     VENDOR=$(python3 -c "import json;print(json.load(open('/root/.orbyflow-install-profile.json')).get('cgnat_vendor','unknown'))")
   fi
   case "$VENDOR" in
-    a10|mikrotik|hillstone|none) echo "Fornecedor CGNAT confirmado: $VENDOR" ;;
-    *) echo "CGNAT_VENDOR nao definido. Configure o catalogo por fornecedor antes de --dashboards." >&2; exit 1 ;;
+    a10|mikrotik|hillstone|none) echo "Fornecedor CGNAT: $VENDOR" ;;
+    unknown) echo "[AVISO] CGNAT desconhecido: paineis A10 especificos nao serao publicados." ;;
+    *) echo "Fabricante CGNAT invalido. Corrija o catalogo antes de publicar." >&2; exit 1 ;;
   esac
 fi
 
@@ -146,28 +147,14 @@ if [[ "$(mariadb -NBe "SELECT COUNT(*) FROM mysql.user WHERE User='orbymon_admin
 fi
 
 if [[ "$DASHBOARDS" -eq 1 ]]; then
-  echo "=== PUBLICAR GRAFANA (OPCIONAL) ==="
-  SOURCE=$(python3 -c "import json;print(json.load(open('/etc/orbymon/bidir.json')).get('source',''))")
-  if [[ "$SOURCE" == huawei ]]; then
-    TMP_JSON=$(mktemp)
-    if [[ -f /etc/grafana/provisioning/datasources/orbyflow-clickhouse.yaml ]]; then
-      PYTHONPATH="$BASE/src" "$BASE/.venv/bin/python" "$BASE/grafana/build_port_investigation.py" \
-        --config /etc/orbymon/bidir.json --output "$TMP_JSON" --clickhouse
-    else
-      PYTHONPATH="$BASE/src" "$BASE/.venv/bin/python" "$BASE/grafana/build_port_investigation.py" \
-        --config /etc/orbymon/bidir.json --output "$TMP_JSON"
-    fi
-    python3 -m json.tool "$TMP_JSON" >/dev/null
-    install -o grafana -g grafana -m 0644 "$TMP_JSON" \
-      /var/lib/grafana/dashboards/orbymon/orbyflow-portas-scans.json
-    rm -f "$TMP_JSON"
-  else
-    echo "[INFO] Fonte $SOURCE: nao publicar painel exclusivo Huawei."
-  fi
+  echo "=== PUBLICAR TODOS OS DASHBOARDS DA INSTALACAO ==="
+  # Uma unica rotina oficial para servidores existentes e instalacoes novas:
+  # tabelas requeridas, dashboards MariaDB/ClickHouse, grupos, BGP, scans e Central.
+  # Nao ativa timers, nao altera NAT ou roteadores.
   if [[ -n "$ADMIN_URL" ]]; then
-    bash "$BASE/scripts/setup-dashboard-catalog.sh" --admin-url "$ADMIN_URL"
+    bash "$BASE/scripts/deploy-live-dashboards.sh" --cgnat "$VENDOR" --admin-url "$ADMIN_URL"
   else
-    bash "$BASE/scripts/setup-dashboard-catalog.sh"
+    bash "$BASE/scripts/deploy-live-dashboards.sh" --cgnat "$VENDOR"
   fi
 fi
 if systemctl is-active --quiet orbymon-admin.service; then

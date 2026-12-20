@@ -13,6 +13,7 @@
 #   --no-wizard         nao exibe perguntas de topologia na primeira instalacao
 #   --mikrotik          habilita coletor NetFlow MikroTik (UDP/2057)
 #   --a10-ip IP         ativa receptor NAT A10 na TCP/5514 aceitando somente esse IP
+#   --cgnat-vendor N   a10|mikrotik|hillstone|none para catalogo sem wizard
 #   Sem opcoes de integracao: prepara painel, banco, regras e dashboards sem fornecedor
 #   --sem-clickhouse    nao instala o ClickHouse (dashboards e detalhe ficam no MariaDB)
 #   --sem-grafana       nao instala o Grafana (so painel web e deteccao)
@@ -27,6 +28,7 @@ BASE="$(cd "$(dirname "$0")/.." && pwd)"
 LOG=/var/log/orbyflow-install.log
 PUBLIC_HOST="" ADMIN_USER=admin A10_IP="" HUAWEI=0 MIKROTIK=0 CLICKHOUSE=1 GRAFANA=1 GEOIP=1 ASK=1
 TIMEZONE="America/Bahia" TIMEZONE_EXPLICIT=0
+CGNAT_VENDOR=""
 WIZARD_FORCE=0 WIZARD_DISABLED=0 WIZARD_RAN=0 EXPLICIT_VENDOR=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -36,13 +38,16 @@ while [[ $# -gt 0 ]]; do
     --no-wizard) WIZARD_DISABLED=1; shift ;;
     --timezone) [[ $# -ge 2 ]] || { echo "--timezone exige America/Bahia ou outro fuso valido" >&2; exit 2; }; TIMEZONE="$2"; TIMEZONE_EXPLICIT=1; shift 2 ;;
     --a10-ip) A10_IP="${2:-}"; EXPLICIT_VENDOR=1; shift 2 ;;
+    --cgnat-vendor)
+      [[ $# -ge 2 ]] || { echo "--cgnat-vendor exige a10|mikrotik|hillstone|none" >&2; exit 2; }
+      CGNAT_VENDOR="$2"; EXPLICIT_VENDOR=1; shift 2 ;;
     --huawei) HUAWEI=1; EXPLICIT_VENDOR=1; shift ;;
     --mikrotik) MIKROTIK=1; EXPLICIT_VENDOR=1; shift ;;
     --sem-clickhouse) CLICKHOUSE=0; shift ;;
     --sem-grafana) GRAFANA=0; shift ;;
     --sem-geoip) GEOIP=0; shift ;;
     --nao-perguntar) ASK=0; shift ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "opcao desconhecida: $1 (use --help)" >&2; exit 1 ;;
   esac
 done
@@ -59,6 +64,15 @@ done
 # Conferir o fuso local instalado, sem permitir caminhos relativos ou arbitrarios.
 [[ "$TIMEZONE" =~ ^[A-Za-z0-9_+/-]+$ && -f "/usr/share/zoneinfo/$TIMEZONE" ]] || {
   echo "Fuso desconhecido: $TIMEZONE (confira timedatectl list-timezones)" >&2; exit 2; }
+if [[ -n "$CGNAT_VENDOR" ]]; then
+  case "$CGNAT_VENDOR" in a10|mikrotik|hillstone|none) ;; *)
+    echo "--cgnat-vendor invalido: $CGNAT_VENDOR" >&2; exit 2 ;;
+  esac
+  if [[ -n "$A10_IP" && "$CGNAT_VENDOR" != a10 ]]; then
+    echo "CGNAT informado contradiz --a10-ip; corrija antes da instalacao" >&2
+    exit 2
+  fi
+fi
 if [[ -n "$A10_IP" ]]; then
   python3 -c "import ipaddress,sys; ipaddress.ip_address(sys.argv[1])" "$A10_IP" 2>/dev/null || {
     echo "--a10-ip invalido" >&2; exit 1; }
@@ -297,13 +311,36 @@ if (( CLICKHOUSE )); then
 else
   step "13/14 ClickHouse: pulado (--sem-clickhouse)"
 fi
-(( GRAFANA )) && run deploy-live-dashboards.sh >/dev/null
 
 # Configura topologia antes de processar F4, evitando registrar fluxos sem escopo.
 # O detector so e ligado com prefixos reais e ifIndex de observacao informados.
 if (( WIZARD_RAN )); then
   step "13b/14 Ativar automaticamente os pipelines suportados"
   "$BASE/.venv/bin/python" "$BASE/scripts/install-assistant.py" --apply
+fi
+
+# A publicacao completa ocorre DEPOIS do wizard aplicar blocos, bordas
+# e escopo. Assim instalacao nova e --dashboards em servidores antigos
+# usam exatamente o mesmo provisionador oficial, sem dados fixos.
+if (( GRAFANA )); then
+  step "13c/14 Dashboards oficiais atualizados (Grafana)"
+  DASH_ARGS=(--admin-url "https://$PUBLIC_HOST:8443")
+  if (( WIZARD_RAN )); then
+    VENDOR_DASH=$(python3 -c "import json;print(json.load(open('/root/.orbyflow-install-profile.json'))['cgnat_vendor'])")
+  elif [[ -n "$CGNAT_VENDOR" ]]; then
+    VENDOR_DASH="$CGNAT_VENDOR"
+  elif [[ -n "$A10_IP" ]]; then
+    VENDOR_DASH=a10
+  elif [[ -s /etc/orbymon/dashboard-catalog.env ]]; then
+    VENDOR_DASH=$(sed -n 's/^CGNAT_VENDOR=//p' /etc/orbymon/dashboard-catalog.env)
+    VENDOR_DASH=${VENDOR_DASH:-unknown}
+  elif [[ -s /root/.orbyflow-install-profile.json ]]; then
+    VENDOR_DASH=$(python3 -c "import json;print(json.load(open('/root/.orbyflow-install-profile.json')).get('cgnat_vendor','unknown'))")
+  else
+    VENDOR_DASH=unknown
+  fi
+  DASH_ARGS+=(--cgnat "$VENDOR_DASH")
+  run deploy-live-dashboards.sh "${DASH_ARGS[@]}"
 fi
 
 # O ClickHouse reinicia o Grafana na etapa 13. O systemd pode marcar

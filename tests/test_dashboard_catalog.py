@@ -20,6 +20,18 @@ class Tests(unittest.TestCase):
             self.assertNotIn("/d/orbyflow-cgnat-portas",content)
             self.assertIn("MikroTik",content)
             self.assertTrue((p/"orbyflow-cgnat-portas.json").exists())
+    def test_unknown_cgnat_never_shows_a10_dashboard_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)
+            o.organize(o.ROOT/"grafana"/"dashboards",p,False,"unknown",
+                       "https://flow.example.net:8443")
+            home=json.loads((p/"orbyflow-central.json").read_text())
+            content=" ".join(x["options"]["content"] for x in home["panels"])
+            self.assertNotIn("/d/orbyflow-cgnat-portas",content)
+            self.assertNotIn("/d/orbyflow-cgnat-assinantes",content)
+            self.assertIn("painéis exclusivos A10 ocultos",content)
+            self.assertIn("https://flow.example.net:8443/analise/rapida",content)
+
     def test_quick_link_requires_explicit_https_url(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)

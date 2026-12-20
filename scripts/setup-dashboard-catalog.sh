@@ -16,17 +16,19 @@ fi
 ADMIN_URL_FILE=/etc/orbymon/dashboard-admin-url
 ADMIN_URL=""
 [[ ! -s "$ADMIN_URL_FILE" ]] || ADMIN_URL=$(head -n 1 "$ADMIN_URL_FILE")
-if [[ $# -gt 0 ]]; then
-    [[ $# -eq 2 ]] || {
-        echo "Uso: $0 [--cgnat fabricante | --admin-url https://servidor:8443]" >&2
-        exit 2
-    }
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        --cgnat) VENDOR="$2";;
-        --admin-url) ADMIN_URL="$2";;
-        *) echo "Parametro invalido: $1" >&2; exit 2;;
+        --cgnat)
+            [[ $# -ge 2 ]] || { echo "--cgnat exige fabricante" >&2; exit 2; }
+            VENDOR="$2"
+            shift 2 ;;
+        --admin-url)
+            [[ $# -ge 2 ]] || { echo "--admin-url exige HTTPS do painel" >&2; exit 2; }
+            ADMIN_URL="$2"
+            shift 2 ;;
+        *) echo "Parametro invalido: $1" >&2; exit 2 ;;
     esac
-fi
+done
 # Mesmo ao rodar sem URL, não publica links inventados.
 if [[ -n "$ADMIN_URL" ]]; then
     python3 - "$ADMIN_URL" <<'PY'
@@ -44,10 +46,8 @@ try:
 except ValueError:
     sys.exit("Porta admin invalida")
 PY
-    if [[ "${1:-}" == "--admin-url" ]]; then
-        printf '%s\n' "$ADMIN_URL" > "$ADMIN_URL_FILE"
-        chmod 0600 "$ADMIN_URL_FILE"
-    fi
+    printf '%s\n' "$ADMIN_URL" > "$ADMIN_URL_FILE"
+    chmod 0600 "$ADMIN_URL_FILE"
 fi
 case "$VENDOR" in a10|mikrotik|hillstone|none|unknown) ;; *) exit 2;; esac
 [[ -d "$D" ]]
@@ -60,6 +60,14 @@ for f in "$ARCH"/*.json "$D"/*.json; do
     [[ -f "$f" ]] || continue
     cp "$f" "$TMP/input/"
 done
+# Não expor painel de Portas/scans Huawei em instâncias sem coletor Huawei.
+SOURCE=none
+if [[ -s /etc/orbymon/bidir.json ]]; then
+    SOURCE=$(python3 -c "import json;print(json.load(open('/etc/orbymon/bidir.json')).get('source','none'))")
+fi
+if [[ "$SOURCE" != huawei ]]; then
+    rm -f "$TMP/input/orbyflow-portas-scans.json"
+fi
 CH=()
 [[ ! -f /etc/grafana/provisioning/datasources/orbyflow-clickhouse.yaml ]] || CH+=(--clickhouse)
 ADMIN_ARGS=()
@@ -68,6 +76,12 @@ python3 "$BASE/grafana/organize_dashboards.py" --directory "$TMP/input" --output
 # Preserve originals before any modification. Never delete flow or custom dashboard files.
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)-$$
 install -d -m 0700 "$ARCH/$STAMP"
+if [[ "$SOURCE" != huawei && -f "$D/orbyflow-portas-scans.json" ]]; then
+    # Painel antigo pode ter sido publicado quando a fonte era Huawei.
+    # Preservar no arquivo com timestamp e retirar do provider atual.
+    cp -p "$D/orbyflow-portas-scans.json" "$ARCH/$STAMP/"
+    rm -f "$D/orbyflow-portas-scans.json"
+fi
 for f in "$TMP/output"/*.json; do
     name=$(basename "$f")
     [[ ! -f "$D/$name" ]] || cp -p "$D/$name" "$ARCH/$STAMP/"
@@ -76,7 +90,7 @@ for f in "$TMP/output"/*.json; do
         [[ -s "$D/orbyflow-huawei-consolidado.json" ]] || { echo "Consolidado ausente; originais preservados"; exit 1; }
         install -m 0600 "$f" "$ARCH/$name"; rm -f "$D/$name";;
       orbyflow-cgnat-portas.json|orbyflow-cgnat-assinantes.json)
-        if [[ "$VENDOR" == a10 || "$VENDOR" == unknown ]]; then
+        if [[ "$VENDOR" == a10 ]]; then
           install -o grafana -g grafana -m 0644 "$f" "$D/$name"
         else
           install -m 0600 "$f" "$ARCH/$name"; rm -f "$D/$name"

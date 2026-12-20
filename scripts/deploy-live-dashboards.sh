@@ -84,15 +84,21 @@ if [[ -s /etc/orbymon/bidir.json ]]; then
     --config /etc/orbymon/bidir.json --output "$TMP_DASH/orbyflow-redes-bgp.json" "${CH_ARGS[@]}"
   PYTHONPATH="$BASE/src" "$BASE/.venv/bin/python" "$BASE/grafana/build_transit_networks.py" \
     --config /etc/orbymon/bidir.json --output "$TMP_DASH/orbyflow-asns-monitorados.json" --by-asn "${CH_ARGS[@]}"
-  PYTHONPATH="$BASE/src" "$BASE/.venv/bin/python" "$BASE/grafana/build_port_investigation.py" \
-    --config /etc/orbymon/bidir.json --output "$TMP_DASH/orbyflow-portas-scans.json" "${CH_ARGS[@]}"
-  # Sem os esquemas não publique painel com consultas a tabelas inexistentes.
-  MISSING=$(mariadb orbymon -NBe "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('orby_scan_findings','orby_scan_windows','orby_udp_findings','orby_udp_windows')")
-  if [[ "$MISSING" == 4 ]]; then
-    DASHBOARDS+=" orbyflow-redes-bgp.json orbyflow-asns-monitorados.json orbyflow-portas-scans.json"
+  # Painel Portas/scans é específico da fonte Huawei; em instâncias
+  # MikroTik ou sem coleta não expor 12 painéis sem dados.
+  SOURCE=$(python3 -c "import json; print(json.load(open('/etc/orbymon/bidir.json')).get('source','none'))")
+  DASHBOARDS+=" orbyflow-redes-bgp.json orbyflow-asns-monitorados.json"
+  if [[ "$SOURCE" == huawei ]]; then
+    PYTHONPATH="$BASE/src" "$BASE/.venv/bin/python" "$BASE/grafana/build_port_investigation.py" \
+      --config /etc/orbymon/bidir.json --output "$TMP_DASH/orbyflow-portas-scans.json" "${CH_ARGS[@]}"
+    MISSING=$(mariadb orbymon -NBe "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('orby_scan_findings','orby_scan_windows','orby_udp_findings','orby_udp_windows')")
+    if [[ "$MISSING" == 4 ]]; then
+      DASHBOARDS+=" orbyflow-portas-scans.json"
+    else
+      echo "[AVISO] painel Portas/scans nao publicado: esquemas TCP/UDP = $MISSING/4"
+    fi
   else
-    echo "[AVISO] painel portas/scans nao publicado: faltam tabelas TCP/UDP (encontradas: $MISSING/4)"
-    DASHBOARDS+=" orbyflow-redes-bgp.json orbyflow-asns-monitorados.json"
+    echo "[INFO] Sem painel Huawei de Portas/scans: source=$SOURCE"
   fi
 
 fi
@@ -122,6 +128,8 @@ for name in $DASHBOARDS; do
   install -o grafana -g grafana -m 0644 "$SRC" "$DEST"
   echo "[OK] $name$([[ "$SRC" == *dashboards-clickhouse* ]] && echo ' (ClickHouse)')"
 done
-bash "$BASE/scripts/setup-dashboard-catalog.sh"
+# Passa fabricante CGNAT e URL do admin sem suposicoes: mesmo catalogo
+# em reinstalacao, atualizacao da frota ou install.sh.
+bash "$BASE/scripts/setup-dashboard-catalog.sh" "$@"
 echo "Provisionamento: UIDs dos paineis ativos preservados. Grafana atualizara os arquivos em aproximadamente 30s."
 echo "Coleta NetFlow, NTP, A10 e servicos inalterados."

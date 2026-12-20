@@ -105,7 +105,7 @@ def organize(directory,output,ch,vendor,admin_url=""):
         if group.startswith("Detalhes"): continue
         lines=[]
         for name in files:
-            if name not in available or (name in A10 and vendor not in ("a10","unknown")): continue
+            if name not in available or (name in A10 and vendor != "a10"): continue
             d=available[name]
             lines.append("- ["+d["title"]+"](/d/"+d["uid"]+")")
         if group=="Segurança e investigação":
@@ -118,7 +118,7 @@ def organize(directory,output,ch,vendor,admin_url=""):
         if group=="CGNAT" and vendor=="mikrotik":
             lines.append("\n**MikroTik:** investigação NETMAP usa fluxos Huawei e mapeamento revisado, quando configurado. Os painéis NAT A10 não se aplicam a este modo. Consulte a cobertura NETMAP e o painel administrativo autorizado.")
         if group=="CGNAT" and vendor=="unknown":
-            lines.append("\nFabricante não definido: painéis A10 mantidos, sem afirmar disponibilidade da telemetria.")
+            lines.append("\nFabricante não definido: painéis exclusivos A10 ocultos até confirmar o equipamento CGNAT.")
         if lines:
             home["panels"].append({"id":len(home["panels"])+1,"type":"text","title":group,"gridPos":{"x":0,"y":y,"w":24,"h":max(4,len(lines)+2)},"options":{"mode":"markdown","content":"\n".join(lines)}});y+=max(4,len(lines)+2)
     write(output/"orbyflow-central.json",home)
