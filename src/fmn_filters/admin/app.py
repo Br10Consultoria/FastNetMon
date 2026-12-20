@@ -1438,6 +1438,89 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         return render_template("investigate.html", form=form, results=results, history=history, error=error,
                                tz=tz, tz_choices=TZ_CHOICES, ts=al.fmt_ts, scope_notes=scope_notes)
 
+    # ---------------------------------------------------------------- consultas rapidas: filtro salvo + IP + periodo
+    @app.route("/analise/rapida", methods=["GET", "POST"])
+    def quick_analysis_page():
+        from datetime import datetime as dt, timedelta as td, timezone as dt_timezone
+        from zoneinfo import ZoneInfo
+        from .. import quick_analysis as qa, flow_query as fq
+        from ..abuse_lookup import parse_time, fmt_ts
+        from ..bidir_config import build_scopes
+        data = request.form if request.method == "POST" else request.args
+        saved = store.saved_filters()
+        entries = qa.choices(saved)
+        ident = data.get("filter", "p:trafego-origem")
+        form = {
+            "filter": ident,
+            "ip": data.get("ip", ""),
+            "period": data.get("period", "60"),
+            "start": data.get("start", ""),
+            "end": data.get("end", ""),
+            "tz": data.get("tz", "America/Bahia"),
+            "side": data.get("side", "any"),
+            "limit": data.get("limit", "50"),
+            "name": data.get("name", ""),
+        }
+        if form["tz"] not in TZ_CHOICES:
+            form["tz"] = "America/Sao_Paulo"
+        if form["period"] not in ("15", "60", "180", "360", "1440", "custom"):
+            form["period"] = "60"
+        tz = dt_timezone.utc if form["tz"] == "UTC" else ZoneInfo(form["tz"])
+        result, error, chart, expr, selected = None, None, "", "", None
+        try:
+            selected = qa.selected(form["filter"], saved)
+        except ValueError as exc:
+            error = str(exc)
+        if request.method == "POST" and selected is not None:
+            try:
+                action = data.get("action", "executar")
+                if action not in ("executar", "favoritar"):
+                    raise ValueError("ação inválida")
+                if action == "favoritar":
+                    name = form["name"].strip()
+                    if not 3 <= len(name) <= 80:
+                        raise ValueError("nome do favorito deve ter entre 3 e 80 caracteres")
+                    # Salvar o modelo (com {ip}) e não o IP consultado.
+                    # Um filtro salvo sem parâmetro recebe o IP em tempo de consulta.
+                    store.save_filter(name, selected["expr"], selected["description"][:300], g.user["username"])
+                    audit("filtro_favorito", name)
+                    flash("Filtro favorito salvo. Escolha-o na lista de consultas.")
+                    saved = store.saved_filters()
+                    entries = qa.choices(saved)
+                else:
+                    expr = qa.compile_for_ip(selected["expr"], form["ip"], form["side"])
+                    limit = int(form["limit"])
+                    if not 1 <= limit <= 500:
+                        raise ValueError("quantidade entre 1 e 500")
+                    if form["period"] == "custom":
+                        start, end = parse_time(form["start"], tz), parse_time(form["end"], tz)
+                        if not start or not end:
+                            raise ValueError("início/fim inválido. Ex.: 2026-12-20 11:30:00")
+                    else:
+                        end = dt.now(dt_timezone.utc).replace(tzinfo=None, microsecond=0)
+                        start = end - td(minutes=int(form["period"]))
+                    cfg = config.bidir()
+                    profile = config.profile(cfg)
+                    mode = selected["mode"] if selected["mode"] in fq.MODES else "dstip"
+                    result = fq.run(expr, start, end, mode, "bytes", limit,
+                                    config.p.flow_root / cfg["source"],
+                                    fq.macros(cfg, profile),
+                                    lock_path=str(config.p.query_lock))
+                    nat = None
+                    if cfg.get("nat_socket"):
+                        from ..a10_nat import lookup_many
+                        nat = functools.partial(lookup_many, cfg["nat_socket"], timeout=5.0)
+                    fq.annotate(result, build_scopes(cfg, profile),
+                                {int(i): n for i, n in store.interfaces()}, geo=geo(), nat=nat)
+                    chart = fq.svg_series(result.series)
+                    audit("analise_rapida", "%s | %s | %s a %s" %
+                          (selected["name"][:80], form["ip"], start, end))
+            except (ValueError, fq.QueryError) as exc:
+                error = str(exc)
+        return render_template("analysis_quick.html", form=form, choices=entries, selected=selected,
+                               result=result, chart=chart, error=error, expr=expr,
+                               human=fq.human, tz=tz, tz_choices=TZ_CHOICES, ts=fmt_ts)
+
     # ---------------------------------------------------------------- analise avancada (nfdump)
     @app.route("/analise", methods=["GET", "POST"])
     def analysis():
