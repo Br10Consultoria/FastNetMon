@@ -24,6 +24,7 @@ class FleetUpdateTests(unittest.TestCase):
     def test_update_fails_closed_and_does_not_modify_services(self):
         text=UPD.read_text()
         for expected in ("MODE=check","git status --porcelain","git ls-remote origin",
+                         "CGNAT_VENDOR=","a10|mikrotik|hillstone|none",
                          "git merge-base --is-ancestor","git worktree add --detach",
                          "unittest discover -s tests -q","git merge --ff-only",
                          "mariadb-dump --single-transaction",
