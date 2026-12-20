@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 import sys,re
 u=sys.argv[1]
 p=urlsplit(u)
-if (not u or len(u)>240 or re.search(r"[\\s\\x00-\\x1f\\x7f<>()\\[\\]\\x5c]",u)
+if (not u or len(u)>240 or any(c.isspace() or ord(c)<32 or ord(c)==127 or ord(c)==92 or c in "<>()[]" for c in u)
         or p.scheme!="https" or not p.hostname or p.username or p.password or p.query or p.fragment
         or ".." in p.path):
     sys.exit("URL admin invalida: use https://host:8443 sem credenciais")
