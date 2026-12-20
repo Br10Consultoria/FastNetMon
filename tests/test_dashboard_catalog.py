@@ -32,6 +32,21 @@ class Tests(unittest.TestCase):
             self.assertIn("painéis exclusivos A10 ocultos",content)
             self.assertIn("https://flow.example.net:8443/analise/rapida",content)
 
+    def test_official_dashboards_are_locked_and_inactive_mikrotik_hidden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)
+            o.organize(o.ROOT/"grafana"/"dashboards",p,False,"a10",
+                       "https://flow.example.net:8443",mikrotik_active=False)
+            home=json.loads((p/"orbyflow-central.json").read_text())
+            content=" ".join(x["options"]["content"] for x in home["panels"])
+            self.assertFalse(home["editable"])
+            self.assertNotIn("MikroTik — IPs, Redes e Interfaces",content)
+            self.assertIn("Consultas rápidas",content)
+            managed=json.loads((p/"orbyflow-huawei-consolidado.json").read_text())
+            self.assertFalse(managed["editable"])
+        provider=(o.ROOT/"grafana"/"provisioning"/"dashboards"/"orbymon.yml").read_text()
+        self.assertIn("allowUiUpdates: false",provider)
+
     def test_quick_link_requires_explicit_https_url(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)
