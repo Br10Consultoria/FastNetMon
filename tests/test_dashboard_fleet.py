@@ -43,6 +43,8 @@ class FleetDashboardTests(unittest.TestCase):
         self.assertIn("orbyflow-grupos-asn.json", script)
         self.assertIn("orbyflow-c2-botnets.json", script)
         self.assertIn("orbyflow-analise-ataques.json", script)
+        self.assertIn('if [[ "$SOURCE" == huawei ]]; then', script)
+        self.assertIn('DASHBOARDS+=" orbyflow-portas-scans.json"', script)
 
     def test_catalog_accepts_two_options_and_hides_unconfirmed_a10(self):
         script = (SCRIPT / "setup-dashboard-catalog.sh").read_text()
@@ -51,6 +53,8 @@ class FleetDashboardTests(unittest.TestCase):
         self.assertIn('--admin-url)', script)
         self.assertIn('if [[ "$VENDOR" == a10 ]]; then', script)
         self.assertNotIn('if [[ "$VENDOR" == a10 || "$VENDOR" == unknown ]]; then', script)
+        self.assertIn('rm -f "$TMP/input/orbyflow-portas-scans.json"', script)
+        self.assertIn('cp -p "$D/orbyflow-portas-scans.json" "$ARCH/$STAMP/"', script)
 
 if __name__ == "__main__":
     unittest.main()
