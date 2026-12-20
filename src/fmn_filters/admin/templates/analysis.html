@@ -39,6 +39,13 @@
       <label>ifIndex saída <input name="ui_outif" value="{{ builder.ui_outif }}" placeholder="369"></label>
       <label>Bytes por fluxo maiores que <input name="ui_bytes_min" value="{{ builder.ui_bytes_min }}" placeholder="1048576"></label>
       <label>Pacotes por fluxo maiores que <input name="ui_packets_min" value="{{ builder.ui_packets_min }}" placeholder="10000"></label>
+      <label>Bytes por fluxo menores que <input name="ui_bytes_max" value="{{ builder.ui_bytes_max }}" placeholder="1048576"></label>
+      <label>Pacotes por fluxo menores que <input name="ui_packets_max" value="{{ builder.ui_packets_max }}" placeholder="10000"></label>
+      <label>Duração mínima por fluxo (ms) <input name="ui_duration_min" value="{{ builder.ui_duration_min }}" placeholder="500"></label>
+      <label>ASN origem <input name="ui_src_asn" value="{{ builder.ui_src_asn }}" placeholder="15169"></label>
+      <label>ASN destino <input name="ui_dst_asn" value="{{ builder.ui_dst_asn }}" placeholder="32934"></label>
+      <label>Tipo ICMP (0–255) <input name="ui_icmp_type" value="{{ builder.ui_icmp_type }}" placeholder="8"></label>
+      <label>Código ICMP (0–255) <input name="ui_icmp_code" value="{{ builder.ui_icmp_code }}" placeholder="0"></label>
     </div>
     <div class="inline">
       <label>Juntar ao filtro atual
