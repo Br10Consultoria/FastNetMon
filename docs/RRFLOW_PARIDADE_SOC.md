@@ -92,9 +92,44 @@ selecionam tráfego, não inferem ataque pelo contato.
 | IRR / Looking Glass por roteador | Pendente | Criar fonte confiável somente leitura |
 | Scanner de portas | Pendente | Restringir a alvos autorizados e quotas |
 | Painéis pessoais de gráficos/tabelas | Pendente | Persistência e permissões próprias |
-| Correlação de scans com assinantes | Parcial via F4; investigação manual | Desambiguar NAT por porta/hora |
+| Correlação de scans com assinantes | Candidatos em scans horizontais com porta preservada na branch | Desambiguar NAT com porta pública/hora exatas |
 | Ranking completo de flag/país/sub-redes | Parcial | Expandir análise do resultado bruto |
 | Mitigação | **Excluída por solicitação** | Nenhuma alteração |
+
+### Investigação passiva por candidatos de assinante CGNAT (etapa adicional)
+
+`Central de investigação → abrir achado TCP/UDP` (admin). Na ocorrência
+selecionada, a tela mostra uma seção **Correlação de varreduras por IP
+privado (Huawei + A10)** que considera até **3 janelas recentes** do
+achado horizontal de saída e no máximo **50 destinos** por janela
+armazenados na evidência. Cada consulta é limitada a 2 segundos, em
+índice `ix_flow_local_time`, e retorna no máximo 30 candidatos.
+A fonte é `orby_flow_minute`, na qual `subscriber_ip` foi previamente
+resolvido pela tabela de eventos do A10 no processo de ingestão.
+
+**Requisitos explícitos antes de mostrar candidatos**:
+- IP público deve estar em `cgnat_pools` no perfil ativo.
+- O achado deve ter sentido `out` e tipo `horizontal`.
+- A **porta remota de destino** precisa estar preservada pelo
+  `keep_ports`. Para a amostra TCP/9200 de `45.238.171.120`,
+  como o rollup a transformou em zero, a função mostra
+  `port_collapsed` e **nenhuma atribuição**.
+- Para TCP/22 e /23 preservadas, cruza apenas IP público, protocolo,
+  porta, intervalo do achado e destinos observados no JSON.
+- `subscriber_ip` vazio é contabilizado separadamente como não resolvido.
+  Registros com erro ou limite retornam estado incompleto; resultado vazio
+  não prova ausência de tráfego.
+- Atribuição é **candidata** e nunca inequívoca sem fluxo original e
+  IP:porta pública + instante + histórico NAT. Nenhuma mudança em
+  detectores, pools, retenção, notificações ou mitigação.
+
+O objetivo não é reprocessar todos os fluxos, mas conectar a UI de scans
+às evidências que já existem com custo limitado.
+
+Teste:
+```bash
+PYTHONPATH=src /opt/orbymon/.venv/bin/python -m unittest discover -s tests -p 'test_scan_subscribers.py' -v
+```
 
 ### Classificação de IP protegido não confirma dedicado
 
