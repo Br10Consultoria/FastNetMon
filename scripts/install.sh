@@ -47,7 +47,7 @@ while [[ $# -gt 0 ]]; do
     --sem-grafana) GRAFANA=0; shift ;;
     --sem-geoip) GEOIP=0; shift ;;
     --nao-perguntar) ASK=0; shift ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "opcao desconhecida: $1 (use --help)" >&2; exit 1 ;;
   esac
 done
@@ -331,6 +331,11 @@ if (( GRAFANA )); then
     VENDOR_DASH="$CGNAT_VENDOR"
   elif [[ -n "$A10_IP" ]]; then
     VENDOR_DASH=a10
+  elif [[ -s /etc/orbymon/dashboard-catalog.env ]]; then
+    VENDOR_DASH=$(sed -n 's/^CGNAT_VENDOR=//p' /etc/orbymon/dashboard-catalog.env)
+    VENDOR_DASH=${VENDOR_DASH:-unknown}
+  elif [[ -s /root/.orbyflow-install-profile.json ]]; then
+    VENDOR_DASH=$(python3 -c "import json;print(json.load(open('/root/.orbyflow-install-profile.json')).get('cgnat_vendor','unknown'))")
   else
     VENDOR_DASH=unknown
   fi
