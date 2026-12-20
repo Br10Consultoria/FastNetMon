@@ -1,5 +1,6 @@
 """Organiza navegação e consolida dashboards sem alterar consultas originais."""
-import argparse,copy,json,os
+import argparse,copy,json,os,re
+from urllib.parse import urlsplit
 from pathlib import Path
 from html import escape
 ROOT=Path(__file__).resolve().parents[1]
@@ -39,7 +40,27 @@ def consolidate(ch):
             row["panels"].append(p)
     return d
 
-def organize(directory,output,ch,vendor):
+def validated_admin_url(url):
+    """Publicar link somente quando endereço HTTPS foi explicitamente informado."""
+    if not url:
+        return ""
+    if not isinstance(url,str) or len(url)>240 or re.search(r"[\\s\\x00-\\x1f\\x7f<>()\\[\\]\\x5c]",url):
+        raise ValueError("URL do painel administrativo inválida")
+    p=urlsplit(url)
+    if p.scheme!="https" or not p.hostname or p.username or p.password or p.query or p.fragment:
+        raise ValueError("Informe URL HTTPS absoluta, sem login, query ou fragmento")
+    try:
+        if p.port is not None and not 1<=p.port<=65535:
+            raise ValueError("porta inválida")
+    except ValueError as exc:
+        raise ValueError("porta da URL administrativa inválida") from exc
+    if p.path and (not p.path.startswith("/") or ".." in p.path):
+        raise ValueError("caminho da URL administrativa inválido")
+    return url.rstrip("/")
+
+
+def organize(directory,output,ch,vendor,admin_url=""):
+    admin_url=validated_admin_url(admin_url)
     output.mkdir(parents=True,exist_ok=True)
     available={}
     for _,files in GROUPS:
@@ -87,6 +108,13 @@ def organize(directory,output,ch,vendor):
             if name not in available or (name in A10 and vendor not in ("a10","unknown")): continue
             d=available[name]
             lines.append("- ["+d["title"]+"](/d/"+d["uid"]+")")
+        if group=="Segurança e investigação":
+            if admin_url:
+                lines.insert(0,"- [Consultas rápidas — filtros salvos, IP e período]("+admin_url+"/analise/rapida)")
+                lines.insert(1,"- [Análise avançada — nfdump]("+admin_url+"/analise)")
+            else:
+                lines.insert(0,"**Consultas rápidas / Análise avançada:** no painel administrativo autenticado do OrbyFlow"
+                             " (porta HTTPS 8443 por padrão). Configure o link em `setup-dashboard-catalog.sh --admin-url URL_HTTPS`.")
         if group=="CGNAT" and vendor=="mikrotik":
             lines.append("\n**MikroTik:** investigação NETMAP usa fluxos Huawei e mapeamento revisado, quando configurado. Os painéis NAT A10 não se aplicam a este modo. Consulte a cobertura NETMAP e o painel administrativo autorizado.")
         if group=="CGNAT" and vendor=="unknown":
@@ -100,5 +128,6 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--directory",type=Path,required=True);p.add_argument("--output",type=Path,required=True)
     p.add_argument("--clickhouse",action="store_true");p.add_argument("--vendor",choices=("a10","mikrotik","hillstone","none","unknown"),default="unknown")
-    a=p.parse_args();organize(a.directory,a.output,a.clickhouse,a.vendor)
+    p.add_argument("--admin-url",default="",help="endereço HTTPS público ou interno do painel admin, opcional")
+    a=p.parse_args();organize(a.directory,a.output,a.clickhouse,a.vendor,a.admin_url)
 if __name__=="__main__": main()
