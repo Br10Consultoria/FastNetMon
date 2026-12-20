@@ -1,0 +1,121 @@
+{% extends "base.html" %}{% block title %}Consultas rápidas{% endblock %}
+{% block body %}
+<h1>Consultas rápidas — tráfego e investigação</h1>
+<p class="muted">Selecione um filtro pronto ou um favorito, informe o IP e o período e clique em Investigar.
+Os filtros analisam <b>NetStream amostrado</b> e não comprovam ataque ou titularidade.
+Para um IP de pool CGNAT, o tráfego agregado pode incluir vários assinantes.</p>
+<form method="post" class="card" autocomplete="off">
+  {% include "_csrf.html" %}
+  <div class="grid">
+    <label>Consulta salva
+      <select name="filter" required>
+        {% for cat, group in choices|groupby('category') %}
+        <optgroup label="{{ cat }}">
+          {% for c in group %}
+          <option value="{{ c.id }}" {{ 'selected' if form.filter == c.id }}>{{ c.name }}</option>
+          {% endfor %}
+        </optgroup>
+        {% endfor %}
+      </select>
+      <small>Inclui filtros nfdump cadastrados no menu Análise avançada.</small>
+    </label>
+    <label>IP a investigar
+      <input name="ip" value="{{ form.ip }}" placeholder="45.238.171.120 ou 100.64.68.214" required>
+      <small>IPv4 ou IPv6. O parâmetro é validado antes de montar o filtro.</small>
+    </label>
+    <label>Período
+      <select name="period">
+        {% for v, label in (('15','15 minutos'),('60','1 hora'),('180','3 horas'),('360','6 horas'),('1440','24 horas'),('custom','Personalizado')) %}
+        <option value="{{ v }}" {{ 'selected' if v == form.period }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+  <details>
+    <summary>Opções adicionais — período exato e filtro salvo</summary>
+    <div class="grid">
+      <label>Início (período personalizado)
+        <input name="start" value="{{ form.start }}" placeholder="2026-12-20 11:30:00">
+      </label>
+      <label>Fim (período personalizado)
+        <input name="end" value="{{ form.end }}" placeholder="2026-12-20 11:40:00">
+      </label>
+      <label>Fuso horário
+        <select name="tz">
+          {% for v in tz_choices %}
+            <option value="{{ v }}" {{ 'selected' if v == form.tz }}>{{ v }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Posição do IP em filtros sem marcador {ip}
+        <select name="side">
+          <option value="any" {{ 'selected' if form.side == 'any' }}>Origem ou destino</option>
+          <option value="src" {{ 'selected' if form.side == 'src' }}>Somente origem</option>
+          <option value="dst" {{ 'selected' if form.side == 'dst' }}>Somente destino</option>
+        </select>
+      </label>
+      <label>Máximo de linhas
+        <input name="limit" type="number" min="1" max="500" value="{{ form.limit }}">
+      </label>
+    </div>
+    <p class="muted">Para criar um filtro reutilizável com IP variável, salve uma expressão com <code>{ip}</code>
+      no campo do endereço, por exemplo: <code>src ip {ip} and proto tcp and dst port 22</code>.
+      Os filtros sem esse marcador recebem uma condição adicional pelo IP informado.</p>
+  </details>
+  <div class="inline">
+    <button type="submit" name="action" value="executar">Investigar tráfego</button>
+    <a href="{{ url_for('analysis') }}">Análise avançada e criação de filtros</a>
+  </div>
+  <hr>
+  <div class="inline">
+    <label>Salvar seleção como favorito
+      <input name="name" value="{{ form.name }}" placeholder="Ex.: Scan SSH dos clientes" maxlength="80">
+    </label>
+    <button type="submit" name="action" value="favoritar" class="secondary">Salvar favorito reutilizável</button>
+  </div>
+  {% if selected %}<p class="muted">Selecionado: <b>{{ selected.name }}</b> — {{ selected.description }}<br>
+  Modelo: <code class="detail">{{ selected.expr }}</code></p>{% endif %}
+</form>
+
+{% if error %}<p class="flash">{{ error }}</p>{% endif %}
+
+{% if result %}
+<section class="card">
+  <h2>Resultado: {{ selected.name }}</h2>
+  <p class="muted">IP: <code>{{ form.ip }}</code> ·
+    {{ ts(result.start, tz) }} a {{ ts(result.end, tz) }} ·
+    {{ result.files }} arquivo(s) · {{ '%.1f'|format(result.elapsed) }} s</p>
+  <p class="muted">Filtro aplicado: <code class="detail">{{ expr }}</code></p>
+  {% set s = result.summary %}
+  <div class="stats">
+    <div><span>Fluxos</span><b>{{ '{:,.0f}'.format((s.get('flows') or 0)|float).replace(',', '.') }}</b></div>
+    <div><span>Volume</span><b>{{ human((s.get('bytes') or 0)|float, 'B') }}</b></div>
+    <div><span>Pacotes estimados</span><b>{{ human((s.get('packets') or 0)|float, '') }}</b></div>
+    <div><span>Taxa média</span><b>{{ human((s.get('avg_bps') or 0)|float, 'bps') }}</b></div>
+  </div>
+  {% if chart %}<div class="chartbox">{{ chart|safe }}</div>{% endif %}
+  {% for note in result.notes %}<p class="warn">{{ note }}</p>{% endfor %}
+  {% if result.rows %}
+  <div class="scroll"><table>
+    <tr>{% for c in result.columns %}<th>{{ c }}</th>{% endfor %}<th>Investigação</th></tr>
+    {% for r in result.rows %}
+    <tr>
+      {% for c in result.columns %}
+        {% set v = r[c] %}
+        <td>{% if c == 'Bytes' %}{{ human(v, 'B') }}{% elif c == 'bps' %}{{ human(v, 'bps') }}
+          {% elif c == 'pps' %}{{ human(v, 'pps') }}{% else %}
+          {{ v }}{% if r._tags.get(c) %}<small class="muted"> · {{ r._tags[c] }}</small>{% endif %}
+          {% endif %}</td>
+      {% endfor %}
+      <td>{% set dest = r.get('IP de destino') or r.get('Destino') or r.get('IP de origem') or r.get('Origem') %}
+        {% if dest %}<a href="{{ url_for('investigate', ip=dest) }}">Histórico do IP</a>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table></div>
+  <p class="muted">Os rankings mostram somente os resultados carregados. O fator de amostragem limita a
+    interpretação de pacotes, fluxos e destinos; não confirma conexões estabelecidas.</p>
+  {% else %}<p class="muted">Nenhum fluxo correspondeu ao filtro nesse período. Verifique a retenção e a origem.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}
