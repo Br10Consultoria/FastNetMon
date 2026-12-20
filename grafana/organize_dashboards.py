@@ -44,7 +44,7 @@ def validated_admin_url(url):
     """Publicar link somente quando endereço HTTPS foi explicitamente informado."""
     if not url:
         return ""
-    if not isinstance(url,str) or len(url)>240 or re.search(r"[\\s\\x00-\\x1f\\x7f<>()\\[\\]\\x5c]",url):
+    if not isinstance(url,str) or len(url)>240 or any(c.isspace() or ord(c)<32 or ord(c)==127 or ord(c)==92 or c in "<>()[]" for c in url):
         raise ValueError("URL do painel administrativo inválida")
     p=urlsplit(url)
     if p.scheme!="https" or not p.hostname or p.username or p.password or p.query or p.fragment:
