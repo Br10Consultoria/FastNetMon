@@ -24,6 +24,7 @@ class Tests(unittest.TestCase):
                 self.assertIn("${src_ip:sqlstring}",q)
                 self.assertIn("${dst_ip:sqlstring}",q)
                 self.assertIn("${porta:sqlstring}",q)
+                self.assertIn("${iface:sqlstring}",q)
                 self.assertIn("${proto:sqlstring}='"+proto+"'",q)
                 self.assertIn("JSON_SEARCH(detail",q)
                 self.assertIn("JSON_CONTAINS(detail",q)
