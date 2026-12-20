@@ -10,7 +10,7 @@ class Tests(unittest.TestCase):
             d=build(ch,cfg,profile)
             self.assertEqual(len(d["panels"]),12)
             self.assertEqual([p["type"] for p in d["panels"]],["timeseries","timeseries","table","table","table","table","timeseries","table","timeseries","table","table","table"])
-            self.assertEqual(len({p["id"] for p in d["panels"]}),10)
+            self.assertEqual(len({p["id"] for p in d["panels"]}),12)
             for idx,table in ((6,"orby_scan_findings"),(7,"orby_scan_findings"),(8,"orby_udp_findings"),(9,"orby_udp_findings")):
                 self.assertIn("FROM "+table+" WHERE",d["panels"][idx]["targets"][0]["rawSql"])
                 self.assertEqual(d["panels"][idx]["datasource"]["uid"],"orbyflow-mysql")
@@ -35,7 +35,14 @@ class Tests(unittest.TestCase):
                 self.assertIn("TIMESTAMPDIFF(SECOND",sql)
                 self.assertIn("GROUP BY bucket_end,metric ORDER BY time,metric",sql)
                 self.assertNotIn("$__timeGroupAlias",sql)
-                self.assertNotIn("${porta",sql)
+                self.assertIn("${porta:sqlstring}",sql)
+                self.assertIn("${proto:sqlstring}",sql)
+                self.assertIn("${sentido:sqlstring}",sql)
+
+            for idx in (6,7,8,9):
+                self.assertIn("filtros aplicados",d["panels"][idx]["title"])
+            for idx in (10,11):
+                self.assertIn("Cobertura do detector",d["panels"][idx]["title"])
 
             for idx in (6,7,8,9):
                 sql=d["panels"][idx]["targets"][0]["rawSql"]
