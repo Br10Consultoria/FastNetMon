@@ -59,6 +59,15 @@ def _counter(name: str, raw: str, maxval: int) -> str:
     return f"{name} > {int(raw)}"
 
 
+def _number(name: str, raw: str, minimum: int, maximum: int, prefix: str) -> str:
+    raw = raw.strip()
+    if not raw:
+        return ""
+    if not raw.isascii() or not raw.isdigit() or not minimum <= int(raw) <= maximum:
+        raise ValueError(f"{name}: informe valor entre {minimum} e {maximum}")
+    return prefix + str(int(raw))
+
+
 def compose(form, existing="") -> str:
     """Acrescenta um bloco guiado à expressão manual e devolve filtro nfdump."""
     scope = str(form.get("ui_scope", "any") or "any")
@@ -75,6 +84,18 @@ def compose(form, existing="") -> str:
     if proto in ("icmp", "icmp6", "gre", "esp") and (sports or dports):
         raise ValueError("portas TCP/UDP não se aplicam ao protocolo selecionado")
     parts += [sports, dports, FLAGS[flags]]
+    parts.extend((
+        _number("ASN origem", str(form.get("ui_src_asn", "")), 1, 4294967295, "src as "),
+        _number("ASN destino", str(form.get("ui_dst_asn", "")), 1, 4294967295, "dst as "),
+    ))
+    icmp_type = str(form.get("ui_icmp_type", "")).strip()
+    icmp_code = str(form.get("ui_icmp_code", "")).strip()
+    if (icmp_type or icmp_code) and proto not in ("icmp", "icmp6"):
+        raise ValueError("tipo/código ICMP exigem protocolo ICMP ou ICMPv6")
+    parts += [
+        _number("tipo ICMP", icmp_type, 0, 255, "icmp-type "),
+        _number("código ICMP", icmp_code, 0, 255, "icmp-code "),
+    ]
     for field, label in (("ui_inif", "in if"), ("ui_outif", "out if")):
         raw = str(form.get(field, "")).strip()
         if raw:
@@ -82,7 +103,10 @@ def compose(form, existing="") -> str:
                 raise ValueError(f"{label}: índice de interface inválido")
             parts.append(f"{label} {int(raw)}")
     parts += [_counter("bytes", str(form.get("ui_bytes_min", "")), 10**15),
-              _counter("packets", str(form.get("ui_packets_min", "")), 10**15)]
+              _counter("packets", str(form.get("ui_packets_min", "")), 10**15),
+              _number("máximo de bytes", str(form.get("ui_bytes_max", "")), 0, 10**15, "bytes < "),
+              _number("máximo de pacotes", str(form.get("ui_packets_max", "")), 0, 10**15, "packets < "),
+              _number("duração mínima (ms)", str(form.get("ui_duration_min", "")), 0, 10**12, "duration > ")]
     clauses = [x for x in parts if x]
     if not clauses:
         raise ValueError("escolha pelo menos um critério do construtor")
