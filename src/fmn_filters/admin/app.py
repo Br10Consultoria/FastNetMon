@@ -400,7 +400,8 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                               ORBYMON_NOTIFY_SCAN_UDP="1" if f.get("scan_udp")=="1" else "0",
                               ORBYMON_NOTIFY_SCAN_AUDIT="1" if f.get("scan_audit")=="1" else "0",
                               ORBYMON_NOTIFY_SCAN_REMINDER_MIN=str(scan_reminder),
-                              ORBYMON_NOTIFY_C2_NETMAP="1" if f.get("c2_netmap")=="1" else "0")
+                              ORBYMON_NOTIFY_C2_NETMAP="1" if f.get("c2_netmap")=="1" else "0",
+                               ORBYMON_NOTIFY_C2_EVENTS="1" if f.get("c2_events")=="1" else "0")
                 # Opcional: atividade OBSERVADA na faixa de portas, nunca
                 # percentual de traducoes simultaneas no CGNAT.
                 pct=int(f.get("port_diversity_pct","80"))
@@ -1440,6 +1441,9 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         f = request.form if request.method == "POST" else request.args
         saved = store.saved_filters()
         form = {k: f.get(k, "") for k in ("expr", "start", "end", "name", "description")}
+        builder = {k: f.get(k, "") for k in ("ui_scope", "ui_src", "ui_dst", "ui_proto",
+                   "ui_sports", "ui_dports", "ui_flags", "ui_inif", "ui_outif", "ui_bytes_min",
+                   "ui_packets_min", "ui_join", "ui_negate")}
         form["mode"] = f.get("mode") if f.get("mode") in fq.MODES else "dstip"
         form["order"] = f.get("order") if f.get("order") in fq.ORDERS else "bytes"
         form["limit"] = f.get("limit") or "20"
@@ -1463,6 +1467,12 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 return {"nome": name, "filtro": form["expr"].strip()}
             safe("filtro_salvo", apply, "Filtro salvo.")
             saved = store.saved_filters()
+        elif request.method == "POST" and action == "montar":
+            try:
+                from ..filter_builder import compose
+                form["expr"] = compose(f, form["expr"])
+            except ValueError as exc:
+                error = str(exc)
         elif request.method == "POST" and action == "excluir":
             def apply_del():
                 if not store.delete_filter(int(f.get("fid", "0"))):
@@ -1498,7 +1508,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                        "@assinantes", "@src_assinantes", "@dst_assinantes", "@infra"]
         return render_template("analysis.html", form=form, result=result, error=error, chart=chart, saved=saved,
                                modes=fq.MODES, orders=fq.ORDERS, tz=tz, tz_choices=TZ_CHOICES, ts=fmt_ts,
-                               human=fq.human, macro_names=macro_names)
+                               human=fq.human, macro_names=macro_names, builder=builder)
 
     # ---------------------------------------------------------------- alarmes por filtro
     @app.route("/alarmes")
