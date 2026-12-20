@@ -54,7 +54,15 @@ class TestAnalysisDrilldown(unittest.TestCase):
         self.assertIn("form.update(prefill(request.args))",app)
         self.assertIn('not form.get("drilldown")',app)
         self.assertIn("Consulta preparada a partir do Grafana",template)
-        self.assertNotIn("run=1",template)
+        # run=1 faz parte dos links legados de filtros salvos e é legítimo.
+        # A garantia de segurança é que o drilldown do Grafana não execute
+        # consultas automaticamente, mesmo se alguém anexar run=1 na URL.
+        self.assertIn("form.update(prefill(request.args))",app)
+        self.assertIn('(f.get("run") and not form.get("drilldown"))',app)
+        grafana=(ROOT/"grafana/build_port_investigation.py").read_text()
+        self.assertIn("Preparar investigação no Admin",grafana)
+        self.assertNotIn("run=1",grafana)
+        self.assertIn("run=1",template)
 
 if __name__ == "__main__":
     unittest.main()
