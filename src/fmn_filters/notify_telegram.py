@@ -61,6 +61,7 @@ class Settings:
     grafana_url: str = ""
     tz: str = "America/Bahia"
     site: str = ""
+    notify_c2_events: bool = False  # coincidencia com IOC nao equivale a ataque
 
     @classmethod
     def from_env(cls, env=os.environ):
@@ -72,6 +73,7 @@ class Settings:
                 int(env.get("ORBYMON_NOTIFY_REMINDER_MIN", "30")), int(env.get("ORBYMON_NOTIFY_CLOSE_AFTER_MIN", "20")),
                 env.get("ORBYMON_GRAFANA_URL", "").strip().rstrip("/"), env.get("ORBYMON_TZ", "America/Bahia").strip(),
                 env.get("ORBYMON_SITE_NAME", "").strip())
+        s.notify_c2_events = env.get("ORBYMON_NOTIFY_C2_EVENTS", "0") == "1"
         if s.min_severity not in SEVERITY_ORDER:
             raise ValueError("ORBYMON_NOTIFY_MIN_SEVERITY deve ser warning, high ou critical")
         if not (5 <= s.reminder_min <= 1440 and 5 <= s.close_after_min <= 1440):
@@ -142,6 +144,11 @@ def fmt_estimated_bytes(value):
         if amount >= size:
             return ("%.1f %s" % (amount / size, unit)).replace(".", ",")
     return "%d B" % amount
+
+
+def is_c2_event(ev):
+    """C2 do produtor de indicadores, independente da severidade numerica."""
+    return ev.get("detection") == "c2" or str(ev.get("rule_name", "")).startswith("C2/botnet:")
 
 
 def is_c2_incident(inc):
@@ -362,7 +369,8 @@ def process(db, telegram, settings, now=None, identify=None):
     """Uma rodada. Retorna contadores. Sempre faz commit do que foi enviado."""
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(tzinfo=None, microsecond=0)
     fmt = Formatter(settings, identify)
-    stats = {"enviadas": 0, "ignoradas_severidade": 0, "agrupadas": 0, "encerradas": 0, "excedentes": 0}
+    stats = {"enviadas": 0, "ignoradas_severidade": 0, "ignoradas_c2": 0,
+             "agrupadas": 0, "encerradas": 0, "excedentes": 0}
     budget = MAX_MESSAGES_PER_RUN
     with db.cursor() as cur:
         cur.execute("UPDATE orby_attack_events SET notified_at=%s WHERE notified_at IS NULL AND event_time < %s",
@@ -373,6 +381,14 @@ def process(db, telegram, settings, now=None, identify=None):
     overflow = 0
     for ev in events:
         with db.cursor() as cur:
+            if is_c2_event(ev) and not settings.notify_c2_events:
+                # Silencia SOMENTE o canal Telegram; eventos e detalhes permanecem
+                # no banco e nos dashboards. Evita backlog retroativo ao reativar.
+                stats["ignoradas_c2"] += 1
+                cur.execute("UPDATE orby_attack_events SET notified_at=%s WHERE event_id=%s",
+                            (now, ev["event_id"]))
+                db.commit()
+                continue
             if SEVERITY_ORDER.get(ev["severity"], 0) < SEVERITY_ORDER[settings.min_severity]:
                 stats["ignoradas_severidade"] += 1
                 cur.execute("UPDATE orby_attack_events SET notified_at=%s WHERE event_id=%s", (now, ev["event_id"]))
@@ -427,7 +443,8 @@ last_sent=%s WHERE incident_key=%s""", (inc["events"], inc["peak_bps"], inc["pea
         stale = [dict(zip(INCIDENT_FIELDS, r)) for r in cur.fetchall()]
     for inc in stale:
         with db.cursor() as cur:
-            if inc["last_sent"] is not None:           # so encerra no Telegram o que foi avisado
+            if inc["last_sent"] is not None and (settings.notify_c2_events or not is_c2_incident(inc)):
+                # C2 desabilitado: nao enviar encerramentos de incidentes antigos.
                 telegram.send(fmt.closed(inc))
             cur.execute("UPDATE orby_notify_incidents SET closed_at=%s WHERE incident_key=%s",
                         (now, inc["incident_key"]))
