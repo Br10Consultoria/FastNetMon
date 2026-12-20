@@ -72,6 +72,10 @@ def build(ch,cfg,profile,admin_url=""):
             elif title == "Ranking de IPs de destino":
                 field = "IP"
                 query = 'ip=${__value.raw}&side=dst'
+            elif title in ("Achados TCP globais recentes — filtros aplicados",
+                          "Candidatos UDP recentes — filtros aplicados"):
+                field = "Origem"
+                query = 'ip=${__value.raw}&side=src'
             if query:
                 url = admin_url + "/analise?" + query + "&from_ms=${__from}&to_ms=${__to}"
                 p["fieldConfig"]["overrides"].append({
