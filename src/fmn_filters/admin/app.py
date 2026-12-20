@@ -1569,12 +1569,21 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         form["limit"] = f.get("limit") or "20"
         form["period"] = f.get("period") if f.get("period") in ("15", "60", "180", "360", "1440", "custom") else "60"
         form["tz"] = f.get("tz") if f.get("tz") in TZ_CHOICES else "America/Sao_Paulo"
+        # Links do Grafana apenas preenchem o formulário. Toda consulta exige
+        # clique explícito em Executar, respeitando sessão, auditoria e limites.
+        prefill_error = None
+        if request.method == "GET" and not f.get("f"):
+            from .analysis_links import prefill
+            try:
+                form.update(prefill(request.args))
+            except ValueError as exc:
+                prefill_error = str(exc)
         tz = dt_timezone.utc if form["tz"] == "UTC" else ZoneInfo(form["tz"])
         if f.get("f"):
             chosen = next((x for x in saved if str(x["id"]) == f.get("f")), None)
             if chosen:
                 form["expr"] = chosen["expr"]
-        result, error, chart = None, None, ""
+        result, error, chart = None, prefill_error, ""
         action = f.get("action", "")
         if request.method == "POST" and action == "salvar":
             def apply():
@@ -1600,7 +1609,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 return "filtro %s" % f.get("fid")
             safe("filtro_excluido", apply_del, "Filtro excluído.")
             return redirect(url_for("analysis"))
-        elif form["expr"].strip() and (request.method == "POST" or f.get("run")):
+        elif form["expr"].strip() and (request.method == "POST" or (f.get("run") and not form.get("drilldown"))):
             try:
                 cfg = config.bidir()
                 profile = config.profile(cfg)

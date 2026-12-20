@@ -56,5 +56,17 @@ class FleetDashboardTests(unittest.TestCase):
         self.assertIn('rm -f "$TMP/input/orbyflow-portas-scans.json"', script)
         self.assertIn('cp -p "$D/orbyflow-portas-scans.json" "$ARCH/$STAMP/"', script)
 
+    def test_other_dashboard_deployers_preserve_admin_links(self):
+        for filename in ("setup-port-investigation.sh","deploy-cgnat-investigation.sh"):
+            with self.subTest(file=filename):
+                text=(SCRIPT/filename).read_text()
+                self.assertIn("dashboard-admin-url",text)
+                self.assertIn('"\u0024{ADMIN_ARGS[@]}"',text)
+                self.assertIn("build_port_investigation.py",text)
+        deploy=(SCRIPT/"deploy-live-dashboards.sh").read_text()
+        self.assertIn('"\u0024{ADMIN_ARGS[@]}"',deploy)
+        self.assertIn("allowUiUpdates=false",deploy)
+        self.assertNotIn("systemctl restart grafana-server",deploy)
+
 if __name__ == "__main__":
     unittest.main()

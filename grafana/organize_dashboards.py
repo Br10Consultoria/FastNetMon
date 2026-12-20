@@ -24,7 +24,7 @@ def source(name,ch):
 def consolidate(ch):
     boards=[read(source(n,ch)) for n in ("orbyflow-huawei-live.json","orbyflow-ip-analytics.json")]
     d=copy.deepcopy(boards[0])
-    d.update(id=None,uid="orbyflow-huawei-consolidado",title="Huawei — Tráfego, IPs, ASN e GeoIP",tags=["orbyflow","huawei","trafego","asn","geoip"],version=1,panels=[])
+    d.update(id=None,editable=False,uid="orbyflow-huawei-consolidado",title="Huawei — Tráfego, IPs, ASN e GeoIP",tags=["orbyflow","huawei","trafego","asn","geoip"],version=1,panels=[])
     d["description"]="Consolidação dos dois dashboards Huawei. Consultas e escopo originais preservados; nem todos os painéis usam a mesma face de observação. Para uma face por sentido use Portas, scans e investigação."
     y=0;idx=1;seen=set()
     for board in boards:
@@ -59,7 +59,7 @@ def validated_admin_url(url):
     return url.rstrip("/")
 
 
-def organize(directory,output,ch,vendor,admin_url=""):
+def organize(directory,output,ch,vendor,admin_url="",mikrotik_active=True):
     admin_url=validated_admin_url(admin_url)
     output.mkdir(parents=True,exist_ok=True)
     available={}
@@ -69,6 +69,7 @@ def organize(directory,output,ch,vendor,admin_url=""):
             p=directory/name
             if not p.exists(): continue
             d=read(p)
+            d["editable"]=False  # painéis gerenciados são atualizados pelo deploy, não pela UI
             if name in A10:
                 d["title"]=("A10 — "+d["title"])
                 d["title"]=d["title"].replace("A10 — A10 — ","A10 — ")
@@ -99,13 +100,13 @@ def organize(directory,output,ch,vendor,admin_url=""):
     available["orbyflow-huawei-consolidado.json"]=consolidate(ch)
     available["orbyflow-huawei-consolidado.json"]["links"]=[{"type":"link","title":"Central OrbyFlow","url":"/d/orbyflow-central","keepTime":True}]
     for name,d in available.items(): write(output/name,d)
-    home={"id":None,"uid":"orbyflow-central","title":"00 — Central OrbyFlow","tags":["orbyflow","central"],"schemaVersion":39,"version":1,"editable":True,"timezone":"browser","time":{"from":"now-1h","to":"now"},"refresh":"","panels":[]}
+    home={"id":None,"uid":"orbyflow-central","title":"00 — Central OrbyFlow","tags":["orbyflow","central"],"schemaVersion":39,"version":1,"editable":False,"timezone":"browser","time":{"from":"now-1h","to":"now"},"refresh":"","panels":[]}
     y=0
     for group,files in GROUPS:
         if group.startswith("Detalhes"): continue
         lines=[]
         for name in files:
-            if name not in available or (name in A10 and vendor != "a10"): continue
+            if name not in available or (name in A10 and vendor != "a10") or (name=="orbyflow-mikrotik-ip-analytics.json" and not mikrotik_active): continue
             d=available[name]
             lines.append("- ["+d["title"]+"](/d/"+d["uid"]+")")
         if group=="Segurança e investigação":
@@ -129,5 +130,6 @@ def main():
     p.add_argument("--directory",type=Path,required=True);p.add_argument("--output",type=Path,required=True)
     p.add_argument("--clickhouse",action="store_true");p.add_argument("--vendor",choices=("a10","mikrotik","hillstone","none","unknown"),default="unknown")
     p.add_argument("--admin-url",default="",help="endereço HTTPS público ou interno do painel admin, opcional")
-    a=p.parse_args();organize(a.directory,a.output,a.clickhouse,a.vendor,a.admin_url)
+    p.add_argument("--mikrotik-inactive",action="store_true",help="oculta link de coletor MikroTik quando inativo")
+    a=p.parse_args();organize(a.directory,a.output,a.clickhouse,a.vendor,a.admin_url,not a.mikrotik_inactive)
 if __name__=="__main__": main()

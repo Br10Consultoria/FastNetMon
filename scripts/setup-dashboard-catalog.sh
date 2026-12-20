@@ -72,6 +72,10 @@ CH=()
 [[ ! -f /etc/grafana/provisioning/datasources/orbyflow-clickhouse.yaml ]] || CH+=(--clickhouse)
 ADMIN_ARGS=()
 [[ -z "$ADMIN_URL" ]] || ADMIN_ARGS+=(--admin-url "$ADMIN_URL")
+# Não mostrar o dashboard de coleta MikroTik quando o coletor não está ativo.
+if ! systemctl is-active --quiet orbymon-nfcapd@mikrotik.service; then
+    ADMIN_ARGS+=(--mikrotik-inactive)
+fi
 python3 "$BASE/grafana/organize_dashboards.py" --directory "$TMP/input" --output "$TMP/output" --vendor "$VENDOR" "${CH[@]}" "${ADMIN_ARGS[@]}"
 # Preserve originals before any modification. Never delete flow or custom dashboard files.
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)-$$
