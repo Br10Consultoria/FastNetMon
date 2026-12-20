@@ -96,6 +96,9 @@ def build(ch,cfg,profile):
                      " AND (${porta:sqlstring}='all' OR "
                      " (kind IN ('horizontal','smtp25','firewall') AND target_key=${porta:sqlstring}) OR "
                      " JSON_CONTAINS(detail,JSON_OBJECT('dst_port',CAST(${porta:sqlstring} AS UNSIGNED)),'$.evidence'))"
+                     " AND (${iface:sqlstring}='' OR "
+                     " JSON_CONTAINS(detail,JSON_OBJECT('input_if',CAST(${iface:sqlstring} AS UNSIGNED)),'$.evidence') OR "
+                     " JSON_CONTAINS(detail,JSON_OBJECT('output_if',CAST(${iface:sqlstring} AS UNSIGNED)),'$.evidence'))"
                      " AND (${proto:sqlstring}='all' OR ${proto:sqlstring}='"+protocol.lower()+"')")
         event_filter = event_where + filter_by
         add(graph_title.replace(" — não filtrados"," — filtros aplicados"),
