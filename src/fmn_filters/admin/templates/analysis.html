@@ -1,6 +1,8 @@
 {% extends "base.html" %}{% block title %}Análise avançada{% endblock %}
 {% block body %}
 <h1>Análise avançada</h1>
+<p class="muted">Não quer escrever filtros? <a href="{{ url_for('quick_analysis_page') }}">Abra Consultas rápidas</a>,
+selecione um modelo salvo e informe somente IP e período.</p>
 <div class="split">
 <div>
 <form method="post" class="card" autocomplete="off">
@@ -122,7 +124,11 @@
   {% for cat, items in saved|groupby('category') %}
   <h3>{{ cat }}</h3>
   <ul>{% for x in items %}<li>
+    {% if '{ip}' in x.expr %}
+    <a href="{{ url_for('quick_analysis_page', filter='s:' ~ x.id) }}" title="Informe o IP para executar este modelo">{{ x.name }} · IP variável</a>
+    {% else %}
     <a href="{{ url_for('analysis', f=x.id, run=1, mode=form.mode, period=form.period) }}" title="{{ x.expr }}">{{ x.name }}</a>
+    {% endif %}
     <small><a href="{{ url_for('alarm_edit', f=x.id) }}" title="Criar alarme com limiares e minutos consecutivos">Criar alarme</a></small>
     {% if not x.builtin %}<form method="post" class="inlineform">{% include "_csrf.html" %}<input type="hidden" name="fid" value="{{ x.id }}"><button name="action" value="excluir" class="link small" title="excluir">×</button></form>{% endif %}
     {% if x.description %}<small class="muted">{{ x.description }}</small>{% endif %}
