@@ -1380,6 +1380,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         form["tz"] = f.get("tz") if f.get("tz") in TZ_CHOICES else "America/Sao_Paulo"
         tz = dt_timezone.utc if form["tz"] == "UTC" else ZoneInfo(form["tz"])
         results, history, error = [], None, None
+        scope_notes = {}
         if form["ip"].strip() or form["email"].strip():
             try:
                 cfg = config.bidir()
@@ -1407,6 +1408,9 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                         scope = scopes.classify(ip)[0]
                         history = store.with_connection(lambda db: al.ip_history(db.cursor(), ip, scope, cfg["source"]))
                         history["pool"] = scopes.classify(ip)[1]
+                        if scopes.classification_origin(ip) == "protected_fallback":
+                            scope_notes[ip] = ("IP em prefixo protegido, porém sem papel dedicado, pool CGNAT "
+                                               "ou infraestrutura cadastrado. Não atribuir titular ou assinante automaticamente.")
                 for q in queries:
                     if q.protocol not in (None, "tcp", "udp", "icmp"):
                         raise ValueError("protocolo inválido")
@@ -1423,12 +1427,16 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                         if ident is not None and ident.radius is not None:
                             ident.radius.close()
                 results = store.with_connection(run_all)
+                for q in queries:
+                    if scopes.classification_origin(q.ip) == "protected_fallback":
+                        scope_notes[q.ip] = ("IP em prefixo protegido, porém sem papel dedicado, pool CGNAT "
+                                            "ou infraestrutura cadastrado. Não atribuir titular ou assinante automaticamente.")
                 audit("investigacao", "; ".join("%s %s porta %s" % (q.ip, q.when, q.port) for q in queries)
                       or "historico " + form["ip"].strip())
             except (ValueError, IndexError) as exc:
                 error = str(exc)
         return render_template("investigate.html", form=form, results=results, history=history, error=error,
-                               tz=tz, tz_choices=TZ_CHOICES, ts=al.fmt_ts)
+                               tz=tz, tz_choices=TZ_CHOICES, ts=al.fmt_ts, scope_notes=scope_notes)
 
     # ---------------------------------------------------------------- analise avancada (nfdump)
     @app.route("/analise", methods=["GET", "POST"])
