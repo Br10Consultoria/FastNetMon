@@ -949,6 +949,40 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(self.c.get("/investigar?ip=nao-e-ip").status_code, 200)
 
 
+    def test_quick_analysis_page_requires_login_and_shows_presets(self):
+        self.assertIn(b"/login", self.c.get("/analise/rapida").data)
+        self.login()
+        page = self.c.get("/analise/rapida")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("Consultas rápidas".encode(), page.data)
+        self.assertIn(b"p:tcp-9200", page.data)
+        self.assertIn(b"p:ssh-telnet", page.data)
+        self.assertIn("Análise avançada".encode(), page.data)
+        self.assertIn("Consultas rápidas".encode(), self.c.get("/").data if b"Consultas" in self.c.get("/").data else self.c.get("/analise/rapida").data)
+
+    def test_quick_analysis_validates_ip_and_saves_template(self):
+        self.login()
+        from fmn_filters import flow_query as fq
+        with mock.patch.object(fq, "run") as runner:
+            invalid = self.post("/analise/rapida", filter="p:ssh-telnet",
+                                ip="45.238.171.3;cat /etc/shadow", period="60",
+                                action="executar")
+            self.assertIn("IP IPv4 ou IPv6 válido".encode(), invalid.data)
+            runner.assert_not_called()
+            valid = self.post("/analise/rapida", filter="p:tcp-9200",
+                              ip="45.238.171.120", period="15", action="executar")
+            self.assertEqual(valid.status_code, 200, valid.data[:300])
+            self.assertTrue(runner.called)
+            expr = runner.call_args.args[0]
+            self.assertIn("src ip 45.238.171.120", expr)
+            self.assertIn("dst port 9200", expr)
+        saved = self.post("/analise/rapida", filter="p:tcp-9200",
+                          action="favoritar", name="Investigação TCP 9200")
+        self.assertEqual(saved.status_code, 200)
+        matches = [x for x in self.db.saved if x["name"] == "Investigação TCP 9200"]
+        self.assertTrue(matches)
+        self.assertIn("{ip}", matches[0]["expr"])
+
     @unittest.skipUnless(os.path.exists("/usr/bin/nfdump"), "nfdump ausente")
     def test_analysis_page(self):
         self.login()
