@@ -10,6 +10,47 @@
     <small>Atalhos da sua rede: {% for m in macro_names %}<code>{{ m }}</code>{{ ', ' if not loop.last }}{% endfor %}. Exemplos:
       <code>dst ip 45.238.170.70 and dst port in [53 123]</code>, <code>@src_pools and proto tcp and dst port 22 and flags S and not flags A</code>,
       <code>bytes &gt; 1M</code>, <code>in if 334</code>, <code>src as 15169</code>. Use <code>any</code> para tudo.</small></label>
+  <details class="card">
+    <summary><b>Construtor de filtros combinados (E / OU / NÃO)</b></summary>
+    <p class="muted">Combine IP, rede, protocolo, portas, flags, interface e volume sem decorar a sintaxe nfdump.
+      O botão apenas monta a expressão acima: confira-a antes de executar ou salvar.</p>
+    <div class="grid">
+      <label>Rede / sentido
+        <select name="ui_scope">
+        {% for v, label in (('any','Qualquer'),('incoming','Recebido: minha rede'),('outgoing','Originado: minha rede'),('pools_in','Destino: pools CGNAT'),('pools_out','Origem: pools CGNAT'),('subscribers','Rede privada pré-NAT')) %}
+          <option value="{{ v }}" {{ 'selected' if builder.ui_scope==v }}>{{ label }}</option>
+        {% endfor %}</select></label>
+      <label>Protocolo
+        <select name="ui_proto">{% for v in ('any','tcp','udp','icmp','icmp6','gre','esp') %}
+          <option value="{{ v }}" {{ 'selected' if builder.ui_proto==v }}>{{ v|upper }}</option>
+        {% endfor %}</select></label>
+      <label>Flags TCP
+        <select name="ui_flags">
+        {% for v, label in (('any','Sem filtro'),('syn','SYN sem ACK/FIN/RST/PSH/URG'),('synack','SYN + ACK'),('rst','RST'),('ack','ACK')) %}
+          <option value="{{ v }}" {{ 'selected' if builder.ui_flags==v }}>{{ label }}</option>
+        {% endfor %}</select></label>
+    </div>
+    <div class="grid">
+      <label>IP/CIDR origem <input name="ui_src" value="{{ builder.ui_src }}" placeholder="198.51.100.12 ou 198.51.100.0/24"></label>
+      <label>IP/CIDR destino <input name="ui_dst" value="{{ builder.ui_dst }}" placeholder="203.0.113.0/24"></label>
+      <label>Portas origem <input name="ui_sports" value="{{ builder.ui_sports }}" placeholder="53, 123, 1900"></label>
+      <label>Portas destino <input name="ui_dports" value="{{ builder.ui_dports }}" placeholder="22, 23, 2323"></label>
+      <label>ifIndex entrada <input name="ui_inif" value="{{ builder.ui_inif }}" placeholder="334"></label>
+      <label>ifIndex saída <input name="ui_outif" value="{{ builder.ui_outif }}" placeholder="369"></label>
+      <label>Bytes por fluxo maiores que <input name="ui_bytes_min" value="{{ builder.ui_bytes_min }}" placeholder="1048576"></label>
+      <label>Pacotes por fluxo maiores que <input name="ui_packets_min" value="{{ builder.ui_packets_min }}" placeholder="10000"></label>
+    </div>
+    <div class="inline">
+      <label>Juntar ao filtro atual
+        <select name="ui_join"><option value="and" {{ 'selected' if builder.ui_join!='or' }}>E (AND)</option>
+          <option value="or" {{ 'selected' if builder.ui_join=='or' }}>OU (OR)</option></select></label>
+      <label class="check"><input type="checkbox" name="ui_negate" value="1" {{ 'checked' if builder.ui_negate=='1' }}> Negar o bloco (NOT)</label>
+      <button name="action" value="montar" class="secondary">Adicionar critérios ao filtro</button>
+    </div>
+    <p class="muted">Cada bloco usa E entre os campos. Para OU, acrescente outro bloco com OU.
+      Não substitui as condições por taxa e minutos consecutivos da página Alarmes.
+      A análise pública CGNAT pode exigir identificação por porta e horário no painel Investigar.</p>
+  </details>
   <div class="grid">
     <label>Mostrar <select name="mode">{% for k, v in modes.items() %}<option value="{{ k }}" {{ 'selected' if k==form.mode }}>{{ v[0] }}</option>{% endfor %}</select></label>
     <label>Ordenar por <select name="order">{% for o in orders %}<option {{ 'selected' if o==form.order }}>{{ o }}</option>{% endfor %}</select></label>
