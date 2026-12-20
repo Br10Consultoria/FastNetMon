@@ -1459,6 +1459,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             "tz": data.get("tz", "America/Bahia"),
             "side": data.get("side", "any"),
             "limit": data.get("limit", "50"),
+            "mode": data.get("mode", "auto"),
             "name": data.get("name", ""),
         }
         if form["tz"] not in TZ_CHOICES:
@@ -1474,7 +1475,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         if request.method == "POST" and selected is not None:
             try:
                 action = data.get("action", "executar")
-                if action not in ("executar", "favoritar"):
+                if action not in ("executar", "favoritar", "exportar"):
                     raise ValueError("ação inválida")
                 if action == "favoritar":
                     name = form["name"].strip()
@@ -1501,7 +1502,8 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                         start = end - td(minutes=int(form["period"]))
                     cfg = config.bidir()
                     profile = config.profile(cfg)
-                    mode = selected["mode"] if selected["mode"] in fq.MODES else "dstip"
+                    mode = form["mode"] if form["mode"] in fq.MODES else selected["mode"]
+                    mode = mode if mode in fq.MODES else "dstip"
                     result = fq.run(expr, start, end, mode, "bytes", limit,
                                     config.p.flow_root / cfg["source"],
                                     fq.macros(cfg, profile),
@@ -1515,6 +1517,24 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                     chart = fq.svg_series(result.series)
                     audit("analise_rapida", "%s | %s | %s a %s" %
                           (selected["name"][:80], form["ip"], start, end))
+                    if action == "exportar":
+                        # Mesma consulta limitada e autenticada; evita CSV injection.
+                        from io import StringIO
+                        import csv
+                        output = StringIO()
+                        writer = csv.writer(output)
+                        writer.writerow(result.columns)
+                        for row in result.rows:
+                            values = []
+                            for col in result.columns:
+                                cell = str(row.get(col, ""))
+                                if cell.startswith(("=", "+", "-", "@", "\\t", "\\r", "\\n")):
+                                    cell = "'" + cell
+                                values.append(cell)
+                            writer.writerow(values)
+                        return Response("\\ufeff" + output.getvalue(), mimetype="text/csv; charset=utf-8",
+                                        headers={"Content-Disposition":
+                                                 "attachment; filename=orbyflow-consulta.csv"})
             except (ValueError, fq.QueryError) as exc:
                 error = str(exc)
         return render_template("analysis_quick.html", form=form, choices=entries, selected=selected,
