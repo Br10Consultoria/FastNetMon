@@ -119,7 +119,11 @@ Para um IP de pool CGNAT, o tráfego agregado pode incluir vários assinantes.</
           {% endif %}</td>
       {% endfor %}
       <td>{% set dest = r.get('IP de destino') or r.get('Destino') or r.get('IP de origem') or r.get('Origem') %}
-        {% if dest %}<a href="{{ url_for('investigate', ip=dest) }}">Histórico do IP</a>{% endif %}
+        {% if dest %}
+          <a href="{{ url_for('investigate', ip=dest) }}">Histórico</a> ·
+          <a href="{{ url_for('ip_evidence_page', ip=dest, hours=24) }}">Evidências 24h</a> ·
+          <a href="{{ url_for('tools_page', tool='rdap', q=dest) }}">RDAP</a>
+        {% endif %}
       </td>
     </tr>
     {% endfor %}
