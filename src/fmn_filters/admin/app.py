@@ -400,7 +400,8 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                               ORBYMON_NOTIFY_SCAN_UDP="1" if f.get("scan_udp")=="1" else "0",
                               ORBYMON_NOTIFY_SCAN_AUDIT="1" if f.get("scan_audit")=="1" else "0",
                               ORBYMON_NOTIFY_SCAN_REMINDER_MIN=str(scan_reminder),
-                              ORBYMON_NOTIFY_C2_NETMAP="1" if f.get("c2_netmap")=="1" else "0")
+                              ORBYMON_NOTIFY_C2_NETMAP="1" if f.get("c2_netmap")=="1" else "0",
+                               ORBYMON_NOTIFY_C2_EVENTS="1" if f.get("c2_events")=="1" else "0")
                 # Opcional: atividade OBSERVADA na faixa de portas, nunca
                 # percentual de traducoes simultaneas no CGNAT.
                 pct=int(f.get("port_diversity_pct","80"))
@@ -1195,6 +1196,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         from ..scan_watch import KINDS
         result,error,rows,limited,selected=None,None,[],False,None
         coverage=None
+        subscriber_analysis=None
         protocol="tcp"
         hours=24
         try:
@@ -1213,12 +1215,18 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             if request.args.get("ip"):
                 selected=ic.key(request.args)
                 result=ic.detail(store._q,selected,protocol)
+                # Sem escrita/mitigação. Analisa até três janelas por consulta,
+                # apenas se o IP público for um pool CGNAT com porta preservada.
+                from ..scan_subscribers import candidate_windows
+                cfg=config.bidir()
+                subscriber_analysis=candidate_windows(
+                    store._q,selected,result["events"],cfg,config.profile(cfg),protocol)
         except ValueError as exc:
             error=str(exc)
         except Exception:
             app.logger.exception("Central de investigação indisponível")
             error="Central indisponível; confira instalação das tabelas e log do painel."
-        return render_template("investigation_center.html",rows=rows,limited=limited,selected=selected,result=result,error=error,hours=hours,kinds=KINDS,states=ic.STATES,coverage=coverage,timedelta=timedelta,protocol=protocol)
+        return render_template("investigation_center.html",rows=rows,limited=limited,selected=selected,result=result,error=error,hours=hours,kinds=KINDS,states=ic.STATES,coverage=coverage,timedelta=timedelta,protocol=protocol,subscriber_analysis=subscriber_analysis)
 
     @app.route("/trafego-portas", methods=["GET", "POST"])
     def ports_investigation():
@@ -1379,6 +1387,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         form["tz"] = f.get("tz") if f.get("tz") in TZ_CHOICES else "America/Sao_Paulo"
         tz = dt_timezone.utc if form["tz"] == "UTC" else ZoneInfo(form["tz"])
         results, history, error = [], None, None
+        scope_notes = {}
         if form["ip"].strip() or form["email"].strip():
             try:
                 cfg = config.bidir()
@@ -1406,6 +1415,9 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                         scope = scopes.classify(ip)[0]
                         history = store.with_connection(lambda db: al.ip_history(db.cursor(), ip, scope, cfg["source"]))
                         history["pool"] = scopes.classify(ip)[1]
+                        if scopes.classification_origin(ip) == "protected_fallback":
+                            scope_notes[ip] = ("IP em prefixo protegido, porém sem papel dedicado, pool CGNAT "
+                                               "ou infraestrutura cadastrado. Não atribuir titular ou assinante automaticamente.")
                 for q in queries:
                     if q.protocol not in (None, "tcp", "udp", "icmp"):
                         raise ValueError("protocolo inválido")
@@ -1422,12 +1434,119 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                         if ident is not None and ident.radius is not None:
                             ident.radius.close()
                 results = store.with_connection(run_all)
+                for q in queries:
+                    if scopes.classification_origin(q.ip) == "protected_fallback":
+                        scope_notes[q.ip] = ("IP em prefixo protegido, porém sem papel dedicado, pool CGNAT "
+                                            "ou infraestrutura cadastrado. Não atribuir titular ou assinante automaticamente.")
                 audit("investigacao", "; ".join("%s %s porta %s" % (q.ip, q.when, q.port) for q in queries)
                       or "historico " + form["ip"].strip())
             except (ValueError, IndexError) as exc:
                 error = str(exc)
         return render_template("investigate.html", form=form, results=results, history=history, error=error,
-                               tz=tz, tz_choices=TZ_CHOICES, ts=al.fmt_ts)
+                               tz=tz, tz_choices=TZ_CHOICES, ts=al.fmt_ts, scope_notes=scope_notes)
+
+    # ---------------------------------------------------------------- consultas rapidas: filtro salvo + IP + periodo
+    @app.route("/analise/rapida", methods=["GET", "POST"])
+    def quick_analysis_page():
+        from datetime import datetime as dt, timedelta as td, timezone as dt_timezone
+        from zoneinfo import ZoneInfo
+        from .. import quick_analysis as qa, flow_query as fq
+        from ..abuse_lookup import parse_time, fmt_ts
+        from ..bidir_config import build_scopes
+        data = request.form if request.method == "POST" else request.args
+        saved = store.saved_filters()
+        entries = qa.choices(saved)
+        ident = data.get("filter", "p:trafego-origem")
+        form = {
+            "filter": ident,
+            "ip": data.get("ip", ""),
+            "period": data.get("period", "60"),
+            "start": data.get("start", ""),
+            "end": data.get("end", ""),
+            "tz": data.get("tz", "America/Bahia"),
+            "side": data.get("side", "any"),
+            "limit": data.get("limit", "50"),
+            "mode": data.get("mode", "auto"),
+            "name": data.get("name", ""),
+        }
+        if form["tz"] not in TZ_CHOICES:
+            form["tz"] = "America/Sao_Paulo"
+        if form["period"] not in ("15", "60", "180", "360", "1440", "custom"):
+            form["period"] = "60"
+        tz = dt_timezone.utc if form["tz"] == "UTC" else ZoneInfo(form["tz"])
+        result, error, chart, expr, selected = None, None, "", "", None
+        try:
+            selected = qa.selected(form["filter"], saved)
+        except ValueError as exc:
+            error = str(exc)
+        if request.method == "POST" and selected is not None:
+            try:
+                action = data.get("action", "executar")
+                if action not in ("executar", "favoritar", "exportar"):
+                    raise ValueError("ação inválida")
+                if action == "favoritar":
+                    name = form["name"].strip()
+                    if not 3 <= len(name) <= 80:
+                        raise ValueError("nome do favorito deve ter entre 3 e 80 caracteres")
+                    # Salvar o modelo (com {ip}) e não o IP consultado.
+                    # Um filtro salvo sem parâmetro recebe o IP em tempo de consulta.
+                    store.save_filter(name, selected["expr"], selected["description"][:300], g.user["username"])
+                    audit("filtro_favorito", name)
+                    flash("Filtro favorito salvo. Escolha-o na lista de consultas.")
+                    saved = store.saved_filters()
+                    entries = qa.choices(saved)
+                else:
+                    expr = qa.compile_for_ip(selected["expr"], form["ip"], form["side"])
+                    limit = int(form["limit"])
+                    if not 1 <= limit <= 500:
+                        raise ValueError("quantidade entre 1 e 500")
+                    if form["period"] == "custom":
+                        start, end = parse_time(form["start"], tz), parse_time(form["end"], tz)
+                        if not start or not end:
+                            raise ValueError("início/fim inválido. Ex.: 2026-12-20 11:30:00")
+                    else:
+                        end = dt.now(dt_timezone.utc).replace(tzinfo=None, microsecond=0)
+                        start = end - td(minutes=int(form["period"]))
+                    cfg = config.bidir()
+                    profile = config.profile(cfg)
+                    mode = form["mode"] if form["mode"] in fq.MODES else selected["mode"]
+                    mode = mode if mode in fq.MODES else "dstip"
+                    result = fq.run(expr, start, end, mode, "bytes", limit,
+                                    config.p.flow_root / cfg["source"],
+                                    fq.macros(cfg, profile),
+                                    lock_path=str(config.p.query_lock))
+                    nat = None
+                    if cfg.get("nat_socket"):
+                        from ..a10_nat import lookup_many
+                        nat = functools.partial(lookup_many, cfg["nat_socket"], timeout=5.0)
+                    fq.annotate(result, build_scopes(cfg, profile),
+                                {int(i): n for i, n in store.interfaces()}, geo=geo(), nat=nat)
+                    chart = fq.svg_series(result.series)
+                    audit("analise_rapida", "%s | %s | %s a %s" %
+                          (selected["name"][:80], form["ip"], start, end))
+                    if action == "exportar":
+                        # Mesma consulta limitada e autenticada; evita CSV injection.
+                        from io import StringIO
+                        import csv
+                        output = StringIO()
+                        writer = csv.writer(output)
+                        writer.writerow(result.columns)
+                        for row in result.rows:
+                            values = []
+                            for col in result.columns:
+                                cell = str(row.get(col, ""))
+                                if cell[:1] in ("=", "+", "-", "@", chr(9), chr(13), chr(10)):
+                                    cell = "'" + cell
+                                values.append(cell)
+                            writer.writerow(values)
+                        return Response(chr(65279) + output.getvalue(), mimetype="text/csv; charset=utf-8",
+                                        headers={"Content-Disposition":
+                                                 "attachment; filename=orbyflow-consulta.csv"})
+            except (ValueError, fq.QueryError) as exc:
+                error = str(exc)
+        return render_template("analysis_quick.html", form=form, choices=entries, selected=selected,
+                               result=result, chart=chart, error=error, expr=expr,
+                               human=fq.human, tz=tz, tz_choices=TZ_CHOICES, ts=fmt_ts)
 
     # ---------------------------------------------------------------- analise avancada (nfdump)
     @app.route("/analise", methods=["GET", "POST"])
@@ -1440,6 +1559,11 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         f = request.form if request.method == "POST" else request.args
         saved = store.saved_filters()
         form = {k: f.get(k, "") for k in ("expr", "start", "end", "name", "description")}
+        builder = {k: f.get(k, "") for k in ("ui_scope", "ui_src", "ui_dst", "ui_proto",
+                   "ui_sports", "ui_dports", "ui_flags", "ui_inif", "ui_outif", "ui_bytes_min",
+                   "ui_packets_min", "ui_bytes_max", "ui_packets_max", "ui_duration_min",
+                   "ui_src_asn", "ui_dst_asn", "ui_icmp_type", "ui_icmp_code",
+                   "ui_join", "ui_negate")}
         form["mode"] = f.get("mode") if f.get("mode") in fq.MODES else "dstip"
         form["order"] = f.get("order") if f.get("order") in fq.ORDERS else "bytes"
         form["limit"] = f.get("limit") or "20"
@@ -1463,6 +1587,12 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 return {"nome": name, "filtro": form["expr"].strip()}
             safe("filtro_salvo", apply, "Filtro salvo.")
             saved = store.saved_filters()
+        elif request.method == "POST" and action == "montar":
+            try:
+                from ..filter_builder import compose
+                form["expr"] = compose(f, form["expr"])
+            except ValueError as exc:
+                error = str(exc)
         elif request.method == "POST" and action == "excluir":
             def apply_del():
                 if not store.delete_filter(int(f.get("fid", "0"))):
@@ -1498,7 +1628,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                        "@assinantes", "@src_assinantes", "@dst_assinantes", "@infra"]
         return render_template("analysis.html", form=form, result=result, error=error, chart=chart, saved=saved,
                                modes=fq.MODES, orders=fq.ORDERS, tz=tz, tz_choices=TZ_CHOICES, ts=fmt_ts,
-                               human=fq.human, macro_names=macro_names)
+                               human=fq.human, macro_names=macro_names, builder=builder)
 
     # ---------------------------------------------------------------- alarmes por filtro
     @app.route("/alarmes")

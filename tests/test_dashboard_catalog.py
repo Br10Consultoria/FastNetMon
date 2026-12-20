@@ -20,3 +20,18 @@ class Tests(unittest.TestCase):
             self.assertNotIn("/d/orbyflow-cgnat-portas",content)
             self.assertIn("MikroTik",content)
             self.assertTrue((p/"orbyflow-cgnat-portas.json").exists())
+    def test_quick_link_requires_explicit_https_url(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)
+            o.organize(o.ROOT/"grafana"/"dashboards",p,False,"a10",
+                       "https://flow.example.net:8443")
+            home=json.loads((p/"orbyflow-central.json").read_text())
+            content=" ".join(x["options"]["content"] for x in home["panels"])
+            self.assertIn("https://flow.example.net:8443/analise/rapida",content)
+            self.assertIn("https://flow.example.net:8443/analise",content)
+            self.assertIn("Consultas rápidas",content)
+        for bad in ("http://flow.example.net", "https://u:pwd@host",
+                    "https://flow.example.net/x?token=a", "https://flow.example.net/../admin"):
+            with self.subTest(url=bad), self.assertRaises(ValueError):
+                o.validated_admin_url(bad)
+

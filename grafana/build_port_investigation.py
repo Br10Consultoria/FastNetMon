@@ -85,8 +85,38 @@ def build(ch,cfg,profile):
             labels.update(smtp25="SMTP TCP/25 observado",firewall="Auditoria de firewall")
         kind_label=label("kind",labels)
         metric="CONCAT("+direction_label+",_utf8mb4' / ' COLLATE utf8mb4_unicode_ci,"+kind_label+")"
-        add(graph_title,"SELECT "+event_time+","+metric+" AS metric,COUNT(*) AS value FROM "+event_table+" WHERE "+event_where+" GROUP BY bucket_end,metric ORDER BY time,metric",True,"short",MY)
-        add(table_title,"SELECT CAST(bucket_end AS CHAR) AS `Fim (UTC)`,"+direction_label+" AS Sentido,"+kind_label+" AS Tipo,src_ip AS Origem,target_key AS Alvo,destinations AS Destinos,ports AS Portas,records AS Registros FROM "+event_table+" WHERE "+event_where+" ORDER BY bucket_end DESC LIMIT 100",source=MY)
+        # Filtros de achados sao explicitamente selecionados sobre a evidencia
+        # guardada, nao sobre o rollup: nunca presumir que um IP publico e um
+        # unico assinante CGNAT. A evidencia detalhada guarda ate 50 pares.
+        filter_by = (" AND direction=${sentido:sqlstring}"
+                     " AND (${src_ip:sqlstring}='' OR src_ip=${src_ip:sqlstring})"
+                     " AND (${dst_ip:sqlstring}='' OR "
+                     " (kind='vertical' AND target_key=${dst_ip:sqlstring}) OR "
+                     " JSON_SEARCH(detail,'one',${dst_ip:sqlstring},NULL,'$.evidence[*].dst_ip') IS NOT NULL)"
+                     " AND (${porta:sqlstring}='all' OR "
+                     " (kind IN ('horizontal','smtp25','firewall') AND target_key=${porta:sqlstring}) OR "
+                     " JSON_CONTAINS(detail,JSON_OBJECT('dst_port',CAST(${porta:sqlstring} AS UNSIGNED)),'$.evidence'))"
+                     " AND (${iface:sqlstring}='' OR "
+                     " JSON_CONTAINS(detail,JSON_OBJECT('input_if',CAST(${iface:sqlstring} AS UNSIGNED)),'$.evidence') OR "
+                     " JSON_CONTAINS(detail,JSON_OBJECT('output_if',CAST(${iface:sqlstring} AS UNSIGNED)),'$.evidence'))"
+                     " AND (${proto:sqlstring}='all' OR ${proto:sqlstring}='"+protocol.lower()+"')")
+        event_filter = event_where + filter_by
+        add(graph_title.replace(" — não filtrados"," — filtros aplicados"),
+            "SELECT "+event_time+","+metric+" AS metric,COUNT(*) AS value FROM "+event_table+
+            " WHERE "+event_filter+" GROUP BY bucket_end,metric ORDER BY time,metric",True,"short",MY)
+        add(table_title.replace(" — não filtrados"," — filtros aplicados"),
+            "SELECT CAST(bucket_end AS CHAR) AS `Fim (UTC)`,"+direction_label+" AS Sentido,"+
+            kind_label+" AS Tipo,src_ip AS Origem,target_key AS Alvo,destinations AS Destinos,ports AS Portas,"+
+            "records AS Registros FROM "+event_table+" WHERE "+event_filter+
+            " ORDER BY bucket_end DESC LIMIT 100",source=MY)
+    # Mostra saude do detector mesmo quando nao houve achados. 'Sem dados'
+    # significa que nenhuma janela foi gravada, nao ausencia de ataques.
+    for proto,table,observed in (("TCP","orby_scan_windows","observed"),
+                                  ("UDP","orby_udp_windows","observed_in+observed_out")):
+        add("Cobertura do detector "+proto+" — janelas processadas (sem amostragem extrapolada)",
+            "SELECT CAST(bucket_end AS CHAR) AS `Janela UTC`,"+observed+
+            " AS Pares_Observados,signals AS Sinais,CAST(checked_at AS CHAR) AS Processado_UTC FROM "+
+            table+" WHERE "+event_where+" ORDER BY bucket_end DESC LIMIT 50",source=MY)
     return d
 
 def main():

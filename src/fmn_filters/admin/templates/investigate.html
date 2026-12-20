@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}Investigar{% endblock %}
 {% block body %}
 <h1>Investigar denúncia ou IP</h1>
-<p class="muted">Com <b>IP + horário + porta de origem</b> o log NAT do A10 aponta o assinante com certeza. Sem a porta, aparecem todos que usaram o IP no horário (até ~32 por IP de pool). Só com o IP, sem horário, mostra o histórico dos últimos 7 dias.</p>
+<p class="muted">Com <b>IP público + porta pública de origem + protocolo + horário</b>, o log NAT do A10 pode identificar o IP privado quando os registros estiverem completos e sem ambiguidades. Sem a porta, a consulta mostra candidatos do período — não um assinante confirmado. Só com o IP, sem horário, mostra o histórico disponível.</p>
 <form method="post" class="card" autocomplete="off">
   {% include "_csrf.html" %}
   <div class="grid">
@@ -26,6 +26,7 @@
 
 {% for r, text in results %}
 <section class="card">
+  {% if scope_notes.get(r.query.ip) %}<p class="warn">{{ scope_notes[r.query.ip] }}</p>{% endif %}
   <h2>{{ r.query.ip }} · {{ ts(r.query.when, tz) }}{% if r.query.port is not none %} · porta {{ r.query.port }}{% endif %}
     <span class="pill {{ {'alta':'ok','media':'sev-high','baixa':'sev-warning'}.get(r.confidence, 'idle') }}">confiança {{ r.confidence }}</span></h2>
   {% if r.query.line %}<p class="muted"><code class="detail">{{ r.query.line }}</code></p>{% endif %}
@@ -63,6 +64,7 @@
 
 {% if history %}{% set h = history %}
 <section class="card">
+  {% if scope_notes.get(h.ip) %}<p class="warn">{{ scope_notes[h.ip] }}</p>{% endif %}
   <h2>Histórico de {{ h.ip }} ({{ h.dias }} dias) <small class="muted">{{ SCOPE_PT.get(h.scope, h.scope) }}{% if h.pool %} · {{ h.pool }}{% endif %}</small></h2>
   <h3>Ataques</h3>
   {% if h.eventos %}<div class="scroll"><table><tr><th>Sentido</th><th>Regra</th><th class="num">Vezes</th><th>Primeiro (UTC)</th><th>Último (UTC)</th><th>IPs envolvidos</th></tr>

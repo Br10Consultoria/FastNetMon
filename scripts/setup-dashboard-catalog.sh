@@ -11,9 +11,43 @@ if [[ -f "$STATE" ]]; then
 elif [[ -f /root/.orbyflow-install-profile.json ]]; then
     VENDOR=$(python3 -c 'import json; print(json.load(open("/root/.orbyflow-install-profile.json")).get("cgnat_vendor","unknown"))')
 fi
+# A Central Grafana não conhece a URL pública do admin; nunca inferir host/IP.
+# Configurável uma vez; execuções posteriores preservam o valor.
+ADMIN_URL_FILE=/etc/orbymon/dashboard-admin-url
+ADMIN_URL=""
+[[ ! -s "$ADMIN_URL_FILE" ]] || ADMIN_URL=$(head -n 1 "$ADMIN_URL_FILE")
 if [[ $# -gt 0 ]]; then
-    [[ $# -eq 2 && "$1" == --cgnat ]] || { echo "Uso: $0 [--cgnat a10|mikrotik|hillstone|none|unknown]"; exit 2; }
-    VENDOR="$2"
+    [[ $# -eq 2 ]] || {
+        echo "Uso: $0 [--cgnat fabricante | --admin-url https://servidor:8443]" >&2
+        exit 2
+    }
+    case "$1" in
+        --cgnat) VENDOR="$2";;
+        --admin-url) ADMIN_URL="$2";;
+        *) echo "Parametro invalido: $1" >&2; exit 2;;
+    esac
+fi
+# Mesmo ao rodar sem URL, não publica links inventados.
+if [[ -n "$ADMIN_URL" ]]; then
+    python3 - "$ADMIN_URL" <<'PY'
+from urllib.parse import urlsplit
+import sys,re
+u=sys.argv[1]
+p=urlsplit(u)
+if (not u or len(u)>240 or any(c.isspace() or ord(c)<32 or ord(c)==127 or ord(c)==92 or c in "<>()[]" for c in u)
+        or p.scheme!="https" or not p.hostname or p.username or p.password or p.query or p.fragment
+        or ".." in p.path):
+    sys.exit("URL admin invalida: use https://host:8443 sem credenciais")
+try:
+    if p.port is not None and not 1 <= p.port <= 65535:
+        raise ValueError()
+except ValueError:
+    sys.exit("Porta admin invalida")
+PY
+    if [[ "${1:-}" == "--admin-url" ]]; then
+        printf '%s\n' "$ADMIN_URL" > "$ADMIN_URL_FILE"
+        chmod 0600 "$ADMIN_URL_FILE"
+    fi
 fi
 case "$VENDOR" in a10|mikrotik|hillstone|none|unknown) ;; *) exit 2;; esac
 [[ -d "$D" ]]
@@ -28,7 +62,9 @@ for f in "$ARCH"/*.json "$D"/*.json; do
 done
 CH=()
 [[ ! -f /etc/grafana/provisioning/datasources/orbyflow-clickhouse.yaml ]] || CH+=(--clickhouse)
-python3 "$BASE/grafana/organize_dashboards.py" --directory "$TMP/input" --output "$TMP/output" --vendor "$VENDOR" "${CH[@]}"
+ADMIN_ARGS=()
+[[ -z "$ADMIN_URL" ]] || ADMIN_ARGS+=(--admin-url "$ADMIN_URL")
+python3 "$BASE/grafana/organize_dashboards.py" --directory "$TMP/input" --output "$TMP/output" --vendor "$VENDOR" "${CH[@]}" "${ADMIN_ARGS[@]}"
 # Preserve originals before any modification. Never delete flow or custom dashboard files.
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)-$$
 install -d -m 0700 "$ARCH/$STAMP"

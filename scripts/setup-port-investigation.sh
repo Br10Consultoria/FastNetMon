@@ -3,7 +3,9 @@ set -euo pipefail
 [[ $EUID -eq 0 ]]
 BASE="$(cd "$(dirname "$0")/.." && pwd)"
 [[ "$BASE" == /opt/orbymon ]]
+mariadb orbymon < "$BASE/sql/scan_watch.sql"
 mariadb orbymon < "$BASE/sql/udp_watch.sql"
+echo "[OK] esquemas TCP/UDP disponíveis; instale os detectores separadamente para alimentar as janelas"
 D=/var/lib/grafana/dashboards/orbymon
 if [[ -d "$D" ]] && id grafana >/dev/null 2>&1; then
     TMP=$(mktemp)
