@@ -1443,7 +1443,9 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         form = {k: f.get(k, "") for k in ("expr", "start", "end", "name", "description")}
         builder = {k: f.get(k, "") for k in ("ui_scope", "ui_src", "ui_dst", "ui_proto",
                    "ui_sports", "ui_dports", "ui_flags", "ui_inif", "ui_outif", "ui_bytes_min",
-                   "ui_packets_min", "ui_join", "ui_negate")}
+                   "ui_packets_min", "ui_bytes_max", "ui_packets_max", "ui_duration_min",
+                   "ui_src_asn", "ui_dst_asn", "ui_icmp_type", "ui_icmp_code",
+                   "ui_join", "ui_negate")}
         form["mode"] = f.get("mode") if f.get("mode") in fq.MODES else "dstip"
         form["order"] = f.get("order") if f.get("order") in fq.ORDERS else "bytes"
         form["limit"] = f.get("limit") or "20"
