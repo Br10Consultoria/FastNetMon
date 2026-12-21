@@ -571,8 +571,8 @@ def svg_series(series, key="bps", width=900, height=180, marks=None, links=None)
             dots + '<polygon points="%s" class="area"/><polyline points="%s" class="line"/>'
             '<text x="4" y="14" class="lbl">pico %s</text>'
             '<text x="4" y="%d" class="lbl">%s UTC</text>'
-            '<text x="%d" y="%d" class="lbl" text-anchor="end">%s UTC</text>' + click_areas +
-            '</svg>') % (width, height, area, coords, label, height - 1, first, width - 4, height - 1, last)
+            '<text x="%d" y="%d" class="lbl" text-anchor="end">%s UTC</text>'
+            ) % (width, height, area, coords, label, height - 1, first, width - 4, height - 1, last) + click_areas + '</svg>'
 
 
 def human(v, unit):
