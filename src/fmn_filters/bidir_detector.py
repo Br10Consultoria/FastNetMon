@@ -154,6 +154,10 @@ def evaluate(rows, rule, start, exc=None, dyn=None):
                 "public_ips": [ip for ip, _ in last.pubs.most_common(3)],
                 "interfaces": [{"in": i, "out": o} for (i, o), _ in last.ifaces.most_common(3)],
                 "zero_port_ratio": round(max(c[5] for c in checks), 4),
+                "syn_ratio_kind": "packet_share_of_S_only_flagged_flows_not_SYN_packet_ratio",
+                "syn_ratio_is_packet_flag_count": False,
+                "evidence_level": "candidate_unverified",
+                "metrics_provenance": "huawei_F4_netstream_estimated_expanded_counters",
                 "minutes": n,
                 "limits": {k: used[-1][k] for k in ("min_pps", "min_mbps") if k in used[-1]},
                 "dynamic_limit": dynamic, "limit_multiplier": mult},
@@ -201,6 +205,7 @@ def evaluate_nat(rows, rule, start):
                 # estado estimado em memoria ao fechar o minuto, nao uma
                 # contagem de pacotes nem prova de atividade maliciosa.
                 "evidence_type": "a10_nat_operational",
+                "evidence_level": "operational_anomaly_unverified",
                 "thresholds": {k: rule[k] for k in ("min_allocs_per_min", "min_active_ports") if k in rule},
                 "minute_samples": [{
                     "bucket_utc": p["bucket_utc"].strftime("%Y-%m-%d %H:%M:%S"),

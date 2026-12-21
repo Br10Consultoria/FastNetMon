@@ -269,7 +269,7 @@ class Formatter:
                         "não comprova infecção nem ataque.")
         else:
             inbound = ev["direction"] == "in"
-            body = [self.header("🚨" if inbound else "📤", "Ataque recebido" if inbound else "Ataque originado")
+            body = [self.header("⚠️" if inbound else "📤", "Anomalia recebida (F4)" if inbound else "Anomalia originada (F4)")
                     + " · " + sev, "<b>%s</b>" % e(ev["rule_name"])]
             body += self.who(ev)
             proto = (ev["protocol"] or "").upper()
@@ -281,7 +281,7 @@ class Formatter:
             body.append("Protocolo: %s%s" % (proto or "-", (" · " + ", ".join(ports)) if ports else ""))
             extra = []
             if ev["syn_ratio"] and ev["syn_ratio"] >= 0.5:
-                extra.append("%d%% SYN" % round(ev["syn_ratio"] * 100))
+                extra.append("%d%% dos pacotes estimados em fluxos TCP com flags somente S (não SYN pps)" % round(ev["syn_ratio"] * 100))
             body.append("Pico: %s · %s · %d IPs %s%s" % (
                 fmt_rate(ev["mbps"] * 1e6), fmt_pps(ev["pps"]), ev["remote_ips"],
                 "de origem" if inbound else "de destino", (" · " + ", ".join(extra)) if extra else ""))
@@ -300,6 +300,7 @@ class Formatter:
                     x for x in (fmt_pps(lim["min_pps"]) if "min_pps" in lim else "",
                                 fmt_rate(lim["min_mbps"] * 1e6) if "min_mbps" in lim else "") if x),
                     ", ".join(why)))
+            body.append("Padrão detectado por regras F4; não comprova ataque nem indisponibilidade. Confirme cobertura, baseline e contexto do alvo.")
             iface = ev["in_name"] if inbound else ev["out_name"]
             if iface:
                 body.append("%s: %s" % ("Entrou por" if inbound else "Saiu por", e(iface)))
@@ -320,7 +321,7 @@ class Formatter:
                 "Indicador de ameaça, não comprova infecção.",
             ]) + self.link(inc["subscriber_ip"] or inc["local_ip"], inc["last_seen"])
         return "\n".join([
-            self.header("⏳", "Ataque ainda em andamento") + " · há " + fmt_duration(now - inc["first_seen"]),
+            self.header("⏳", "Anomalia F4 ainda observada") + " · há " + fmt_duration(now - inc["first_seen"]),
             "<b>%s</b>" % html.escape(inc["rule_name"]),
             "IP: <code>%s</code>%s" % (html.escape(inc["local_ip"]),
                                       " · assinante <code>%s</code>" % html.escape(inc["subscriber_ip"])
@@ -343,7 +344,7 @@ class Formatter:
                 "Sem novas detecções não confirma que o dispositivo esteja seguro.",
             ])
         return "\n".join([
-            self.header("✅", "Ataque encerrado"),
+            self.header("✅", "Anomalia F4 sem novas detecções"),
             "<b>%s</b>" % html.escape(inc["rule_name"]),
             "IP: <code>%s</code>%s" % (html.escape(inc["local_ip"]),
                                       " · assinante <code>%s</code>" % html.escape(inc["subscriber_ip"])
@@ -354,7 +355,7 @@ class Formatter:
         ])
 
     def overflow(self, count):
-        return self.header("⚠️", "Muitos ataques simultâneos") + \
+        return self.header("⚠️", "Muitas anomalias F4 simultâneas") + \
             "\n%d detecções novas além das mostradas. Veja o painel F4." % count
 
 

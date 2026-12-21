@@ -34,7 +34,7 @@ class FormatTests(unittest.TestCase):
 
     def test_inbound_cgnat_message(self):
         text = self.fmt.opened(event())
-        for part in ("🚨", "Ataque recebido", "alta", "<code>45.238.170.70</code> (NAT-POOL-08)",
+        for part in ("⚠️", "Anomalia recebida (F4)", "alta", "<code>45.238.170.70</code> (NAT-POOL-08)",
                      "Assinante: <code>100.64.80.227</code>", "porta remota 53", "459,2 Mb/s", "41,0 mil pps",
                      "30 IPs de origem", "Entrou por: Vlanif2511", "Início: 01/11 07:52",
                      "[POP &lt;Teste&gt;]", "/d/orbyflow-f4-ataques?var-ip=100.64.80.227"):
@@ -45,9 +45,9 @@ class FormatTests(unittest.TestCase):
         out = self.fmt.opened(event(direction="out", scope="cgnat_private", local_ip="100.64.80.9",
                                     subscriber_ip="100.64.80.9", syn_ratio=0.95, out_name="Vlanif460",
                                     in_name="", pool=""))
-        self.assertIn("Ataque originado", out)
+        self.assertIn("Anomalia originada (F4)", out)
         self.assertIn("Saiu por: Vlanif460", out)
-        self.assertIn("95% SYN", out)
+        self.assertIn("95% dos pacotes estimados em fluxos TCP com flags somente S", out)
         self.assertIn("IPs de destino", out)
         nat = self.fmt.opened(event(detection="nat", rule_name="NAT taxa de alocacao de portas", direction="out",
                                     scope="cgnat_private", details=json.dumps({"allocs_per_min": 9000,
@@ -103,7 +103,7 @@ class FormatTests(unittest.TestCase):
         self.assertIn("Detecções agrupadas: 2", closed)
         self.assertIn("não confirma", closed)
         flow = dict(inc, rule_name="IN UDP flood", peak_bps=2e6, peak_pps=1500)
-        self.assertIn("Ataque encerrado", self.fmt.closed(flow))
+        self.assertIn("Anomalia F4 sem novas detecções", self.fmt.closed(flow))
         self.assertIn("Maior pico: 2,0 Mb/s", self.fmt.closed(flow))
 
     def test_c2_estimated_bytes_validates_input(self):

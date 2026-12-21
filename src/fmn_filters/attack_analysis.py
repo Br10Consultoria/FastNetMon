@@ -196,6 +196,7 @@ def classify(s, direction):
              "protocolos": {k: round(_share(v, total), 3) for k, v in s["proto"].most_common(4)}}
     if s["tcp_pk"]:
         facts["flags_tcp"] = {k: round(_share(v, s["tcp_pk"]), 3) for k, v in s["flags"].most_common()}
+        facts["flags_tcp_semantics"] = "participação dos pacotes estimados em fluxos com flags agregadas, não SYN/ACK por pacote"
     return main, [(l, round(sh, 3)) for l, sh in vectors], facts
 
 
@@ -248,7 +249,8 @@ def analyze(ev, flow_dir, geo=None, run=nfdump):
     s = stats_of(rows, ev["direction"])
     main, vectors, facts = classify(s, ev["direction"])
     remotes, asns = top_sources(s, geo)
-    out = {"vector": main, "vectors": vectors, "facts": facts, "top_remotos": remotes, "top_asns": asns,
+    facts["classification_status"] = "unverified_vector_hypothesis"
+    out = {"vector": "Hipótese de vetor: " + main, "vectors": vectors, "facts": facts, "top_remotos": remotes, "top_asns": asns,
            "start": start, "end": end, "files": len(files)}
     # carpet bombing: o mesmo vetor (porta de origem) contra varios IPs do /24 na mesma janela
     if ev["direction"] == "in" and ip_address(ip).version == 4 and s["bytes"]:
@@ -341,11 +343,11 @@ def save(cur, ev, a, now):
 
 
 def telegram_text(ev, a, site=""):
-    head = "🔎 <b>Análise do ataque</b>" + (" · %s" % e(site) if site else "")
+    head = "🔎 <b>Análise do evento — hipótese de vetor</b>" + (" · %s" % e(site) if site else "")
     who = ev["subscriber_ip"] or ev["local_ip"]
     sense = "recebido por" if ev["direction"] == "in" else "originado de"
     lines = [head, "%s <code>%s</code> (%s)" % (sense, e(who), e(ev["rule_name"])),
-             "<b>Vetor:</b> %s" % e(a["vector"])]
+             "<b>Hipótese de vetor (não confirmado):</b> %s" % e(a["vector"])]
     for l, sh in (a.get("vectors") or [])[1:4]:
         lines.append("  • %s: %d%%" % (e(l), round(sh * 100)))
     f = a.get("facts") or {}
@@ -360,6 +362,8 @@ def telegram_text(ev, a, site=""):
             f["fragmentos"] * 100)) if f.get("fragmentos", 0) >= 0.05 else ""))
     if f.get("ips_do_bloco_atingidos", 0) >= 2:
         lines.append("Mesmo vetor em <b>%d IPs</b> do %s" % (f["ips_do_bloco_atingidos"], e(f.get("bloco", ""))))
+    lines.append("A classificação automática não confirma ataque/impacto; flags TCP são agregadas por fluxo, "
+                 "não contagem de pacotes SYN/ACK. Confirme baseline, direção e cobertura.")
     return "\n".join(lines)
 
 
