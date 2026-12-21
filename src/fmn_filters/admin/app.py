@@ -1670,7 +1670,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 return "filtro %s" % f.get("fid")
             safe("filtro_excluido", apply_del, "Filtro excluído.")
             return redirect(url_for("analysis"))
-        elif form["expr"].strip() and (request.method == "POST" or (f.get("run") and not form.get("drilldown") and not f.get("v"))):
+        elif form["expr"].strip() and (request.method == "POST" or ((f.get("run") and not form.get("drilldown")) and not f.get("v"))):
             try:
                 cfg = config.bidir()
                 profile = config.profile(cfg)
