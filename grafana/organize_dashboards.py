@@ -79,6 +79,15 @@ def organize(directory,output,ch,vendor,admin_url="",mikrotik_active=True):
                 for panel in d.get("panels",[]):
                     panel["title"]=panel.get("title","").replace("A10 CGNAT - ","CGNAT - ").replace("A10 - ","CGNAT - ")
                 d["description"]="Observação de pools e redes por NetFlow; não é associação de portas NAT a assinantes."
+            if name=="orbyflow-f4-ataques.json":
+                # O F4 grava sinais dos detectores, nao vereditos humanos.
+                rename={
+                    "Ataque RECEBIDOS no período":"Detecções recebidas no período",
+                    "Ataque ORIGINADOS no período":"Detecções originadas no período",
+                    "Eventos de ataque detectados":"Sinais de segurança registrados",
+                }
+                for panel in d.get("panels",[]):
+                    panel["title"]=rename.get(panel.get("title"),panel.get("title"))
             if name=="orbyflow-mikrotik-ip-analytics.json":
                 d["tags"]=[x for x in d.get("tags",[]) if x!="huawei"]+["mikrotik"]
                 d["tags"]=list(dict.fromkeys(d["tags"]))
