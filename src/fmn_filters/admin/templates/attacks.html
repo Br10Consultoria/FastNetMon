@@ -1,8 +1,8 @@
 {% extends "base.html" %}{% block title %}Ataques{% endblock %}
 {% block body %}
-<h1>Ataques</h1>
-<p class="muted">Todos os ataques detectados, <b>recebidos</b> (contra a rede) e <b>originados</b> (saindo de clientes), num só lugar.
-Eventos repetidos do mesmo alvo viram um ataque com início, fim e pico. Combine os filtros e clique num ataque para ver
+<h1>Ocorrências de segurança — recebidas e originadas</h1>
+<p class="muted">Sinais de segurança <b>recebidos</b> (contra a rede) e <b>originados</b> (saindo de clientes), num só lugar.
+Eventos repetidos da mesma regra/alvo são agrupados em uma ocorrência com início, fim e pico. Combine os filtros e clique numa ocorrência para ver
 origem, destino, portas, IP privado do assinante e os IPs remotos.</p>
 <form method="get" class="card" autocomplete="off">
   <div class="grid">
@@ -30,9 +30,12 @@ origem, destino, portas, IP privado do assinante e os IPs remotos.</p>
 </form>
 {% if error %}<p class="flash">{{ error }}</p>{% endif %}
 {% if note %}<p class="muted">{{ note }}</p>{% endif %}
+<p class="muted">Estes registros são sinais dos detectores, não ataques automaticamente confirmados.
+  Uma ocorrência pode ter evidências sobrepostas entre F4, filtros, varreduras e C2;
+  a análise do detalhe preserva a direção e mostra falhas das fontes consultadas.</p>
 {% if not error %}
 <section class="card">
-  <div class="titlebar"><h2>{{ total }} ataque(s){% if total > attacks|length %} — mostrando os {{ attacks|length }} mais recentes{% endif %}</h2>
+  <div class="titlebar"><h2>{{ total }} ocorrência(s){% if total > attacks|length %} — mostrando os {{ attacks|length }} mais recentes{% endif %}</h2>
   {% if attacks %}<span class="actions"><a class="button" href="{{ url_for('attacks_page', export='csv', **request.args.to_dict()) }}">Exportar CSV</a>
   <button type="button" class="secondary" onclick="window.print()">Imprimir / PDF</button></span>{% endif %}</div>
   {% if attacks %}
@@ -61,7 +64,7 @@ origem, destino, portas, IP privado do assinante e os IPs remotos.</p>
     </tr>
     {% endfor %}
   </table></div>
-  {% else %}<p class="muted">Nenhum ataque com esses filtros no período.</p>{% endif %}
+  {% else %}<p class="muted">Nenhuma ocorrência com esses filtros no período.</p>{% endif %}
 </section>
 <p class="muted">Detalhe dos fluxos: {{ backend or 'MariaDB' }}. Pico estimado a partir do NetStream amostrado (1:2048); detecção por portas NAT usa
 o log do A10 (não amostrado).</p>
