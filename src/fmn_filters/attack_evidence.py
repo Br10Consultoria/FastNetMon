@@ -1,0 +1,262 @@
+"""Correlação SOMENTE OBSERVACIONAL de tráfego OrbyFlow F4, sem bloqueio/Telegram.
+
+Fonte: orby_flow_minute (Huawei), já deduplicada por sentido e escopo no
+rollup, com contadores expandidos UMA vez por counter_multiplier.
+- Pacotes/bytes = estimativas NetStream, não pacotes de flags específicas.
+- Flows = registros agregados do coletor, não novas conexões TCP.
+- IPs remotos únicos no grupo de cinco minutos, não sessões/usuários.
+- Portas efêmeras podem ter sido reduzidas a 0 no rollup.
+- Mesmo uma anomalia persistente não comprova ataque/indisponibilidade.
+
+Não confundir existência de registros F4 com cobertura integral do exportador:
+métrica de completude só considera minutos presentes no rollup. Nenhum aviso
+pode ser automaticamente disparado com essa informação isolada.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timedelta, timezone
+import ipaddress
+import json
+import math
+import statistics
+import sys
+
+WINDOW_MINUTES = 5
+WINDOW_SECONDS = WINDOW_MINUTES * 60
+MIN_BASELINE_SAMPLES = 12
+MIN_CURRENT_WINDOWS = 3
+MAX_BASELINE_HOURS = 72
+ALLOWED_SCOPES = ("dedicated", "cgnat_pool", "cgnat_private")
+ALLOWED_PROTOCOLS = ("tcp", "udp", "icmp", "icmpv6", "gre", "esp")
+
+
+def percentile(values, fraction=0.95):
+    values = sorted(float(x) for x in values)
+    if not values:
+        return None
+    n = len(values)
+    # nearest-rank: conservador para listas curtas e p95
+    return values[max(0, math.ceil(n * fraction) - 1)]
+
+
+def _num(value, label):
+    if isinstance(value, bool) or not isinstance(value, (float, int)):
+        raise ValueError(f"{label} precisa ser contador numérico")
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise ValueError(f"{label} precisa ser finito e não negativo")
+    return number
+
+
+def metrics(row):
+    """Taxas médias calculadas pelo intervalo *inteiro* de 300 segundos."""
+    packets = _num(row["packets"], "pacotes")
+    nbytes = _num(row["bytes"], "bytes")
+    flows = _num(row["flows"], "fluxos")
+    remotes = _num(row["remotes"], "remotos distintos")
+    ports = _num(row.get("remote_ports", 0), "portas remotas distintas")
+    minutes = int(_num(row["observed_minutes"], "minutos observados"))
+    if minutes > WINDOW_MINUTES:
+        raise ValueError("mais minutos que a duração da janela")
+    return {
+        "bucket_utc": row["bucket_utc"],
+        "packets_estimated": packets,
+        "bytes_estimated": nbytes,
+        "flows_observed": flows,
+        "unique_remote_ips": int(remotes),
+        "remote_ports_observed": int(ports),
+        "observed_minutes": minutes,
+        "minutes_expected": WINDOW_MINUTES,
+        "minutes_visible_ratio": minutes / WINDOW_MINUTES,
+        "pps_estimated": packets / WINDOW_SECONDS,
+        "mbps_estimated": nbytes * 8 / WINDOW_SECONDS / 1e6,
+        "flow_records_per_s": flows / WINDOW_SECONDS,
+    }
+
+
+def correlate(current, baseline, *, counter_multiplier=None, source="huawei",
+              direction="in", scope="dedicated", local_ip="", protocol="udp"):
+    """Avalia anomalias, SEM decidir que houve ataque nem permitir Telegram.
+
+    São dados observados de um único alvo, escopo, sentido e protocolo.
+    O baseline é comparável apenas se contiver suficientes janelas completas.
+    Limiares relativos abaixo sinalizam INVESTIGAÇÃO, não ataques e não são
+    regras para produção. Serão calibrados contra tráfego local e falsos
+    positivos antes de permitir notificações automatizadas.
+    """
+    if source != "huawei" or direction not in ("in", "out") or scope not in ALLOWED_SCOPES:
+        raise ValueError("fonte, sentido ou escopo inválidos")
+    if protocol not in ALLOWED_PROTOCOLS:
+        raise ValueError("protocolo não suportado pela avaliação")
+    ipaddress.ip_address(local_ip)
+    scale_ok = (type(counter_multiplier) in (int, float)
+                and math.isfinite(counter_multiplier) and counter_multiplier > 0)
+    measured = [metrics(row) for row in current]
+    historical = [metrics(row) for row in baseline]
+    good = [row for row in historical if row["observed_minutes"] == WINDOW_MINUTES]
+    recent = measured[-MIN_CURRENT_WINDOWS:]
+    complete = (len(recent) == MIN_CURRENT_WINDOWS and all(
+        row["observed_minutes"] == WINDOW_MINUTES for row in recent))
+    baseline_ok = len(good) >= MIN_BASELINE_SAMPLES
+    base = {
+        metric: {"p50": statistics.median([w[metric] for w in good]),
+                 "p95": percentile([w[metric] for w in good])}
+        for metric in ("pps_estimated", "mbps_estimated", "flow_records_per_s", "unique_remote_ips")
+    } if baseline_ok else {}
+    reasons = []
+    if not scale_ok:
+        reasons.append("counter_multiplier ausente/inválido: escala das taxas não validada")
+    if not complete:
+        reasons.append("menos de três janelas completas consecutivas de cinco minutos")
+    if not baseline_ok:
+        reasons.append("baseline insuficiente: mínimo de 12 janelas completas, mesma entidade/sentido/protocolo")
+    # Uma lacuna na exportação não pode ser indistinguível de minuto ocioso:
+    # nunca declarar cobertura do exportador usando somente rollup.
+    corroborated = False
+    evidence = {}
+    if complete and baseline_ok and scale_ok:
+        # Comparações são APENAS indicadores para investigar (não gates de
+        # notificação). Não se adotam thresholds de ataque universais.
+        evidence = {
+            "observed_vs_baseline": [{
+                "bucket_utc": w["bucket_utc"].isoformat() if isinstance(w["bucket_utc"], datetime) else str(w["bucket_utc"]),
+                "pps_estimated": w["pps_estimated"],
+                "mbps_estimated": w["mbps_estimated"],
+                "flow_records_per_s": w["flow_records_per_s"],
+                "unique_remote_ips": w["unique_remote_ips"],
+                "pps_over_p95": (w["pps_estimated"] / base["pps_estimated"]["p95"]
+                                 if base["pps_estimated"]["p95"] else None),
+                "remotes_over_p95": (w["unique_remote_ips"] / base["unique_remote_ips"]["p95"]
+                                     if base["unique_remote_ips"]["p95"] else None),
+            } for w in recent]
+        }
+        # Não chama de ataque: duas famílias de anomalias distintas observadas
+        # em três janelas (taxa e cardinalidade); fatores são diagnósticos.
+        corroborated = all(
+            x["pps_over_p95"] is not None and x["pps_over_p95"] >= 3
+            and x["remotes_over_p95"] is not None and x["remotes_over_p95"] >= 2
+            for x in evidence["observed_vs_baseline"])
+        if corroborated:
+            reasons.append("aumento persistente de PPS e diversidade remota em relação ao p95 histórico; investigar")
+        else:
+            reasons.append("nenhuma anomalia correlacionada pelos critérios exploratórios do relatório")
+    status = "insufficient_data" if not (scale_ok and baseline_ok and complete) else (
+        "correlated_anomaly_for_review" if corroborated else "observed_no_correlated_anomaly")
+    return {
+        "schema": "attack_evidence_observe_v1",
+        "source": source, "target": local_ip, "scope": scope,
+        "direction": direction, "protocol": protocol,
+        "window_seconds": WINDOW_SECONDS,
+        "counter_multiplier_applied_upstream": counter_multiplier if scale_ok else None,
+        "baseline_complete_windows": len(good),
+        "baseline": base, "recent": recent,
+        "evidence": evidence, "status": status,
+        "reasons": reasons,
+        "limitations": [
+            "Sem comprovação independente da cobertura/saúde do exportador Huawei",
+            "Sem contagem de pacotes por flag TCP; flags agregadas de fluxo não equivalem a SYN/ACK PPS",
+            "Registros NetStream não são conexões TCP estabelecidas",
+            "Portas efêmeras podem ser 0 por retenção de cardinalidade; não usar diversidade de portas para decisão",
+            "Baseline é do próprio alvo nas horas anteriores, não baseline sazonal/mesmo horário de vários dias",
+            "Sinais não provam ataque, autoria ou impacto no serviço/host",
+        ],
+        "confidence": "not_confirmed",
+        "telegram_allowed": False,
+        "mitigation_allowed": False,
+    }
+
+
+# Janela fixa de 5 minutos em UTC, sem dupla contagem de faces. A chave
+# inclui IP local e escopo explícitos. SQL agrega IPs remotos de forma EXATA
+# dentro da janela, sem somar COUNT DISTINCT de minutos individuais.
+SQL_5M = """
+SELECT TIMESTAMP(DATE(bucket_utc),
+                 MAKETIME(HOUR(bucket_utc), FLOOR(MINUTE(bucket_utc)/5)*5, 0)) AS win,
+       SUM(packets) AS packets, SUM(bytes) AS bytes, SUM(flows) AS flows,
+       COUNT(DISTINCT remote_ip) AS remotes,
+       COUNT(DISTINCT CASE WHEN remote_port>0 THEN remote_port END) AS remote_ports,
+       COUNT(DISTINCT bucket_utc) AS observed_minutes
+FROM orby_flow_minute
+WHERE source=%s AND direction=%s AND scope=%s AND local_ip=%s AND protocol=%s
+      AND bucket_utc >= %s AND bucket_utc < %s
+GROUP BY win ORDER BY win
+"""
+SQL_GLOBAL = """
+SELECT TIMESTAMP(DATE(bucket_utc),
+                 MAKETIME(HOUR(bucket_utc), FLOOR(MINUTE(bucket_utc)/5)*5, 0)) AS win,
+       COUNT(DISTINCT bucket_utc) AS minutes_visible
+FROM orby_flow_agg_minute
+WHERE source=%s AND direction=%s AND bucket_utc >= %s AND bucket_utc < %s
+GROUP BY win ORDER BY win
+"""
+
+
+def fetch_windows(db, source, direction, scope, local_ip, protocol, begin, end):
+    """SELECT limitado por escopo/alvo, com timeout; nenhuma escrita ou Telegram."""
+    args = (source, direction, scope, local_ip, protocol, begin, end)
+    cur = db.cursor()
+    # A consulta apenas lê dados; timeout para não sobrecarregar o banco.
+    cur.execute("SET STATEMENT max_statement_time=10 FOR " + SQL_5M, args)
+    rows = cur.fetchall()
+    if len(rows) > 1200:
+        raise RuntimeError("consulta excedeu 1200 janelas, não continuar parcialmente")
+    cur.execute("SET STATEMENT max_statement_time=5 FOR " + SQL_GLOBAL,
+                (source, direction, begin, end))
+    source_minutes = {r[0]: int(r[1]) for r in cur.fetchall()}
+    out = []
+    for w in rows:
+        out.append(dict(zip(
+            ("bucket_utc", "packets", "bytes", "flows", "remotes",
+             "remote_ports", "observed_minutes"), w)))
+        out[-1]["source_visible_minutes"] = source_minutes.get(w[0], 0)
+        # F2/F4 podem não cobrir todos os minutos de uma janela.
+        out[-1]["observed_minutes"] = min(int(w[-1]), int(source_minutes.get(w[0], 0)))
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="OrbyFlow: evidências de ataque, APENAS observação")
+    ap.add_argument("--ip", required=True, help="IP da rede local que deve ser investigado")
+    ap.add_argument("--direction", choices=("in", "out"), required=True)
+    ap.add_argument("--scope", choices=ALLOWED_SCOPES, required=True)
+    ap.add_argument("--protocol", choices=ALLOWED_PROTOCOLS, required=True)
+    ap.add_argument("--baseline-hours", type=int, default=24, help="entre 2 e 72 horas")
+    ap.add_argument("--config", default="/etc/orbymon/bidir.json")
+    args = ap.parse_args(argv)
+    try:
+        if not 2 <= args.baseline_hours <= MAX_BASELINE_HOURS:
+            raise ValueError("baseline-hours entre 2 e 72 horas")
+        local_ip = str(ipaddress.ip_address(args.ip))
+        from .bidir_config import read_config
+        from .mysql_sink import connection_from_env
+        cfg = read_config(args.config)
+        if cfg.get("source") != "huawei":
+            raise ValueError("somente a fonte Huawei F4 está habilitada neste relatório")
+        end = datetime.now(timezone.utc).replace(tzinfo=None, second=0, microsecond=0)
+        end = end.replace(minute=end.minute // WINDOW_MINUTES * WINDOW_MINUTES)
+        recent_start = end - timedelta(minutes=WINDOW_MINUTES * MIN_CURRENT_WINDOWS)
+        start = recent_start - timedelta(hours=args.baseline_hours)
+        db = connection_from_env()
+        try:
+            windows = fetch_windows(db, "huawei", args.direction, args.scope,
+                                    local_ip, args.protocol, start, end)
+        finally:
+            db.close()
+        report = correlate(
+            [w for w in windows if recent_start <= w["bucket_utc"] < end],
+            [w for w in windows if w["bucket_utc"] < recent_start],
+            counter_multiplier=cfg.get("counter_multiplier"),
+            direction=args.direction, scope=args.scope,
+            local_ip=local_ip, protocol=args.protocol)
+        report["time_window_utc"] = [recent_start.isoformat(), end.isoformat()]
+        report["baseline_start_utc"] = start.isoformat()
+        print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+        return 0
+    except Exception as exc:
+        print("evidência indisponível (sem alertar): " + str(exc)[:300], file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
