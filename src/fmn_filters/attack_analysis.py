@@ -345,7 +345,7 @@ def telegram_text(ev, a, site=""):
     who = ev["subscriber_ip"] or ev["local_ip"]
     sense = "recebido por" if ev["direction"] == "in" else "originado de"
     lines = [head, "%s <code>%s</code> (%s)" % (sense, e(who), e(ev["rule_name"])),
-             "<b>Vetor:</b> %s" % e(a["vector"])]
+             "<b>Hipótese de vetor (não confirmado):</b> %s" % e(a["vector"])]
     for l, sh in (a.get("vectors") or [])[1:4]:
         lines.append("  • %s: %d%%" % (e(l), round(sh * 100)))
     f = a.get("facts") or {}
@@ -360,6 +360,8 @@ def telegram_text(ev, a, site=""):
             f["fragmentos"] * 100)) if f.get("fragmentos", 0) >= 0.05 else ""))
     if f.get("ips_do_bloco_atingidos", 0) >= 2:
         lines.append("Mesmo vetor em <b>%d IPs</b> do %s" % (f["ips_do_bloco_atingidos"], e(f.get("bloco", ""))))
+    lines.append("A classificação automática não confirma ataque/impacto; flags TCP são agregadas por fluxo, "
+                 "não contagem de pacotes SYN/ACK. Confirme baseline, direção e cobertura.")
     return "\n".join(lines)
 
 
