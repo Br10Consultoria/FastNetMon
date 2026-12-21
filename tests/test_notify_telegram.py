@@ -103,7 +103,7 @@ class FormatTests(unittest.TestCase):
         self.assertIn("Detecções agrupadas: 2", closed)
         self.assertIn("não confirma", closed)
         flow = dict(inc, rule_name="IN UDP flood", peak_bps=2e6, peak_pps=1500)
-        self.assertIn("Ataque encerrado", self.fmt.closed(flow))
+        self.assertIn("Anomalia F4 sem novas detecções", self.fmt.closed(flow))
         self.assertIn("Maior pico: 2,0 Mb/s", self.fmt.closed(flow))
 
     def test_c2_estimated_bytes_validates_input(self):
