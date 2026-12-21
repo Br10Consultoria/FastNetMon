@@ -1560,8 +1560,8 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         from . import analysis_views as av
         f = request.form if request.method == "POST" else request.args
         saved = store.saved_filters()
-        asn_options = store.asn_groups() or []
-        views = store.analysis_views(g.user["username"])
+        asn_options = getattr(store, "asn_groups", lambda: [])() or []
+        views = getattr(store, "analysis_views", lambda username: [])(g.user["username"])
         form = {k: f.get(k, "") for k in ("expr", "start", "end", "name", "description", "view_name")}
         builder = {k: f.get(k, "") for k in ("ui_scope", "ui_src", "ui_dst", "ui_proto",
                    "ui_sports", "ui_dports", "ui_flags", "ui_inif", "ui_outif", "ui_bytes_min",
