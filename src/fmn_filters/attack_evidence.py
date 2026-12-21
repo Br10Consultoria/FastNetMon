@@ -96,7 +96,8 @@ def validate_policy(raw):
 
 
 def correlate(current, baseline, *, counter_multiplier=None, source="huawei",
-              direction="in", scope="dedicated", local_ip="", protocol="udp", policy=None):
+              direction="in", scope="dedicated", local_ip="", protocol="udp", policy=None,
+              edge_dedup_confirmed=False):
     """Avalia anomalias, SEM decidir que houve ataque nem permitir Telegram.
 
     São dados observados de um único alvo, escopo, sentido e protocolo.
@@ -110,6 +111,8 @@ def correlate(current, baseline, *, counter_multiplier=None, source="huawei",
     if protocol not in ALLOWED_PROTOCOLS:
         raise ValueError("protocolo não suportado pela avaliação")
     ipaddress.ip_address(local_ip)
+    if type(edge_dedup_confirmed) is not bool:
+        raise ValueError("edge_dedup_confirmed precisa ser booleano")
     scale_ok = (type(counter_multiplier) in (int, float)
                 and math.isfinite(counter_multiplier) and counter_multiplier > 0)
     measured = sorted((metrics(row) for row in current), key=lambda x: x["bucket_utc"])
@@ -136,6 +139,8 @@ def correlate(current, baseline, *, counter_multiplier=None, source="huawei",
     reasons = []
     if not scale_ok:
         reasons.append("counter_multiplier ausente/inválido: escala das taxas não validada")
+    if not edge_dedup_confirmed:
+        reasons.append("direção de exportação não deduplicada comprovadamente: possível contagem dupla das faces NetStream")
     if not complete:
         reasons.append("menos de três janelas completas consecutivas de cinco minutos")
     if not baseline_ok:
@@ -159,7 +164,7 @@ def correlate(current, baseline, *, counter_multiplier=None, source="huawei",
                                      if base["unique_remote_ips"]["p95"] else None),
             } for w in recent]
         }
-        if configured is not None:
+        if configured is not None and edge_dedup_confirmed:
             corroborated = all(
                 x["pps_estimated"] >= configured["min_pps"]
                 and x["mbps_estimated"] >= configured["min_mbps"]
@@ -172,7 +177,7 @@ def correlate(current, baseline, *, counter_multiplier=None, source="huawei",
             reasons.append("limiares específicos, configurados pelo operador, avaliados em três janelas")
         else:
             reasons.append("sem limiares calibrados para este alvo: relatório apenas quantitativo")
-    status = ("insufficient_data" if not (scale_ok and baseline_ok and complete) else
+    status = ("insufficient_data" if not (scale_ok and baseline_ok and complete and edge_dedup_confirmed) else
               "baseline_ready_for_calibration" if configured is None else
               "correlated_candidate_unverified" if corroborated else
               "criteria_not_met")
@@ -182,6 +187,7 @@ def correlate(current, baseline, *, counter_multiplier=None, source="huawei",
         "direction": direction, "protocol": protocol,
         "window_seconds": WINDOW_SECONDS,
         "counter_multiplier_applied_upstream": counter_multiplier if scale_ok else None,
+        "edge_direction_verified": edge_dedup_confirmed,
         "baseline_complete_windows": len(good),
         "baseline": base, "recent": recent,
         "operator_policy": configured,
@@ -288,7 +294,9 @@ def main(argv=None):
             [w for w in windows if w["bucket_utc"] < recent_start],
             counter_multiplier=cfg.get("counter_multiplier"),
             direction=args.direction, scope=args.scope,
-            local_ip=local_ip, protocol=args.protocol, policy=policy)
+            local_ip=local_ip, protocol=args.protocol, policy=policy,
+            edge_dedup_confirmed=bool(cfg.get("strict_edge_direction")) and
+            bool(cfg.get("observation_ifindexes", {}).get(args.direction)))
         report["time_window_utc"] = [recent_start.isoformat(), end.isoformat()]
         report["baseline_start_utc"] = start.isoformat()
         print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
