@@ -111,12 +111,14 @@ class AttackEvidenceTests(unittest.TestCase):
 
     def test_read_only_sql_exact_cardinality_and_bound_identifiers(self):
         class Cursor:
-            def __init__(self): self.calls=[]
-            def execute(self,sql,args): self.calls.append((sql,args))
+            def __init__(self):
+                self.calls=[]
+            def execute(self, sql, args):
+                self.calls.append((sql, args))
             def fetchall(self):
-                if len(self.calls)==1:
-                    return [(T,2000,100000,50,17,4,5)]
-                return [(T,5)]
+                if "FROM orby_flow_agg_minute" in self.calls[-1][0]:
+                    return [(T, 5)]
+                return [(T, 2000, 100000, 50, 17, 4, 5)]
         cur=Cursor()
         db=Mock();db.cursor.return_value=cur
         got=ae.fetch_windows(db,"huawei","in","dedicated","45.238.171.3",
@@ -131,8 +133,80 @@ class AttackEvidenceTests(unittest.TestCase):
             self.assertNotIn("INSERT",sql)
             self.assertNotIn("DELETE",sql)
             self.assertNotIn("45.238.171.3",sql)
-        self.assertEqual(cur.calls[0][1][3],"45.238.171.3")
+        detail = next((sql,args) for sql,args in cur.calls if "FROM orby_flow_minute" in sql)
+        self.assertEqual(detail[1][3],"45.238.171.3")
+        self.assertIn("FORCE INDEX (ix_flow_local_time)",detail[0])
         self.assertIn("COUNT(DISTINCT remote_ip)",ae.SQL_5M)
+
+    def test_mariadb_timeout_splits_detail_without_losing_windows(self):
+        class Cursor:
+            def __init__(self):
+                self.calls=[]
+            def execute(self, sql, args):
+                self.calls.append((sql, args))
+                if ("FROM orby_flow_minute" in sql and
+                        args[-1]-args[-2] > timedelta(minutes=5)):
+                    raise RuntimeError(1969, "Query execution was interrupted")
+            def fetchall(self):
+                sql,args=self.calls[-1]
+                if "FROM orby_flow_agg_minute" in sql:
+                    return [(T,5),(T+timedelta(minutes=5),5)]
+                return [(args[-2],10000,125000,30,3,2,5)]
+        cur=Cursor()
+        db=Mock();db.cursor.return_value=cur
+        got=ae.fetch_windows(db,"huawei","out","dedicated","45.238.171.3",
+                             "tcp",T,T+timedelta(minutes=10))
+        self.assertEqual(len(got),2)
+        self.assertEqual([v["bucket_utc"] for v in got],
+                         [T,T+timedelta(minutes=5)])
+        self.assertTrue(any("FROM orby_flow_minute" in sql and
+                            args[-1]-args[-2] == timedelta(minutes=10)
+                            for sql,args in cur.calls))
+        self.assertEqual(len([sql for sql,args in cur.calls
+                              if "FROM orby_flow_minute" in sql]),3)
+
+    def test_mariadb_timeout_splits_global_query(self):
+        class Cursor:
+            def __init__(self):
+                self.calls=[]
+            def execute(self, sql, args):
+                self.calls.append((sql,args))
+                if ("FROM orby_flow_agg_minute" in sql and
+                        args[-1]-args[-2] > timedelta(minutes=5)):
+                    raise RuntimeError(1969, "Query execution was interrupted")
+            def fetchall(self):
+                sql,args=self.calls[-1]
+                if "FROM orby_flow_agg_minute" in sql:
+                    return [(args[-2],5)]
+                return [(args[-2],10000,125000,30,3,2,5),
+                        (args[-2]+timedelta(minutes=5),10000,125000,30,3,2,5)]
+        cur=Cursor()
+        db=Mock();db.cursor.return_value=cur
+        got=ae.fetch_windows(db,"huawei","in","dedicated","45.238.171.3",
+                             "tcp",T,T+timedelta(minutes=10))
+        self.assertEqual(len(got),2)
+        self.assertEqual([w["observed_minutes"] for w in got],[5,5])
+
+    def test_timeout_on_five_minutes_fails_without_partial_evidence(self):
+        class Cursor:
+            def execute(self, sql, args):
+                if "FROM orby_flow_minute" in sql:
+                    raise RuntimeError(1969, "max_statement_time exceeded")
+            def fetchall(self):
+                return [(T,5)]
+        db=Mock();db.cursor.return_value=Cursor()
+        with self.assertRaisesRegex(RuntimeError,"5 minutos"):
+            ae.fetch_windows(db,"huawei","in","dedicated","45.238.171.3",
+                             "tcp",T,T+timedelta(minutes=5))
+
+    def test_non_timeout_database_exception_propagates(self):
+        class Cursor:
+            def execute(self, sql, args):
+                raise RuntimeError(1146, "table missing")
+        db=Mock();db.cursor.return_value=Cursor()
+        with self.assertRaisesRegex(RuntimeError,"1146"):
+            ae.fetch_windows(db,"huawei","in","dedicated","45.238.171.3",
+                             "tcp",T,T+timedelta(minutes=5))
 
     def test_f4_flag_metric_is_not_syn_packet_counter(self):
         src=(ROOT/"src/fmn_filters/flow_rollup.py").read_text()
