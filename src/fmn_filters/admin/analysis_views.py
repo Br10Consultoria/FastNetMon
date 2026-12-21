@@ -1,5 +1,7 @@
 """Visualizações pessoais seguras da Análise avançada."""
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
 from zoneinfo import ZoneInfo
 from urllib.parse import urlencode
 
@@ -78,3 +80,93 @@ def slice_links(series, form, base):
         }
         result.append(base + "?" + urlencode(args))
     return result
+
+
+# Snapshot é somente o que já foi apresentado na interface; não guarda
+# NetFlow bruto, certificados, credenciais ou o banco da instalação.
+SNAPSHOT_LIMIT_BYTES = 1_000_000
+RECENT_MAX_AGE = timedelta(minutes=30)
+SNAPSHOT_MAX_AGE = timedelta(days=15)
+
+
+def signature(form):
+    """Assinatura estável da consulta exibida (sem incluir token CSRF ou nome)."""
+    keys = ("expr", "mode", "order", "limit", "period", "tz")
+    data = {k: str(form.get(k, "")).strip() for k in keys}
+    if data["period"] == "custom":
+        data["start"] = str(form.get("start", "")).strip()
+        data["end"] = str(form.get("end", "")).strip()
+    return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def _encoded_dt(value):
+    return value.isoformat() if isinstance(value, datetime) else value
+
+
+def snapshot_result(result, form, now=None):
+    """Serializa apenas o resultado limitado já calculado pelo nfdump.
+
+    O salvamento posterior da visualização reutiliza essa cópia se a
+    assinatura corresponder; não executa outra consulta no POST de salvar.
+    """
+    captured = now or datetime.now(timezone.utc)
+    payload = {
+        "version": 1,
+        "captured_at": captured.astimezone(timezone.utc).isoformat(),
+        "signature": signature(form),
+        "result": {
+            "mode": result.mode, "order": result.order,
+            "expr": result.expr, "expanded": result.expanded,
+            "start": _encoded_dt(result.start), "end": _encoded_dt(result.end),
+            "files": result.files, "columns": result.columns,
+            "rows": result.rows[:500], "summary": result.summary,
+            "series": [{k: _encoded_dt(v) for k, v in item.items()}
+                       for item in result.series[:60]],
+            "notes": result.notes, "elapsed": result.elapsed,
+        }
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
+    if len(encoded.encode("utf-8")) > SNAPSHOT_LIMIT_BYTES:
+        raise ValueError("resultado grande demais para histórico (limite 1 MB)")
+    return encoded
+
+
+def restore_snapshot(raw, expected_signature=None, now=None, max_age=SNAPSHOT_MAX_AGE):
+    """Reconstrói um resultado estático, sem executar consultas de fluxo."""
+    if not raw or len(raw.encode("utf-8")) > SNAPSHOT_LIMIT_BYTES:
+        raise ValueError("resultado salvo ausente ou maior que o limite")
+    try:
+        payload = json.loads(raw)
+        if payload["version"] != 1:
+            raise ValueError("versão de histórico incompatível")
+        if expected_signature is not None and payload["signature"] != expected_signature:
+            raise ValueError("histórico não corresponde ao filtro salvo")
+        capture = datetime.fromisoformat(payload["captured_at"])
+        if capture.tzinfo is None:
+            raise ValueError("horário de captura sem fuso")
+        age = (now or datetime.now(timezone.utc)) - capture.astimezone(timezone.utc)
+        if age > max_age or age < -timedelta(minutes=2):
+            raise ValueError("histórico expirado ou horário inválido")
+        src = payload["result"]
+        if (not isinstance(src["rows"], list) or len(src["rows"]) > 500 or
+                not isinstance(src["series"], list) or len(src["series"]) > 60):
+            raise ValueError("quantidade de linhas ou pontos inválida")
+        result = fq.Result(
+            mode=src["mode"], order=src["order"], expr=src["expr"],
+            expanded=src["expanded"],
+            start=datetime.fromisoformat(src["start"]),
+            end=datetime.fromisoformat(src["end"]),
+            files=src["files"],
+            columns=src["columns"],
+            rows=src["rows"],
+            summary=src["summary"],
+            notes=src["notes"],
+            elapsed=src["elapsed"],
+        )
+        result.series = [{k: datetime.fromisoformat(v) if k in ("t", "start", "end") else v
+                          for k, v in row.items()} for row in src["series"]]
+        for row in result.rows:
+            row.setdefault("_tags", {})
+        return result, capture.astimezone(timezone.utc)
+    except (KeyError, TypeError, AttributeError, json.JSONDecodeError, OverflowError) as exc:
+        raise ValueError("histórico salvo inválido ou incompatível") from exc
