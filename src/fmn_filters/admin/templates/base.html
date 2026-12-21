@@ -24,7 +24,7 @@
     <div class="dd {{ 'on' if active.v }}">
       <button type="button" class="ddbtn" aria-haspopup="true">{{ title }} ▾</button>
       <div class="menu" role="menu">
-        {% if title == "Investigação" and g.nat_access %}<a role="menuitem" href="{{ url_for('cgnat_outbound_page') }}">CGNAT — tráfego de saída</a><a role="menuitem" href="{{ url_for('cgnat_ports_investigate') }}">CGNAT — investigar portas por IP</a><a role="menuitem" href="{{ url_for('cgnat_baseline_page') }}">CGNAT — comportamento 24h</a><a role="menuitem" href="{{ url_for('mikrotik_nat_page') }}" class="{{ 'on' if here == 'mikrotik_nat_page' }}">CGNAT MikroTik</a><a role="menuitem" href="{{ url_for('partner_cgnat_page') }}" class="{{ 'on' if here == 'partner_cgnat_page' }}">Parceiro CGNAT — portas públicas</a><a role="menuitem" href="{{ url_for('mikrotik_security_page') }}" class="{{ 'on' if here == 'mikrotik_security_page' }}">Segurança CGNAT MikroTik</a>{% endif %}
+        {% if title == "Investigação" and g.nat_access %}<a role="menuitem" href="{{ url_for('cgnat_outbound_page') }}">CGNAT — tráfego de saída</a><a role="menuitem" href="{{ url_for('cgnat_ports_investigate') }}">CGNAT — investigar portas por IP</a><a role="menuitem" href="{{ url_for('cgnat_baseline_page') }}">CGNAT — comportamento 24h</a><a role="menuitem" href="{{ url_for('mikrotik_nat_page') }}" class="{{ 'on' if here == 'mikrotik_nat_page' }}">CGNAT MikroTik</a><a role="menuitem" href="{{ url_for('mikrotik_security_page') }}" class="{{ 'on' if here == 'mikrotik_security_page' }}">Segurança CGNAT MikroTik</a>{% endif %}
         {% for ep, label, eps in items %}<a role="menuitem" href="{{ url_for(ep) }}" class="{{ 'on' if here in eps }}">{{ label }}</a>{% endfor %}
       </div>
     </div>
