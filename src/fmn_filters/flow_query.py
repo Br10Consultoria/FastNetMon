@@ -18,7 +18,8 @@ from datetime import datetime, timedelta, timezone
 import fcntl
 from functools import lru_cache
 import io
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
+from html import escape as html_escape
 import os
 from pathlib import Path
 import re
@@ -55,6 +56,11 @@ MODES = {   # nome: (rotulo, argumento -s do nfdump ou None para fluxos brutos)
     "proto": ("Protocolo", "proto"),
     "srcas": ("AS de origem", "srcas"),
     "dstas": ("AS de destino", "dstas"),
+    "srcgeo": ("País de origem (GeoDB)", "srcgeo"),
+    "dstgeo": ("País de destino (GeoDB)", "dstgeo"),
+    "srcnet24": ("Rede de origem IPv4 /24", None),
+    "dstnet24": ("Rede de destino IPv4 /24", None),
+    "tcpflags": ("Flags TCP observadas (grupos sobrepostos)", None),
     "inif": ("Interface de entrada", "inif"),
     "outif": ("Interface de saída", "outif"),
     "record": ("Conversas (origem, destino, portas)", "record"),
@@ -151,6 +157,9 @@ class Result:
 
 def _run(args, timeout):
     env = {"TZ": "UTC", "PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+    geodb = os.environ.get("ORBYMON_NFDUMP_GEODB") or os.environ.get("NFGEODB")
+    if geodb and Path(geodb).is_file():
+        env["NFGEODB"] = geodb
     try:
         cp = subprocess.run(["nice", "-n", "10", NFDUMP] + args, capture_output=True, text=True,
                             timeout=max(1.0, timeout), env=env)
@@ -280,6 +289,13 @@ def run(expr, start, end, mode, order, limit, flow_dir, table, lock_path=None, b
     if end - start > max_window:
         raise QueryError("período máximo: %d h para este tipo de análise" % (max_window.total_seconds() // 3600))
     expanded = expand(expr, table)
+    if mode in ("srcnet24", "dstnet24"):
+        expanded = "(" + expanded + ") and ipv4"
+    if mode in ("srcgeo", "dstgeo") or re.search(r'\\b(?:src|dst)\\s+geo\\b', expanded, re.I):
+        geodb = os.environ.get("ORBYMON_NFDUMP_GEODB") or os.environ.get("NFGEODB")
+        if not geodb or not Path(geodb).is_file() or not os.access(geodb, os.R_OK):
+            raise QueryError("Filtro por país exige GeoDB do nfdump. Configure ORBYMON_NFDUMP_GEODB "
+                             "com o arquivo gerado por geolookup; GeoLite2 MMDB isolado não basta.")
     flow_dir = Path(flow_dir)
     files = select_files(flow_dir, start, end)
     res = Result(mode, order, expr, expanded, start, end, len(files))
@@ -298,7 +314,52 @@ def run(expr, start, end, mode, order, limit, flow_dir, table, lock_path=None, b
     try:
         rng = ["-R", "%s/%s:%s" % (flow_dir, files[0], files[-1])]
         left = lambda: budget - (time.monotonic() - t0)
-        if mode in ("flows", "record", "pair"):
+        if mode == "tcpflags":
+            # Categorias sobrepostas: o mesmo fluxo pode apresentar múltiplas
+            # flags, portanto não se pode somar grupos como total exclusivo.
+            base = "(" + expanded + ") and proto tcp"
+            categories = (("SYN sem ACK", "flags S and not flags A"),
+                          ("SYN + ACK", "flags SA"),
+                          ("RST", "flags R"), ("FIN", "flags F"), ("ACK", "flags A"))
+            res.columns = ["Flags TCP observadas", "Fluxos", "Pacotes", "Bytes", "pps", "bps"]
+            for label, clause in categories:
+                if left() < 3:
+                    res.notes.append("Ranking de flags parcial: orçamento de consulta atingido.")
+                    break
+                totals = total_summary(rng, base + " and " + clause, left())
+                res.rows.append({"Flags TCP observadas": label,
+                                 "Fluxos": _num(totals, "flows"),
+                                 "Pacotes": _num(totals, "packets"),
+                                 "Bytes": _num(totals, "bytes"),
+                                 "pps": _num(totals, "avg_pps"),
+                                 "bps": _num(totals, "avg_bps")})
+            res.rows.sort(key=lambda x: x.get({"bytes":"Bytes","packets":"Pacotes",
+                                               "flows":"Fluxos","pps":"pps","bps":"bps",
+                                               "bpp":"Bytes"}.get(order,"Bytes"),0),reverse=True)
+            res.rows = res.rows[:limit]
+            res.notes.append("Flags TCP sobrepostas: categorias não mutuamente exclusivas; "
+                             "não some os valores para obter o total.")
+        elif mode in ("srcnet24", "dstnet24"):
+            side = "src" if mode == "srcnet24" else "dst"
+            out = _run(rng + ["-A", side + "ip4/24", "-o", "csv",
+                              "-s", "record/%s" % order, "-n", str(limit), expanded], left())
+            rows, res.summary = _csv_blocks(out)
+            label = MODES[mode][0]
+            res.columns = [label, "Fluxos", "Pacotes", "Bytes", "bytes/pacote"]
+            col = "sa" if side == "src" else "da"
+            for r in rows[:limit]:
+                ip = (r.get(col) or "").strip()
+                try:
+                    net = str(ip_network(ip + "/24", strict=False))
+                except ValueError as exc:
+                    raise QueryError("nfdump retornou IPv4 inválido para agregação /24") from exc
+                pk = _num(r, "ipkt", "pkt")
+                byt = _num(r, "ibyt", "byt")
+                res.rows.append({label: net, "Fluxos": _num(r, "fl"),
+                                 "Pacotes": pk, "Bytes": byt,
+                                 "bytes/pacote": byt / pk if pk else 0})
+            res.notes.append("Ranking de /24 apenas IPv4; não inclui IPv6.")
+        elif mode in ("flows", "record", "pair"):
             # top N por -s record (com -A no modo pares). Nao usar -c: no nfdump ele limita os fluxos LIDOS,
             # nao os mostrados (o resultado seria "os primeiros N", nao "os maiores N").
             agg = ["-A", "srcip,dstip"] if mode == "pair" else []
@@ -347,7 +408,9 @@ def run(expr, start, end, mode, order, limit, flow_dir, table, lock_path=None, b
             p0 = (flow_dir / part[0]).stat().st_mtime - 30
             p1 = (flow_dir / part[-1]).stat().st_mtime
             secs = max(30.0, p1 - p0)
-            res.series.append({"t": datetime.fromtimestamp(p1, timezone.utc).replace(tzinfo=None),
+            res.series.append({"start": datetime.fromtimestamp(p0, timezone.utc).replace(tzinfo=None),
+                               "end": datetime.fromtimestamp(p1, timezone.utc).replace(tzinfo=None),
+                               "t": datetime.fromtimestamp(p1, timezone.utc).replace(tzinfo=None),
                                "bps": _num(summ, "bytes") * 8 / secs, "pps": _num(summ, "packets") / secs,
                                "flows": _num(summ, "flows")})
     finally:
