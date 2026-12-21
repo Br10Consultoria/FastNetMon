@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import ipaddress
 import json
 import math
@@ -41,7 +42,7 @@ def percentile(values, fraction=0.95):
 
 
 def _num(value, label):
-    if isinstance(value, bool) or not isinstance(value, (float, int)):
+    if isinstance(value, bool) or not isinstance(value, (float, int, Decimal)):
         raise ValueError(f"{label} precisa ser contador numérico")
     number = float(value)
     if not math.isfinite(number) or number < 0:
