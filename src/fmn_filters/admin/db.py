@@ -420,7 +420,7 @@ description=IF(builtin=0,VALUES(description),description)""", (name, expr, descr
         rows = self._q(
             "SELECT snapshot_json FROM orby_analysis_recent "
             "WHERE username=%s AND query_signature=%s "
-            "AND updated_at >= UTC_TIMESTAMP() - INTERVAL 30 MINUTE",
+            "AND updated_at >= NOW() - INTERVAL 30 MINUTE",
             (username, signature))
         return rows[0][0] if rows else None
 
