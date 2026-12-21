@@ -105,12 +105,16 @@ class RRFlowStageTests(unittest.TestCase):
         self.assertEqual(len(urls),3)
         self.assertIn("period=custom",urls[0])
         self.assertIn("dst+port+443",urls[0])
+        self.assertIn("%3A", urls[0])  # time UTC, percent-encoded
         self.assertNotIn("run=1",urls[0])
         svg=fq.svg_series(series,links=urls)
-        self.assertIn('<a href=',svg)
+        self.assertEqual(svg.count('<a href='),3)
         self.assertIn("dst+port+443",svg)
+        self.assertIn("%3A", svg)  # URLs não são interpoladas por format-string
         self.assertNotIn("<script",svg)
         self.assertIn("&amp;",svg)
+        self.assertTrue(svg.endswith("</svg>"))
+        self.assertIn('pico ', svg)
         with self.assertRaises(ValueError):
             slice_links(series,form,"https://evil.example/?next=/analise")
 
