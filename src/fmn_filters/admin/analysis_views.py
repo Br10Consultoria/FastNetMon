@@ -3,8 +3,8 @@ from datetime import timedelta, timezone
 from zoneinfo import ZoneInfo
 from urllib.parse import urlencode
 
-from . import flow_query as fq
-from .abuse_lookup import parse_time
+from .. import flow_query as fq
+from ..abuse_lookup import parse_time
 
 PERIODS = {"15", "60", "180", "360", "1440", "custom"}
 
