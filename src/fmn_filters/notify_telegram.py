@@ -321,7 +321,7 @@ class Formatter:
                 "Indicador de ameaça, não comprova infecção.",
             ]) + self.link(inc["subscriber_ip"] or inc["local_ip"], inc["last_seen"])
         return "\n".join([
-            self.header("⏳", "Ataque ainda em andamento") + " · há " + fmt_duration(now - inc["first_seen"]),
+            self.header("⏳", "Anomalia F4 ainda observada") + " · há " + fmt_duration(now - inc["first_seen"]),
             "<b>%s</b>" % html.escape(inc["rule_name"]),
             "IP: <code>%s</code>%s" % (html.escape(inc["local_ip"]),
                                       " · assinante <code>%s</code>" % html.escape(inc["subscriber_ip"])
@@ -344,7 +344,7 @@ class Formatter:
                 "Sem novas detecções não confirma que o dispositivo esteja seguro.",
             ])
         return "\n".join([
-            self.header("✅", "Ataque encerrado"),
+            self.header("✅", "Anomalia F4 sem novas detecções"),
             "<b>%s</b>" % html.escape(inc["rule_name"]),
             "IP: <code>%s</code>%s" % (html.escape(inc["local_ip"]),
                                       " · assinante <code>%s</code>" % html.escape(inc["subscriber_ip"])
@@ -355,7 +355,7 @@ class Formatter:
         ])
 
     def overflow(self, count):
-        return self.header("⚠️", "Muitos ataques simultâneos") + \
+        return self.header("⚠️", "Muitas anomalias F4 simultâneas") + \
             "\n%d detecções novas além das mostradas. Veja o painel F4." % count
 
 
