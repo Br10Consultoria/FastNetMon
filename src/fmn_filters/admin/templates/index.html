@@ -34,8 +34,8 @@
       <td>{{ 'entrada' if e.direction=='in' else 'saída' }}</td><td>{{ e.ip }}</td><td>{{ e.subscriber or '—' }}</td>
       <td class="num">
         {% if e.detection == 'nat' %}
-          {% if e.allocs_per_min is not none %}{{ '{:,.0f}'.format(e.allocs_per_min).replace(',', '.') }} alocações/min{% else %}— alocações/min{% endif %}
-          <br><small>{% if e.active_ports is not none %}{{ '{:,.0f}'.format(e.active_ports).replace(',', '.') }} portas ativas{% else %}— portas ativas{% endif %}</small>
+          {% if e.allocs_per_min is not none %}{{ '{:,.0f}'.format(e.allocs_per_min).replace(',', '.') }} alocações/min (pico){% else %}— alocações/min{% endif %}
+          <br><small>{% if e.active_ports is not none %}{{ '{:,.0f}'.format(e.active_ports).replace(',', '.') }} portas ativas (pico){% else %}— portas ativas{% endif %}</small>
         {% else %}
           {% if e.pps is not none %}{{ '{:,.0f}'.format(e.pps).replace(',', '.') }} pps{% else %}— pps{% endif %}
           <br><small>{% if e.mbps is not none %}{{ '%.1f'|format(e.mbps) }} Mbps{% else %}— Mbps{% endif %}</small>
@@ -43,6 +43,8 @@
       </td></tr>
     {% endfor %}
   </table></div>
+  <p class="muted">Eventos NAT: picos de alocações/min e de portas ativas registrados pelo A10 durante a janela da regra.
+  Eventos de fluxo: pps e Mbps estimados pelo NetStream. Esses indicadores são distintos e não comprovam ataque isoladamente.</p>
   {% else %}<p class="muted">Nenhum evento registrado.</p>{% endif %}
 </section>
 {% endblock %}
