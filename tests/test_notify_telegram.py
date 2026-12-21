@@ -70,9 +70,9 @@ class FormatTests(unittest.TestCase):
         self.assertTrue(Settings.from_env(dict(ENV, ORBYMON_NOTIFY_NAT_PORTS="1")).notify_nat_ports)
         self.assertFalse(Settings.from_env(ENV).notify_nat_ports)
         message = self.fmt.opened(nat)
-        self.assertIn("4.100" if False else "4100", message)
+        self.assertIn("4100", message)
         self.assertIn("Limite da regra OrbyFlow: 4000 portas", message)
-        self.assertNotIn("malware", message.lower())
+        self.assertIn("Não comprova ataque, malware", message)
         self.assertNotIn("Ataque originado", message)
         self.assertFalse(nat_port_limit_exceeded(event(**dict(nat, details=json.dumps({
             **payload, "active_ports": 3999})))))
