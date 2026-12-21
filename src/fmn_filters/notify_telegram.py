@@ -281,7 +281,7 @@ class Formatter:
             body.append("Protocolo: %s%s" % (proto or "-", (" · " + ", ".join(ports)) if ports else ""))
             extra = []
             if ev["syn_ratio"] and ev["syn_ratio"] >= 0.5:
-                extra.append("%d%% SYN" % round(ev["syn_ratio"] * 100))
+                extra.append("%d%% dos pacotes estimados em fluxos TCP com flags somente S (não SYN pps)" % round(ev["syn_ratio"] * 100))
             body.append("Pico: %s · %s · %d IPs %s%s" % (
                 fmt_rate(ev["mbps"] * 1e6), fmt_pps(ev["pps"]), ev["remote_ips"],
                 "de origem" if inbound else "de destino", (" · " + ", ".join(extra)) if extra else ""))
@@ -300,6 +300,7 @@ class Formatter:
                     x for x in (fmt_pps(lim["min_pps"]) if "min_pps" in lim else "",
                                 fmt_rate(lim["min_mbps"] * 1e6) if "min_mbps" in lim else "") if x),
                     ", ".join(why)))
+            body.append("Padrão detectado por regras F4; não comprova ataque nem indisponibilidade. Confirme cobertura, baseline e contexto do alvo.")
             iface = ev["in_name"] if inbound else ev["out_name"]
             if iface:
                 body.append("%s: %s" % ("Entrou por" if inbound else "Saiu por", e(iface)))
