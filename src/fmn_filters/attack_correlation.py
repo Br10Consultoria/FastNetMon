@@ -42,6 +42,13 @@ def correlate(cur, key, attack):
     for proto, table in (("TCP", "orby_scan_findings"), ("UDP", "orby_udp_findings")):
         if key["protocol"] and key["protocol"].lower() != proto.lower():
             continue
+        coverage_table = "orby_scan_windows" if proto == "TCP" else "orby_udp_windows"
+        coverage = query("Cobertura " + proto,
+                         "SELECT COUNT(*) FROM " + coverage_table +
+                         " WHERE bucket_end>=%s AND bucket_end<=%s",
+                         (start, end))
+        if not coverage or not coverage[0][0]:
+            missing.append("Cobertura " + proto + ": sem janelas processadas")
         if direction == "out":
             # src_ip é IP observável de origem; IP público não identifica
             # assinante se houver NAT/compartilhamento de portas.
@@ -127,6 +134,20 @@ def correlate(cur, key, attack):
                 "detail": "%d janela(s) BGP observada(s); correlacionar interfaces e amostragem" %
                           min(len(rows), 10)
             })
+
+    # Estado das fontes de IOC: um feed desatualizado nao equivale a
+    # ausencia de contatos maliciosos.
+    feed_rows = query("Saude das fontes C2",
+                      "SELECT label,status,last_ok FROM orby_threat_sources "
+                      "ORDER BY label LIMIT 51", ())
+    if not feed_rows:
+        missing.append("Inteligencia C2: sem fontes verificaveis")
+    else:
+        if len(feed_rows) > 50:
+            missing.append("Inteligencia C2: fontes limitadas")
+        for label, status, last_ok in feed_rows[:50]:
+            if str(status).lower() != "ok" or not last_ok:
+                missing.append("Feed C2 indisponivel: " + str(label)[:80])
 
     detection = (attack or {}).get("detection", "")
     severity = (attack or {}).get("severity", "")
