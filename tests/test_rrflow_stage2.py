@@ -118,6 +118,18 @@ class RRFlowStageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             slice_links(series,form,"https://evil.example/?next=/analise")
 
+    def test_quick_analysis_does_not_call_advanced_view_helpers(self):
+        # Impede regressão: quick_analysis_page não importa 'av' e usa uma
+        # estrutura de formulário distinta da Análise Avançada.
+        src = (ROOT/"src/fmn_filters/admin/app.py").read_text()
+        quick = src.split('def quick_analysis_page():',1)[1].split('def analysis():',1)[0]
+        advanced = src.split('def analysis():',1)[1].split('def alarms():',1)[0]
+        self.assertIn('chart = fq.svg_series(result.series)', quick)
+        self.assertNotIn('av.slice_links', quick)
+        self.assertIn('from . import analysis_views as av', advanced)
+        self.assertIn('chart = fq.svg_series(result.series, links=av.slice_links(', advanced)
+        self.assertIn('url_for("analysis")', advanced)
+
     def test_ranking_modes_and_deploy(self):
         for mode in ("srcgeo","dstgeo","srcnet24","dstnet24","tcpflags"):
             self.assertIn(mode,fq.MODES)
