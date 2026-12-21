@@ -887,6 +887,16 @@ class PanelTests(unittest.TestCase):
         values = read_env(Path(self.env["ORBYMON_TELEGRAM_ENV"]))
         self.assertEqual(values["TELEGRAM_BOT_TOKEN"], TOKEN)
         self.assertEqual(values["TELEGRAM_CHAT_IDS"], "-1001,-1002")
+        self.assertEqual(values["ORBYMON_NOTIFY_NAT_PORTS"], "0")
+        page = self.c.get("/telegram")
+        self.assertIn(b'name="nat_ports"', page.data)
+        self.post("/telegram", token="", chats="-1001,-1002",
+                  min_severity="high", reminder="30", close="20",
+                  nat_ports="1")
+        updated = read_env(Path(self.env["ORBYMON_TELEGRAM_ENV"]))
+        self.assertEqual(updated["ORBYMON_NOTIFY_NAT_PORTS"], "1")
+        self.assertEqual(updated["ORBYMON_NOTIFY_MIN_SEVERITY"], "high")
+        self.assertIn(b'checked', self.c.get("/telegram").data)
         self.assertNotIn(TOKEN, json.dumps(self.db.audits))           # token nunca na auditoria
         before = Path(self.env["ORBYMON_TELEGRAM_ENV"]).read_text()
         self.post("/telegram", token="", chats="-1001", min_severity="high", reminder="30", close="20",
