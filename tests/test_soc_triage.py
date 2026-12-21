@@ -2,6 +2,9 @@
 import io
 import unittest
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta
+
+from fmn_filters import attacks
 
 from fmn_filters.soc_triage import assess
 from fmn_filters.filter_rules import print_test
@@ -19,6 +22,26 @@ class TriagemSocTests(unittest.TestCase):
         self.assertIn("subscriber_ip", " ".join(result["notes"]))
         self.assertIn("Porta zero", " ".join(result["notes"]))
         self.assertNotIn("confirmado", result["label"])
+
+    def test_agrupamento_preserva_syn_e_nao_rebaixa_pico_diferente(self):
+        base = {
+            "event_time": datetime(2026, 12, 21, 14, 1), "rule_name": "IN TCP volumetrico",
+            "severity": "high", "detection": "flow", "direction": "in",
+            "scope": "cgnat_subscriber", "pool": "NAT-POOL-09",
+            "local_ip": "45.238.171.68", "subscriber_ip": "100.64.69.160",
+            "protocol": "tcp", "local_port": 0, "remote_port": 0,
+            "pps": 48572, "mbps": 582.08, "remote_ips": 6, "syn_ratio": 0.0,
+            "details": {"minutes": 2, "top_remote_ips": ["155.133.227.19"]}
+        }
+        ordinary, _ = attacks.group_events([base])
+        self.assertEqual(ordinary[0]["syn_ratio"], 0.0)
+        self.assertEqual(ordinary[0]["entity"], "100.64.69.160")
+        self.assertIn("TCP volumoso", assess(ordinary[0])["label"])
+        higher_syn = {**base, "event_time": base["event_time"] + timedelta(minutes=2),
+                      "syn_ratio": 0.8}
+        grouped, _ = attacks.group_events([base, higher_syn])
+        self.assertEqual(grouped[0]["syn_ratio"], 0.8)
+        self.assertIn("Anomalia", assess(grouped[0])["label"])
 
     def test_f4_pico_com_sinais_fortes_nao_descarta_ataque(self):
         result = assess({"detection": "flow", "direction": "in", "protocol": "tcp",
