@@ -176,6 +176,54 @@ class FakeStore:
         self.saved = [x for x in self.saved if not (x["id"] == fid and not x["builtin"])]
         return before - len(self.saved)
 
+    # Histórico e visualizações pessoais de teste: isoladas por usuário.
+    views_db = None
+    recent_snapshots = None
+
+    def analysis_views(self, username):
+        return [dict(v) for v in (self.views_db or {}).values() if v["username"] == username]
+
+    def save_analysis_view(self, username, name, expr, mode, sort_by, limit,
+                           period, tz, start_utc, end_utc, snapshot_json=None):
+        if self.views_db is None:
+            self.views_db = {}
+        existing = next((v for v in self.views_db.values()
+                         if v["username"] == username and v["name"] == name), None)
+        idx = existing["id"] if existing else len(self.views_db)+1
+        self.views_db[idx] = dict(
+            id=idx, username=username, name=name, expr=expr, mode=mode,
+            sort_by=sort_by, row_limit=limit, period=period, tz=tz,
+            start_utc=start_utc, end_utc=end_utc, snapshot_json=snapshot_json)
+        return 1
+
+    def analysis_view_snapshot(self, username, view_id):
+        v = (self.views_db or {}).get(view_id)
+        return v["snapshot_json"] if v and v["username"] == username else None
+
+    def save_recent_analysis(self, username, signature, snapshot_json):
+        if self.recent_snapshots is None:
+            self.recent_snapshots = {}
+        self.recent_snapshots[username] = (signature, snapshot_json)
+        return 1
+
+    def recent_analysis(self, username, signature):
+        pair = (self.recent_snapshots or {}).get(username)
+        return pair[1] if pair and pair[0] == signature else None
+
+    def update_analysis_view_snapshot(self, username, view_id, snapshot_json):
+        v = (self.views_db or {}).get(view_id)
+        if v and v["username"] == username:
+            v["snapshot_json"] = snapshot_json
+            return 1
+        return 0
+
+    def delete_analysis_view(self, username, view_id):
+        v = (self.views_db or {}).get(view_id)
+        if v and v["username"] == username:
+            del self.views_db[view_id]
+            return 1
+        return 0
+
     custs = None
 
     def customers(self):
@@ -996,6 +1044,57 @@ class PanelTests(unittest.TestCase):
         matches = [x for x in self.db.saved if x["name"] == "Investigação TCP 9200"]
         self.assertTrue(matches)
         self.assertIn("{ip}", matches[0]["expr"])
+
+    def test_saved_visualization_reopens_previous_result_without_nfdump(self):
+        self.login()
+        from fmn_filters import flow_query as fq
+        now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+        result = fq.Result(
+            mode="dstip", order="bytes", expr="proto udp and dst port 443",
+            expanded="proto udp and dst port 443",
+            start=now-timedelta(minutes=15), end=now, files=30,
+            columns=["IP de destino", "Fluxos", "Pacotes", "Bytes", "pps", "bps"],
+            rows=[{"IP de destino":"8.8.8.8","Fluxos":3,"Pacotes":500,
+                   "Bytes":204800,"pps":5,"bps":8000, "_tags":{}}],
+            summary={"flows":3,"packets":500,"bytes":204800,"avg_bps":8000,"avg_pps":5},
+            series=[], notes=[], elapsed=0.1)
+        args = dict(expr="proto udp and dst port 443", mode="dstip", order="bytes",
+                    limit="20", period="60", tz="America/Bahia")
+        with mock.patch.object(fq,"run",return_value=result) as runner:
+            response = self.post("/analise", action="executar", **args)
+            self.assertEqual(response.status_code, 200, response.data[:250])
+            self.assertIn(b"8.8.8.8", response.data)
+            saved = self.post("/analise", action="salvar_visao",
+                              view_name="Consulta UDP 443", **args)
+            self.assertEqual(saved.status_code, 200, saved.data[:250])
+            self.assertIn("Visualização pessoal salva".encode(), saved.data)
+            self.assertIsNotNone(self.db.views_db[1]["snapshot_json"])
+            runner.reset_mock()
+            reopened = self.c.get("/analise?v=1")
+            self.assertEqual(reopened.status_code, 200, reopened.data[:250])
+            self.assertIn("Resultado histórico salvo".encode(), reopened.data)
+            self.assertIn(b"8.8.8.8", reopened.data)
+            runner.assert_not_called()
+            # Nem o parâmetro legado run=1 pode executar um preset histórico.
+            ignored_run = self.c.get("/analise?v=1&run=1")
+            self.assertEqual(ignored_run.status_code, 200)
+            self.assertIn("Resultado histórico salvo".encode(), ignored_run.data)
+            runner.assert_not_called()
+            # Reexecutar foi uma ação do usuário: pode atualizar o histórico.
+            refreshed = self.post("/analise", action="executar", view_id="1", **args)
+            self.assertEqual(refreshed.status_code, 200, refreshed.data[:250])
+            self.assertEqual(runner.call_count,1)
+
+    def test_saved_visualization_old_favorite_explains_missing_history(self):
+        self.login()
+        self.db.save_analysis_view("admin", "Antigo", "any", "dstip",
+                                   "bytes", 20, "60", "UTC", None, None)
+        page = self.c.get("/analise?v=1")
+        self.assertEqual(page.status_code,200)
+        self.assertIn("Esta visualização ainda não tem resultado salvo".encode(),page.data)
+        self.assertNotIn("Resultado histórico salvo".encode(),page.data)
+        # Snapshot de outro usuário nunca é devolvido pelo store.
+        self.assertIsNone(self.db.analysis_view_snapshot("outro",1))
 
     @unittest.skipUnless(os.path.exists("/usr/bin/nfdump"), "nfdump ausente")
     def test_analysis_page(self):

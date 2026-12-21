@@ -1562,7 +1562,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         saved = store.saved_filters()
         asn_options = getattr(store, "asn_groups", lambda: [])() or []
         views = getattr(store, "analysis_views", lambda username: [])(g.user["username"])
-        form = {k: f.get(k, "") for k in ("expr", "start", "end", "name", "description", "view_name")}
+        form = {k: f.get(k, "") for k in ("expr", "start", "end", "name", "description", "view_name", "view_id")}
         builder = {k: f.get(k, "") for k in ("ui_scope", "ui_src", "ui_dst", "ui_proto",
                    "ui_sports", "ui_dports", "ui_flags", "ui_inif", "ui_outif", "ui_bytes_min",
                    "ui_packets_min", "ui_bytes_max", "ui_packets_max", "ui_duration_min",
@@ -1583,12 +1583,14 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 form.update(prefill(request.args))
             except ValueError as exc:
                 prefill_error = str(exc)
+        selected_view = None
         if request.method == "GET" and f.get("v"):
             # Presets persistentes são privados ao usuário autenticado.
             selected_view = next((x for x in views if str(x["id"]) == f.get("v")), None)
             try:
                 form.update(av.view_to_form(selected_view))
                 form["view_name"] = selected_view["name"]
+                form["view_id"] = str(selected_view["id"])
             except ValueError as exc:
                 prefill_error = str(exc)
         tz = dt_timezone.utc if form["tz"] == "UTC" else ZoneInfo(form["tz"])
@@ -1597,6 +1599,23 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             if chosen:
                 form["expr"] = chosen["expr"]
         result, error, chart = None, prefill_error, ""
+        snapshot_at, snapshot_note = None, ""
+        # GET do favorito mostra a fotografia anterior sem consultar o nfdump.
+        # Uma visualização antiga ainda sem fotografia exige Executar + Salvar.
+        if request.method == "GET" and selected_view:
+            raw_snapshot = store.analysis_view_snapshot(g.user["username"], selected_view["id"])
+            if raw_snapshot:
+                try:
+                    result, snapshot_at = av.restore_snapshot(
+                        raw_snapshot, expected_signature=av.signature(form))
+                    chart = fq.svg_series(
+                        result.series,
+                        links=av.slice_links(result.series, form, url_for("analysis")))
+                except ValueError as exc:
+                    snapshot_note = "Resultado salvo indisponível: " + str(exc)
+            else:
+                snapshot_note = ("Esta visualização ainda não tem resultado salvo. "
+                                 "Clique em Executar e depois salve-a novamente.")
         action = f.get("action", "")
         if request.method == "POST" and action == "salvar":
             def apply():
@@ -1614,8 +1633,19 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 fields = av.validate_view(form, TZ_CHOICES)
                 cfg = config.bidir()
                 fq.expand(fields[1], fq.macros(cfg, config.profile(cfg)))
-                store.save_analysis_view(g.user["username"], *fields)
-                return {"nome": fields[0], "modo": fields[2], "periodo": fields[5]}
+                key = av.signature(form)
+                raw = store.recent_analysis(g.user["username"], key)
+                if raw:
+                    try:
+                        av.restore_snapshot(raw, expected_signature=key, max_age=av.RECENT_MAX_AGE)
+                    except ValueError:
+                        raw = None
+                store.save_analysis_view(g.user["username"], *fields, snapshot_json=raw)
+                if raw is None:
+                    flash("Sem resultado anterior compatível. Execute a consulta e salve novamente "
+                          "para guardar a tabela e o gráfico.")
+                return {"nome": fields[0], "modo": fields[2], "periodo": fields[5],
+                        "historico": bool(raw)}
             safe("analise_visualizacao_salva", save_view, "Visualização pessoal salva.")
             views = store.analysis_views(g.user["username"])
         elif request.method == "POST" and action == "excluir_visao":
@@ -1640,7 +1670,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 return "filtro %s" % f.get("fid")
             safe("filtro_excluido", apply_del, "Filtro excluído.")
             return redirect(url_for("analysis"))
-        elif form["expr"].strip() and (request.method == "POST" or (f.get("run") and not form.get("drilldown"))):
+        elif form["expr"].strip() and (request.method == "POST" or ((f.get("run") and not form.get("drilldown")) and not f.get("v"))):
             try:
                 cfg = config.bidir()
                 profile = config.profile(cfg)
@@ -1674,6 +1704,20 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 fq.annotate(result, build_scopes(cfg, profile), {int(i): n for i, n in store.interfaces()},
                             geo=geo(), nat=nat)
                 chart = fq.svg_series(result.series, links=av.slice_links(result.series, form, url_for("analysis")))
+                # Captura a última consulta explicitamente executada. O
+                # histórico anterior continua estático até nova execução.
+                if request.method == "POST" and action in ("", "executar"):
+                    try:
+                        raw = av.snapshot_result(result, form)
+                        store.save_recent_analysis(g.user["username"], av.signature(form), raw)
+                        vid = str(form.get("view_id") or "")
+                        if vid.isascii() and vid.isdecimal():
+                            current = next((v for v in views if str(v["id"]) == vid), None)
+                            if current and av.signature(av.view_to_form(current)) == av.signature(form):
+                                store.update_analysis_view_snapshot(g.user["username"], int(vid), raw)
+                    except Exception as exc:
+                        app.logger.warning("Histórico da Análise Avançada indisponível: %s", exc)
+                        result.notes.append("Não foi possível guardar o histórico da visualização.")
                 audit("analise", "%s | %s | %s a %s" % (form["mode"], form["expr"][:500], start, end))
             except (fq.QueryError, ValueError) as exc:
                 error = str(exc)
@@ -1683,7 +1727,8 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                                modes=fq.MODES, orders=fq.ORDERS, tz=tz, tz_choices=TZ_CHOICES, ts=fmt_ts,
                                human=fq.human, macro_names=macro_names, builder=builder,
                                asn_options=asn_options, service_catalog=SERVICE_CATALOG,
-                               views=views)
+                               views=views, snapshot_at=snapshot_at,
+                               snapshot_note=snapshot_note)
 
     # ---------------------------------------------------------------- alarmes por filtro
     @app.route("/alarmes")

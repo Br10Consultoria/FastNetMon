@@ -10,6 +10,7 @@ selecione um modelo salvo e informe somente IP e período.</p>
 <div>
 <form method="post" class="card" autocomplete="off">
   {% include "_csrf.html" %}
+  {% if form.view_id %}<input type="hidden" name="view_id" value="{{ form.view_id }}">{% endif %}
   <label>Filtro (sintaxe nfdump)
     <textarea name="expr" rows="3" class="mono" placeholder="@dst_rede and proto udp and src port 53">{{ form.expr }}</textarea>
     <small>Atalhos da sua rede: {% for m in macro_names %}<code>{{ m }}</code>{{ ', ' if not loop.last }}{% endfor %}. Exemplos:
@@ -132,13 +133,19 @@ selecione um modelo salvo e informe somente IP e período.</p>
     <label>Nome da visualização pessoal
       <input name="view_name" value="{{ form.view_name }}" maxlength="80" placeholder="Ex.: Ranking SSH / 1 hora">
     </label>
-    <button name="action" value="salvar_visao" class="secondary">Salvar visualização (filtro, ranking e período)</button>
+    <button name="action" value="salvar_visao" class="secondary">Salvar visualização e último resultado</button>
   </div>
   <p class="muted">Lê os arquivos de fluxo guardados (até 15 dias). Máximo de 24 h por consulta (6 h em “fluxos individuais”).
   Valores com a amostragem já expandida pelo nfdump. Ranking por país: GeoDB nativa, quando configurada, ou MaxMind City sobre até 500 IPs (parcial e identificado).</p>
 </form>
 
 {% if error %}<p class="flash">{{ error }}</p>{% endif %}
+{% if snapshot_note %}<p class="warn">{{ snapshot_note }}</p>{% endif %}
+{% if snapshot_at %}
+<p class="warn"><b>Resultado histórico salvo em {{ snapshot_at.strftime('%d/%m/%Y %H:%M:%S') }} UTC.</b>
+Esta é a fotografia da consulta anterior: não foi atualizada ao abrir a visualização.
+Clique em <b>Executar</b> para atualizar explicitamente os dados e o histórico desta visualização.</p>
+{% endif %}
 
 {% if result %}
 <section class="card">
@@ -183,7 +190,7 @@ selecione um modelo salvo e informe somente IP e período.</p>
 
 <aside class="card filters">
   <h2>Minhas visualizações</h2>
-  <p class="muted">Presets privados por operador: filtro, modo de ranking, período e fuso.</p>
+  <p class="muted">Privadas por operador: filtro, ranking, período e último resultado guardado (se houver). Abrir não executa nfdump.</p>
   {% for v in views %}
     <div>
       <a href="{{ url_for('analysis', v=v.id) }}">{{ v.name }}</a>

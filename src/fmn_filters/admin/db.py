@@ -396,17 +396,45 @@ description=IF(builtin=0,VALUES(description),description)""", (name, expr, descr
         return [dict(zip(keys, row)) for row in rows]
 
     def save_analysis_view(self, username, name, expr, mode, sort_by, limit,
-                           period, tz, start_utc, end_utc):
+                           period, tz, start_utc, end_utc, snapshot_json=None):
         return self._q(
             "INSERT INTO orby_analysis_views "
-            "(username,name,expr,mode,sort_by,row_limit,period,tz,start_utc,end_utc) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+            "(username,name,expr,mode,sort_by,row_limit,period,tz,start_utc,end_utc,snapshot_json) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
             "ON DUPLICATE KEY UPDATE expr=VALUES(expr),mode=VALUES(mode),"
             "sort_by=VALUES(sort_by),row_limit=VALUES(row_limit),"
             "period=VALUES(period),tz=VALUES(tz),start_utc=VALUES(start_utc),"
-            "end_utc=VALUES(end_utc)",
-            (username, name, expr, mode, sort_by, limit, period, tz, start_utc, end_utc),
+            "end_utc=VALUES(end_utc),snapshot_json=VALUES(snapshot_json)",
+            (username, name, expr, mode, sort_by, limit, period, tz, start_utc, end_utc, snapshot_json),
             fetch=False)
+
+    def save_recent_analysis(self, username, signature, snapshot_json):
+        return self._q(
+            "INSERT INTO orby_analysis_recent (username,query_signature,snapshot_json) "
+            "VALUES (%s,%s,%s) ON DUPLICATE KEY UPDATE "
+            "query_signature=VALUES(query_signature),"
+            "snapshot_json=VALUES(snapshot_json),updated_at=CURRENT_TIMESTAMP",
+            (username, signature, snapshot_json), fetch=False)
+
+    def recent_analysis(self, username, signature):
+        rows = self._q(
+            "SELECT snapshot_json FROM orby_analysis_recent "
+            "WHERE username=%s AND query_signature=%s "
+            "AND updated_at >= NOW() - INTERVAL 30 MINUTE",
+            (username, signature))
+        return rows[0][0] if rows else None
+
+    def analysis_view_snapshot(self, username, view_id):
+        rows = self._q(
+            "SELECT snapshot_json FROM orby_analysis_views WHERE username=%s AND id=%s",
+            (username, view_id))
+        return rows[0][0] if rows else None
+
+    def update_analysis_view_snapshot(self, username, view_id, snapshot_json):
+        return self._q(
+            "UPDATE orby_analysis_views SET snapshot_json=%s "
+            "WHERE username=%s AND id=%s",
+            (snapshot_json, username, view_id), fetch=False)
 
     def delete_analysis_view(self, username, view_id):
         return self._q("DELETE FROM orby_analysis_views WHERE username=%s AND id=%s",

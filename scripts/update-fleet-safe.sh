@@ -131,6 +131,13 @@ if [[ "$HAS_SAVED" == 1 ]]; then
   }
   mariadb-dump --single-transaction orbymon orby_saved_filters > "$ARCHIVE/orby_saved_filters.sql"
 fi
+# Incluir visualizacoes (e capturas historicas) no backup seguro.
+if mariadb orbymon -NBe "SHOW TABLES LIKE 'orby_analysis_views'" | grep -qx orby_analysis_views; then
+  mariadb-dump --single-transaction orbymon orby_analysis_views > "$ARCHIVE/orby_analysis_views.sql"
+fi
+if mariadb orbymon -NBe "SHOW TABLES LIKE 'orby_analysis_recent'" | grep -qx orby_analysis_recent; then
+  mariadb-dump --single-transaction orbymon orby_analysis_recent > "$ARCHIVE/orby_analysis_recent.sql"
+fi
 echo "Backup: $ARCHIVE"
 
 echo "=== ATUALIZAR MAIN SEM REBASE OU RESET ==="
@@ -163,6 +170,7 @@ for sql in saved_filters.sql analysis_views.sql scan_watch.sql udp_watch.sql inv
 done
 if [[ "$(mariadb -NBe "SELECT COUNT(*) FROM mysql.user WHERE User='orbymon_admin' AND Host='127.0.0.1'")" == 1 ]]; then
   mariadb -e "GRANT SELECT, INSERT, UPDATE, DELETE ON orbymon.orby_analysis_views TO 'orbymon_admin'@'127.0.0.1'"
+  mariadb -e "GRANT SELECT, INSERT, UPDATE, DELETE ON orbymon.orby_analysis_recent TO 'orbymon_admin'@'127.0.0.1'"
   mariadb -e "GRANT SELECT, INSERT ON orbymon.orby_investigation_notes TO 'orbymon_admin'@'127.0.0.1'"
   mariadb -e "GRANT SELECT, INSERT ON orbymon.orby_udp_investigation_notes TO 'orbymon_admin'@'127.0.0.1'"
 fi
