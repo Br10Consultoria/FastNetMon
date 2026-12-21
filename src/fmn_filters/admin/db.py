@@ -430,6 +430,12 @@ description=IF(builtin=0,VALUES(description),description)""", (name, expr, descr
             (username, view_id))
         return rows[0][0] if rows else None
 
+    def update_analysis_view_snapshot(self, username, view_id, snapshot_json):
+        return self._q(
+            "UPDATE orby_analysis_views SET snapshot_json=%s "
+            "WHERE username=%s AND id=%s",
+            (snapshot_json, username, view_id), fetch=False)
+
     def delete_analysis_view(self, username, view_id):
         return self._q("DELETE FROM orby_analysis_views WHERE username=%s AND id=%s",
                        (username, view_id), fetch=False)
