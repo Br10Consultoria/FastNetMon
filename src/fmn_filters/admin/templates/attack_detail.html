@@ -2,7 +2,7 @@
 {% block body %}
 {% set a = d.attack %}{% set fl = d.flows %}{% set inbound = k.direction == 'in' %}
 <p><a href="{{ back }}">← ataques deste IP</a></p>
-{% if k.scope in ('dedicated','cgnat_pool') %}
+{% if g.nat_access and k.scope in ('dedicated','cgnat_pool') %}
 <p><a href="{{url_for('partner_cgnat_page',ip=k.entity,direction=k.direction,protocol=(k.protocol if k.protocol in ('tcp','udp') else 'tcp'))}}">
 Consultar porta pública observada no NetStream (CGNAT de parceiro)</a>
 <small class="muted">Selecionar horário UTC do incidente e conferir protocolo; não atribui assinante pelo IP.</small></p>
