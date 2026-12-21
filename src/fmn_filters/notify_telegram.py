@@ -62,6 +62,7 @@ class Settings:
     tz: str = "America/Bahia"
     site: str = ""
     notify_c2_events: bool = False  # coincidencia com IOC nao equivale a ataque
+    notify_nat_ports: bool = False  # avisos operacionais A10 com limite explicito
 
     @classmethod
     def from_env(cls, env=os.environ):
@@ -74,6 +75,7 @@ class Settings:
                 env.get("ORBYMON_GRAFANA_URL", "").strip().rstrip("/"), env.get("ORBYMON_TZ", "America/Bahia").strip(),
                 env.get("ORBYMON_SITE_NAME", "").strip())
         s.notify_c2_events = env.get("ORBYMON_NOTIFY_C2_EVENTS", "0") == "1"
+        s.notify_nat_ports = env.get("ORBYMON_NOTIFY_NAT_PORTS", "0") == "1"
         if s.min_severity not in SEVERITY_ORDER:
             raise ValueError("ORBYMON_NOTIFY_MIN_SEVERITY deve ser warning, high ou critical")
         if not (5 <= s.reminder_min <= 1440 and 5 <= s.close_after_min <= 1440):
@@ -160,6 +162,36 @@ def entity_of(ev):
     return ev["subscriber_ip"] or ev["local_ip"]
 
 
+def nat_port_limit_exceeded(ev):
+    """Aceita somente consumo de portas NAT A10 documentado pela própria regra.
+
+    A regra configura um limite operacional no OrbyFlow; não é uma leitura
+    automática de cota/quota do equipamento. Log incompleto ou campo ausente
+    não gera exceção à severidade geral do Telegram.
+    """
+    if ev.get("detection") != "nat":
+        return False
+    try:
+        raw = ev.get("details") or {}
+        data = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
+        if not isinstance(data, dict) or data.get("evidence_type") != "a10_nat_operational":
+            return False
+        rule = data.get("thresholds") or {}
+        limit = rule.get("min_active_ports")
+        actual = data.get("active_ports")
+        return (type(limit) in (int, float) and type(actual) in (int, float) and
+                0 < limit <= 1000000 and 0 <= actual <= 1000000 and
+                actual >= limit)
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def is_nat_operational_incident(inc):
+    return inc.get("protocol") == "nat" or (
+        inc.get("scope") == "cgnat_private" and
+        str(inc.get("rule_name") or "").startswith("NAT "))
+
+
 def incident_key(ev):
     raw = "|".join((ev["rule_name"], ev["direction"], ev["scope"], entity_of(ev)))
     return hashlib.sha256(raw.encode()).hexdigest()
@@ -216,23 +248,37 @@ class Formatter:
         e = html.escape
         sev = SEVERITY_PT.get(ev["severity"], ev["severity"])
         if ev["detection"] == "nat":
-            details = json.loads(ev["details"] or "{}")
-            body = [self.header("📤", "Assinante com excesso de conexões (NAT A10)") + " · " + sev,
+            try:
+                details = json.loads(ev["details"] or "{}")
+                if not isinstance(details, dict):
+                    details = {}
+            except (TypeError, ValueError):
+                details = {}
+            limit = (details.get("thresholds") or {}).get("min_active_ports")
+            active = details.get("active_ports")
+            allocs = details.get("allocs_per_min")
+            source = "A10" if details.get("evidence_type") == "a10_nat_operational" else "NAT"
+            body = [self.header("⚠️", "Uso elevado de portas CGNAT (" + source + ")") + " · " + sev,
                     "<b>%s</b>" % e(ev["rule_name"]),
-                    "Assinante: <code>%s</code>" % e(ev["subscriber_ip"] or ev["local_ip"]),
-                    "Alocações de porta: %s/min · portas ativas: %s" % (details.get("allocs_per_min", "?"),
-                                                                       details.get("active_ports", "?")),
-                    "Sinal de varredura, flood ou malware no equipamento do cliente."]
+                    "IP privado: <code>%s</code>" % e(ev["subscriber_ip"] or ev["local_ip"]),
+                    "Alocações: %s/min · portas ativas (estimadas): %s" %
+                    (e(str(allocs if allocs is not None else "?")),
+                     e(str(active if active is not None else "?")))]
+            if limit is not None:
+                body.append("Limite da regra OrbyFlow: %s portas (não é cota lida automaticamente do equipamento)" %
+                            e(str(limit)))
             if details.get("top_portas"):
-                body.insert(-1, "Saída do assinante (amostrada): " + ", ".join(
-                    "%s/%s %d destinos" % (e(str(t["protocolo"])), e(str(t["porta"])), t["destinos"])
+                body.append("Destinos observados no NetStream (amostrados, sem atribuir causa): " + ", ".join(
+                    "%s/%s: %d destinos" % (e(str(t["protocolo"])), e(str(t["porta"])), t["destinos"])
                     for t in details["top_portas"][:3]))
             if details.get("public_ips"):
-                body.insert(-1, "IP público: <code>%s</code>%s" % (e(details["public_ips"][0]),
-                                                                  " (%s)" % e(ev["pool"]) if ev.get("pool") else ""))
+                body.append("IP público observado: <code>%s</code>" %
+                            e(str(details["public_ips"][0])))
             who = self.ident(ev["subscriber_ip"] or ev["local_ip"], ev.get("event_time"))
             if who:
-                body.insert(-1, "Identificação: %s" % e(who))
+                body.append("Identificação: " + e(who))
+            body.append("Aviso operacional; portas ativas estimadas a partir do log NAT. "
+                        "Não comprova ataque, malware ou esgotamento efetivo do CGNAT.")
         elif ev["detection"] == "c2":
             try:
                 details = json.loads(ev["details"] or "{}")
@@ -389,7 +435,9 @@ def process(db, telegram, settings, now=None, identify=None):
                             (now, ev["event_id"]))
                 db.commit()
                 continue
-            if SEVERITY_ORDER.get(ev["severity"], 0) < SEVERITY_ORDER[settings.min_severity]:
+            nat_port_override = bool(settings.notify_nat_ports and nat_port_limit_exceeded(ev))
+            if (not nat_port_override and
+                    SEVERITY_ORDER.get(ev["severity"], 0) < SEVERITY_ORDER[settings.min_severity]):
                 stats["ignoradas_severidade"] += 1
                 cur.execute("UPDATE orby_attack_events SET notified_at=%s WHERE event_id=%s", (now, ev["event_id"]))
                 db.commit()
@@ -412,13 +460,18 @@ pool=VALUES(pool),local_ip=VALUES(local_ip),subscriber_ip=VALUES(subscriber_ip),
 first_seen=VALUES(first_seen),last_seen=VALUES(last_seen),events=1,peak_bps=VALUES(peak_bps),
 peak_pps=VALUES(peak_pps),last_sent=VALUES(last_sent),closed_at=NULL""",
                             (key, ev["rule_name"], ev["severity"], ev["direction"], ev["scope"], ev["pool"],
-                             ev["local_ip"], ev["subscriber_ip"], ev["protocol"], ev["event_time"], ev["event_time"],
+                             ev["local_ip"], ev["subscriber_ip"], "nat" if ev["detection"] == "nat" else ev["protocol"],
+                             ev["event_time"], ev["event_time"],
                              bps, pps, now if message else None))   # sem aviso: o lembrete avisa depois
             else:
                 inc["events"] += 1
                 inc["peak_bps"], inc["peak_pps"] = max(inc["peak_bps"], bps), max(inc["peak_pps"], pps)
                 inc["last_seen"] = max(inc["last_seen"], ev["event_time"])
-                due = inc["last_sent"] is None or now - inc["last_sent"] >= timedelta(minutes=settings.reminder_min)
+                # Não notificar repetidamente a mesma ocupação NAT. Apenas
+                # uma abertura por regra+IP; reabre após encerrar o episódio.
+                due = (not is_nat_operational_incident(inc) and
+                       (inc["last_sent"] is None or
+                        now - inc["last_sent"] >= timedelta(minutes=settings.reminder_min)))
                 if due and budget > 0:
                     message = fmt.reminder(inc, now)
                 else:
@@ -443,7 +496,8 @@ last_sent=%s WHERE incident_key=%s""", (inc["events"], inc["peak_bps"], inc["pea
         stale = [dict(zip(INCIDENT_FIELDS, r)) for r in cur.fetchall()]
     for inc in stale:
         with db.cursor() as cur:
-            if inc["last_sent"] is not None and (settings.notify_c2_events or not is_c2_incident(inc)):
+            if (inc["last_sent"] is not None and not is_nat_operational_incident(inc) and
+                    (settings.notify_c2_events or not is_c2_incident(inc))):
                 # C2 desabilitado: nao enviar encerramentos de incidentes antigos.
                 telegram.send(fmt.closed(inc))
             cur.execute("UPDATE orby_notify_incidents SET closed_at=%s WHERE incident_key=%s",
