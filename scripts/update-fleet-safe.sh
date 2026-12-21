@@ -158,10 +158,11 @@ if command -v runuser >/dev/null && systemctl cat orbymon-admin.service >/dev/nu
 fi
 
 echo "=== MIGRACOES IDPOTENTES ==="
-for sql in saved_filters.sql scan_watch.sql udp_watch.sql investigation_cases.sql security_operations.sql; do
+for sql in saved_filters.sql analysis_views.sql scan_watch.sql udp_watch.sql investigation_cases.sql security_operations.sql; do
   mariadb orbymon < "$BASE/sql/$sql"
 done
 if [[ "$(mariadb -NBe "SELECT COUNT(*) FROM mysql.user WHERE User='orbymon_admin' AND Host='127.0.0.1'")" == 1 ]]; then
+  mariadb -e "GRANT SELECT, INSERT, UPDATE, DELETE ON orbymon.orby_analysis_views TO 'orbymon_admin'@'127.0.0.1'"
   mariadb -e "GRANT SELECT, INSERT ON orbymon.orby_investigation_notes TO 'orbymon_admin'@'127.0.0.1'"
   mariadb -e "GRANT SELECT, INSERT ON orbymon.orby_udp_investigation_notes TO 'orbymon_admin'@'127.0.0.1'"
 fi

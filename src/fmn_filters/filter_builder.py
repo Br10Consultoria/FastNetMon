@@ -9,6 +9,9 @@ from __future__ import annotations
 from ipaddress import ip_address, ip_network
 import re
 
+from .analysis_catalog import service_clause
+from .asn_groups import parse_members
+
 
 SCOPES = {
     "any": "",
@@ -68,7 +71,54 @@ def _number(name: str, raw: str, minimum: int, maximum: int, prefix: str) -> str
     return prefix + str(int(raw))
 
 
-def compose(form, existing="") -> str:
+def _asn_group(form, groups):
+    """Converte um grupo cadastrado de ASN/CDN em expressão nfdump validada.
+
+    O grupo não identifica automaticamente aplicativos/CDNs por payload; apenas
+    ASNs e CIDRs explicitamente mantidos no cadastro de grupos.
+    """
+    key = str(form.get("ui_asn_group", "")).strip()
+    if not key:
+        return ""
+    if not key.isascii() or not key.isdecimal():
+        raise ValueError("identificador do grupo ASN inválido")
+    selected = next((g for g in (groups or []) if str(g.get("id")) == key), None)
+    if selected is None:
+        raise ValueError("grupo ASN/CDN inexistente ou indisponível")
+    side = str(form.get("ui_group_side", "dst") or "dst")
+    if side not in ("src", "dst"):
+        raise ValueError("lado do grupo ASN/CDN inválido")
+    asns, cidrs = parse_members(selected.get("members", ""))
+    if not asns and not cidrs:
+        raise ValueError("grupo ASN/CDN não tem membros")
+    clauses = []
+    if asns:
+        if len(asns) == 1:
+            clauses.append(f"{side} as {asns[0]}")
+        else:
+            clauses.append(f"{side} as in [" + " ".join(str(a) for a in asns) + "]")
+    clauses += [f"{side} net {c}" for c in cidrs]
+    block = "(" + " or ".join(clauses) + ")"
+    if len(block) > 2800:
+        raise ValueError("grupo muito grande para nfdump; reduza ASNs/CIDRs")
+    return block
+
+
+def _country(form):
+    code = str(form.get("ui_country", "")).strip().upper()
+    if not code:
+        return ""
+    if not re.fullmatch(r"[A-Z]{2}", code):
+        raise ValueError("país: informe código ISO de duas letras (ex.: BR, US)")
+    side = str(form.get("ui_country_side", "dst") or "dst")
+    if side not in ("src", "dst"):
+        raise ValueError("lado do país inválido")
+    # Aspas necessárias para códigos ISO que coincidem com palavras reservadas
+    # do nfdump (ex.: IN). Somente caracteres [A-Z] são permitidos.
+    return f'{side} geo "{code}"'
+
+
+def compose(form, existing="", groups=None) -> str:
     """Acrescenta um bloco guiado à expressão manual e devolve filtro nfdump."""
     scope = str(form.get("ui_scope", "any") or "any")
     proto = str(form.get("ui_proto", "any") or "any")
@@ -84,6 +134,9 @@ def compose(form, existing="") -> str:
     if proto in ("icmp", "icmp6", "gre", "esp") and (sports or dports):
         raise ValueError("portas TCP/UDP não se aplicam ao protocolo selecionado")
     parts += [sports, dports, FLAGS[flags]]
+    parts += [_asn_group(form, groups), _country(form),
+              service_clause(str(form.get("ui_service", "")).strip(),
+                             str(form.get("ui_service_side", "dst") or "dst"))]
     parts.extend((
         _number("ASN origem", str(form.get("ui_src_asn", "")), 1, 4294967295, "src as "),
         _number("ASN destino", str(form.get("ui_dst_asn", "")), 1, 4294967295, "dst as "),

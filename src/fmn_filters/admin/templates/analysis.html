@@ -59,6 +59,54 @@ selecione um modelo salvo e informe somente IP e período.</p>
       <label class="check"><input type="checkbox" name="ui_negate" value="1" {{ 'checked' if builder.ui_negate=='1' }}> Negar o bloco (NOT)</label>
       <button name="action" value="montar" class="secondary">Adicionar critérios ao filtro</button>
     </div>
+    <div class="card">
+      <h3>Filtros orientados por grupos, país e serviço</h3>
+      <p class="muted">ASN/CDN usa os grupos cadastrados em Monitoramento → Grupos de ASN. Serviço filtra
+      por protocolo e portas conhecidas (não identifica o aplicativo real). País no filtro nfdump exige GeoDB convertida com geolookup; o ranking por país pode usar a base MaxMind City já instalada, exibindo claramente quando for parcial (top 500 IPs).
+      Estes critérios também entram no E / OU / NÃO acima.</p>
+      <div class="grid">
+        <label>Grupo ASN / CDN
+          <select name="ui_asn_group">
+            <option value="">Sem grupo</option>
+            {% for grp in asn_options %}
+            <option value="{{ grp.id }}" {{ 'selected' if builder.ui_asn_group == grp.id|string }}>{{ grp.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Grupo no IP
+          <select name="ui_group_side">
+            {% for v,l in (('dst','Destino'),('src','Origem')) %}
+              <option value="{{ v }}" {{ 'selected' if builder.ui_group_side==v }}>{{ l }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>País ISO (GeoDB nfdump)
+          <input name="ui_country" value="{{ builder.ui_country }}" maxlength="2" placeholder="BR ou US">
+        </label>
+        <label>País do IP
+          <select name="ui_country_side">
+            {% for v,l in (('dst','Destino'),('src','Origem')) %}
+              <option value="{{ v }}" {{ 'selected' if builder.ui_country_side==v }}>{{ l }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Categoria de serviço (porta/protocolo)
+          <select name="ui_service">
+            <option value="">Sem serviço</option>
+            {% for key, item in service_catalog.items() %}
+              <option value="{{ key }}" {{ 'selected' if builder.ui_service==key }}>{{ item[0] }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Porta do serviço
+          <select name="ui_service_side">
+            {% for v,l in (('dst','Destino'),('src','Origem'),('any','Origem ou destino')) %}
+              <option value="{{ v }}" {{ 'selected' if builder.ui_service_side==v }}>{{ l }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+    </div>
     <p class="muted">Cada bloco usa E entre os campos. Para OU, acrescente outro bloco com OU.
       Não substitui as condições por taxa e minutos consecutivos da página Alarmes.
       A análise pública CGNAT pode exigir identificação por porta e horário no painel Investigar.</p>
@@ -80,7 +128,14 @@ selecione um modelo salvo e informe somente IP e período.</p>
     <input name="description" placeholder="descrição (opcional)" maxlength="300" value="{{ form.description }}">
     <button name="action" value="salvar" class="secondary">Salvar filtro</button>
   </div>
-  <p class="muted">Lê os arquivos de fluxo guardados (até 15 dias). Máximo de 24 h por consulta (6 h em “fluxos individuais”). Valores com a amostragem já expandida pelo nfdump.</p>
+  <div class="inline">
+    <label>Nome da visualização pessoal
+      <input name="view_name" value="{{ form.view_name }}" maxlength="80" placeholder="Ex.: Ranking SSH / 1 hora">
+    </label>
+    <button name="action" value="salvar_visao" class="secondary">Salvar visualização (filtro, ranking e período)</button>
+  </div>
+  <p class="muted">Lê os arquivos de fluxo guardados (até 15 dias). Máximo de 24 h por consulta (6 h em “fluxos individuais”).
+  Valores com a amostragem já expandida pelo nfdump. Ranking por país: GeoDB nativa, quando configurada, ou MaxMind City sobre até 500 IPs (parcial e identificado).</p>
 </form>
 
 {% if error %}<p class="flash">{{ error }}</p>{% endif %}
@@ -95,7 +150,11 @@ selecione um modelo salvo e informe somente IP e período.</p>
     <div><span>Taxa média</span><b>{{ human((s.get('avg_bps') or 0)|float, 'bps') }}</b></div>
     <div><span>Média pps</span><b>{{ human((s.get('avg_pps') or 0)|float, 'pps') }}</b></div>
   </div>
-  {% if chart %}<div class="chartbox">{{ chart|safe }}</div>{% endif %}
+  {% if chart %}
+  <p class="muted">Clique em uma fatia do gráfico para preparar a consulta exatamente naquele intervalo UTC.
+  A consulta só é executada após clicar em Executar.</p>
+  <div class="chartbox">{{ chart|safe }}</div>
+  {% endif %}
   <p class="muted">{{ ts(result.start, tz) }} a {{ ts(result.end, tz) }} · {{ result.files }} arquivo(s) · {{ '%.1f'|format(result.elapsed) }} s
     {% if result.expanded != result.expr %}<br>Filtro executado: <code class="detail">{{ result.expanded }}</code>{% endif %}</p>
   {% for n in result.notes %}<p class="warn">{{ n }}</p>{% endfor %}
@@ -123,6 +182,22 @@ selecione um modelo salvo e informe somente IP e período.</p>
 </div>
 
 <aside class="card filters">
+  <h2>Minhas visualizações</h2>
+  <p class="muted">Presets privados por operador: filtro, modo de ranking, período e fuso.</p>
+  {% for v in views %}
+    <div>
+      <a href="{{ url_for('analysis', v=v.id) }}">{{ v.name }}</a>
+      <small class="muted">{{ modes[v.mode][0] if v.mode in modes else v.mode }} ·
+      {{ v.period }}{{ ' min' if v.period != 'custom' }}</small>
+      <form method="post" class="inlineform">
+        {% include "_csrf.html" %}
+        <input type="hidden" name="vid" value="{{ v.id }}">
+        <button name="action" value="excluir_visao" class="link small" title="Excluir visualização">×</button>
+      </form>
+    </div>
+  {% else %}
+    <p class="muted">Nenhuma visualização salva.</p>
+  {% endfor %}
   <h2>Filtros salvos</h2>
   {% for cat, items in saved|groupby('category') %}
   <h3>{{ cat }}</h3>

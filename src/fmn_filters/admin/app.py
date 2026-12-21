@@ -1554,16 +1554,21 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         from datetime import datetime as dt, timedelta as td, timezone as dt_timezone
         from zoneinfo import ZoneInfo
         from .. import flow_query as fq
+        from ..analysis_catalog import SERVICES as SERVICE_CATALOG
         from ..abuse_lookup import fmt_ts, parse_time
         from ..bidir_config import build_scopes
+        from . import analysis_views as av
         f = request.form if request.method == "POST" else request.args
         saved = store.saved_filters()
-        form = {k: f.get(k, "") for k in ("expr", "start", "end", "name", "description")}
+        asn_options = getattr(store, "asn_groups", lambda: [])() or []
+        views = getattr(store, "analysis_views", lambda username: [])(g.user["username"])
+        form = {k: f.get(k, "") for k in ("expr", "start", "end", "name", "description", "view_name")}
         builder = {k: f.get(k, "") for k in ("ui_scope", "ui_src", "ui_dst", "ui_proto",
                    "ui_sports", "ui_dports", "ui_flags", "ui_inif", "ui_outif", "ui_bytes_min",
                    "ui_packets_min", "ui_bytes_max", "ui_packets_max", "ui_duration_min",
                    "ui_src_asn", "ui_dst_asn", "ui_icmp_type", "ui_icmp_code",
-                   "ui_join", "ui_negate")}
+                   "ui_join", "ui_negate", "ui_asn_group", "ui_group_side",
+                   "ui_country", "ui_country_side", "ui_service", "ui_service_side")}
         form["mode"] = f.get("mode") if f.get("mode") in fq.MODES else "dstip"
         form["order"] = f.get("order") if f.get("order") in fq.ORDERS else "bytes"
         form["limit"] = f.get("limit") or "20"
@@ -1576,6 +1581,14 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             from .analysis_links import prefill
             try:
                 form.update(prefill(request.args))
+            except ValueError as exc:
+                prefill_error = str(exc)
+        if request.method == "GET" and f.get("v"):
+            # Presets persistentes são privados ao usuário autenticado.
+            selected_view = next((x for x in views if str(x["id"]) == f.get("v")), None)
+            try:
+                form.update(av.view_to_form(selected_view))
+                form["view_name"] = selected_view["name"]
             except ValueError as exc:
                 prefill_error = str(exc)
         tz = dt_timezone.utc if form["tz"] == "UTC" else ZoneInfo(form["tz"])
@@ -1596,10 +1609,28 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 return {"nome": name, "filtro": form["expr"].strip()}
             safe("filtro_salvo", apply, "Filtro salvo.")
             saved = store.saved_filters()
+        elif request.method == "POST" and action == "salvar_visao":
+            def save_view():
+                fields = av.validate_view(form, TZ_CHOICES)
+                cfg = config.bidir()
+                fq.expand(fields[1], fq.macros(cfg, config.profile(cfg)))
+                store.save_analysis_view(g.user["username"], *fields)
+                return {"nome": fields[0], "modo": fields[2], "periodo": fields[5]}
+            safe("analise_visualizacao_salva", save_view, "Visualização pessoal salva.")
+            views = store.analysis_views(g.user["username"])
+        elif request.method == "POST" and action == "excluir_visao":
+            def delete_view():
+                raw = str(f.get("vid", ""))
+                if not raw.isascii() or not raw.isdecimal():
+                    raise ValueError("ID da visualização inválido")
+                store.delete_analysis_view(g.user["username"], int(raw))
+                return "visualização %s" % raw
+            safe("analise_visualizacao_excluida", delete_view, "Visualização excluída.")
+            return redirect(url_for("analysis"))
         elif request.method == "POST" and action == "montar":
             try:
                 from ..filter_builder import compose
-                form["expr"] = compose(f, form["expr"])
+                form["expr"] = compose(f, form["expr"], asn_options)
             except ValueError as exc:
                 error = str(exc)
         elif request.method == "POST" and action == "excluir":
@@ -1620,16 +1651,29 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 else:
                     end = dt.now(dt_timezone.utc).replace(tzinfo=None, microsecond=0)
                     start = end - td(minutes=int(form["period"]))
-                result = fq.run(form["expr"], start, end, form["mode"], form["order"], int(form["limit"]),
+                # País: quando a GeoDB nfdump não foi gerada, reutilizar a
+                # base MaxMind já presente no painel. O top-500 é PARCIAL
+                # e o resultado explicita essa limitação, sem fingir total.
+                country_mode = form["mode"] in ("srcgeo", "dstgeo")
+                native_geodb = os.environ.get("ORBYMON_NFDUMP_GEODB") or os.environ.get("NFGEODB")
+                maxmind_fallback = country_mode and not (
+                    native_geodb and os.path.isfile(native_geodb)
+                    and os.access(native_geodb, os.R_OK))
+                query_mode = ("srcip" if form["mode"] == "srcgeo" else "dstip") if maxmind_fallback else form["mode"]
+                query_limit = 500 if maxmind_fallback else int(form["limit"])
+                result = fq.run(form["expr"], start, end, query_mode, form["order"], query_limit,
                                 config.p.flow_root / cfg["source"], fq.macros(cfg, profile),
                                 lock_path=str(config.p.query_lock))
+                if maxmind_fallback:
+                    fq.rank_countries_maxmind(result, geo(), form["mode"],
+                                              int(form["limit"]), form["order"])
                 nat = None
                 if cfg.get("nat_socket"):
                     from ..a10_nat import lookup_many
                     nat = functools.partial(lookup_many, cfg["nat_socket"], timeout=5.0)
                 fq.annotate(result, build_scopes(cfg, profile), {int(i): n for i, n in store.interfaces()},
                             geo=geo(), nat=nat)
-                chart = fq.svg_series(result.series)
+                chart = fq.svg_series(result.series, links=av.slice_links(result.series, form, url_for("analysis")))
                 audit("analise", "%s | %s | %s a %s" % (form["mode"], form["expr"][:500], start, end))
             except (fq.QueryError, ValueError) as exc:
                 error = str(exc)
@@ -1637,7 +1681,9 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                        "@assinantes", "@src_assinantes", "@dst_assinantes", "@infra"]
         return render_template("analysis.html", form=form, result=result, error=error, chart=chart, saved=saved,
                                modes=fq.MODES, orders=fq.ORDERS, tz=tz, tz_choices=TZ_CHOICES, ts=fmt_ts,
-                               human=fq.human, macro_names=macro_names, builder=builder)
+                               human=fq.human, macro_names=macro_names, builder=builder,
+                               asn_options=asn_options, service_catalog=SERVICE_CATALOG,
+                               views=views)
 
     # ---------------------------------------------------------------- alarmes por filtro
     @app.route("/alarmes")
