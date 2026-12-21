@@ -315,13 +315,28 @@ def fetch_windows(db, source, direction, scope, local_ip, protocol, begin, end):
             raise RuntimeError("F4 retornou janelas duplicadas; investigação interrompida")
         return rows
 
-    # A tabela agregada é pequena e permite confirmar presença de minutos
-    # globais por direção. Essa presença não prova integridade do exportador.
-    global_rows = query(SQL_GLOBAL, (source, direction, begin, end), 5)
+    # A tabela agregada é menor, mas uma consulta global de 24h ainda
+    # pode exceder 5 s. Também deve reduzir a janela sem elevar timeout.
+    def read_global_piece(left, right):
+        try:
+            rows = query(SQL_GLOBAL, (source, direction, left, right), 5)
+        except Exception as exc:
+            if not _is_statement_timeout(exc):
+                raise
+            span = int((right - left).total_seconds() // 60)
+            if span <= MIN_CHUNK_MINUTES:
+                raise RuntimeError("agregado global excede timeout em janela de 5 minutos") from exc
+            split = max(MIN_CHUNK_MINUTES, (span // (2 * MIN_CHUNK_MINUTES)) * MIN_CHUNK_MINUTES)
+            middle = left + timedelta(minutes=split)
+            return read_global_piece(left, middle) + read_global_piece(middle, right)
+        if len(rows) > int((right - left).total_seconds() / WINDOW_SECONDS):
+            raise RuntimeError("agregado global retornou janelas duplicadas")
+        return rows
+
+    global_rows = read_global_piece(begin, end)
     source_minutes = {r[0]: int(r[1]) for r in global_rows}
-    expected = int((end - begin).total_seconds() / WINDOW_SECONDS)
-    if len(source_minutes) > expected:
-        raise RuntimeError("agregado global retornou janelas duplicadas")
+    if len(source_minutes) != len(global_rows):
+        raise RuntimeError("agregado global repetiu janelas entre blocos")
 
     pos = begin
     while pos < end:
