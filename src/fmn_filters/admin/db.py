@@ -385,6 +385,33 @@ description=IF(builtin=0,VALUES(description),description)""", (name, expr, descr
     def delete_filter(self, fid):
         return self._q("DELETE FROM orby_saved_filters WHERE id=%s AND builtin=0", (fid,), fetch=False)
 
+    # ---------- visualizações pessoais (filtro + modo + período)
+    def analysis_views(self, username):
+        rows = self._q(
+            "SELECT id,name,expr,mode,sort_by,row_limit,period,tz,start_utc,end_utc "
+            "FROM orby_analysis_views WHERE username=%s ORDER BY updated_at DESC, id DESC LIMIT 100",
+            (username,))
+        keys = ("id", "name", "expr", "mode", "sort_by", "row_limit", "period",
+                "tz", "start_utc", "end_utc")
+        return [dict(zip(keys, row)) for row in rows]
+
+    def save_analysis_view(self, username, name, expr, mode, sort_by, limit,
+                           period, tz, start_utc, end_utc):
+        return self._q(
+            "INSERT INTO orby_analysis_views "
+            "(username,name,expr,mode,sort_by,row_limit,period,tz,start_utc,end_utc) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+            "ON DUPLICATE KEY UPDATE expr=VALUES(expr),mode=VALUES(mode),"
+            "sort_by=VALUES(sort_by),row_limit=VALUES(row_limit),"
+            "period=VALUES(period),tz=VALUES(tz),start_utc=VALUES(start_utc),"
+            "end_utc=VALUES(end_utc)",
+            (username, name, expr, mode, sort_by, limit, period, tz, start_utc, end_utc),
+            fetch=False)
+
+    def delete_analysis_view(self, username, view_id):
+        return self._q("DELETE FROM orby_analysis_views WHERE username=%s AND id=%s",
+                       (username, view_id), fetch=False)
+
     # ---------- grupos de ASN/CDN (dashboard de trafego por grupo)
     def asn_groups(self):
         try:
