@@ -498,8 +498,12 @@ def annotate(res, scopes=None, ifnames=None, geo=None, nat=None):
     return res
 
 
-def svg_series(series, key="bps", width=900, height=180, marks=None):
-    """Grafico de linha em SVG (sem JavaScript) para a pagina."""
+def svg_series(series, key="bps", width=900, height=180, marks=None, links=None):
+    """Linha SVG com faixas clicáveis opcionais, sem JavaScript.
+
+    Links de navegação devem ser gerados no servidor, por URL HTTPS/relativa
+    já validada. O destino GET apenas preenche a análise, sem executar nfdump.
+    """
     pts = [s[key] for s in series]
     if len(pts) < 2:
         return ""
@@ -509,12 +513,25 @@ def svg_series(series, key="bps", width=900, height=180, marks=None):
     area = "0,%d %s %.1f,%d" % (height - 10, coords, (len(pts) - 1) * step, height - 10)
     label = human(top, {"bps": "bps", "pps": "pps", "flows": "fluxos/min", "bpp": "B/pacote"}.get(key, key))
     first, last = series[0]["t"].strftime("%H:%M"), series[-1]["t"].strftime("%H:%M")
-    dots = "".join('<rect x="%.1f" y="0" width="%.1f" height="%d" class="hit"/>' % (i * step - step / 2, step, height - 10)
+    dots = "".join('<rect x="%.1f" y="0" width="%.1f" height="%d" class="hit"/>' %
+                   (i * step - step / 2, step, height - 10)
                    for i, m in enumerate(marks or []) if m)
-    return ('<svg class="chart" viewBox="0 0 %d %d" role="img" aria-label="Tráfego do filtro no período">' + dots +
-            '<polygon points="%s" class="area"/><polyline points="%s" class="line"/>'
+    click_areas = ""
+    if links and len(links) == len(pts):
+        for i, href in enumerate(links):
+            if not href:
+                continue
+            click_areas += (
+                '<a href="%s" aria-label="Preparar investigação da fatia UTC">'
+                '<rect x="%.1f" y="0" width="%.1f" height="%d" fill="transparent" '
+                'pointer-events="all"><title>Selecionar esta fatia de tempo</title></rect></a>'
+            ) % (html_escape(href, quote=True), max(0.0, i * step - step / 2),
+                 step if i else step / 2, height - 10)
+    return ('<svg class="chart" viewBox="0 0 %d %d" role="img" aria-label="Tráfego do filtro no período">' +
+            dots + '<polygon points="%s" class="area"/><polyline points="%s" class="line"/>'
             '<text x="4" y="14" class="lbl">pico %s</text>'
-            '<text x="4" y="%d" class="lbl">%s UTC</text><text x="%d" y="%d" class="lbl" text-anchor="end">%s UTC</text>'
+            '<text x="4" y="%d" class="lbl">%s UTC</text>'
+            '<text x="%d" y="%d" class="lbl" text-anchor="end">%s UTC</text>' + click_areas +
             '</svg>') % (width, height, area, coords, label, height - 1, first, width - 4, height - 1, last)
 
 
