@@ -291,7 +291,7 @@ def run(expr, start, end, mode, order, limit, flow_dir, table, lock_path=None, b
     expanded = expand(expr, table)
     if mode in ("srcnet24", "dstnet24"):
         expanded = "(" + expanded + ") and ipv4"
-    if mode in ("srcgeo", "dstgeo") or re.search(r'\\b(?:src|dst)\\s+geo\\b', expanded, re.I):
+    if mode in ("srcgeo", "dstgeo") or re.search(r'\b(?:src|dst)\s+geo\b', expanded, re.I):
         geodb = os.environ.get("ORBYMON_NFDUMP_GEODB") or os.environ.get("NFGEODB")
         if not geodb or not Path(geodb).is_file() or not os.access(geodb, os.R_OK):
             raise QueryError("Filtro por país exige GeoDB do nfdump. Configure ORBYMON_NFDUMP_GEODB "
