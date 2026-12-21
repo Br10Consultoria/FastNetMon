@@ -154,7 +154,8 @@ class PartnerPortEvidenceTests(TestCase):
         self.assertIn("16:31:00",row["Data/hora UTC"])
         self.assertEqual(row["Tráfego"],"125000 bytes / 500 pacotes estimados")
         csv_text=pe.export_compact_csv(simple)
-        self.assertEqual(len(csv_text.lstrip("\\ufeff").splitlines()),2)
+        self.assertTrue(csv_text.startswith("\\ufeff"))
+        self.assertEqual(len(csv_text.splitlines()),2)
         self.assertEqual(csv_text.splitlines()[-1].count(";"),3)
 
     def test_no_separate_route_or_duplicate_navigation(self):
