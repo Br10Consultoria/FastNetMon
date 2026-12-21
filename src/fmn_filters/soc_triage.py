@@ -1,0 +1,73 @@
+"""Triagem informativa de ocorrencias ja registradas.
+
+Nao modifica severidade, regra, evento, Telegram, NAT ou mitigacao.
+Um evento observado pelo NetStream nao equivale a ataque comprovado.
+"""
+import math
+
+
+def _number(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if math.isfinite(result) and result >= 0 else None
+
+
+def assess(event):
+    """Retorna rotulo, explicacao e ressalvas sem tomar decisao automatica."""
+    if not event:
+        return {"label": "Dados insuficientes", "reason": "Sem evento para classificar.", "notes": []}
+
+    detection = str(event.get("detection") or "").lower()
+    direction = str(event.get("direction") or "").lower()
+    scope = str(event.get("scope") or "").lower()
+    protocol = str(event.get("protocol") or "").lower()
+    notes = []
+
+    if scope in ("cgnat_pool", "cgnat_subscriber"):
+        notes.append("IP publico de pool CGNAT e compartilhado. Atribuicao individual requer o IP privado associado e evidencias NAT correspondentes.")
+        if scope == "cgnat_subscriber":
+            notes.append("No escopo cgnat_subscriber o identificador privado pode estar no campo subscriber_ip; top_subscribers vazio nao significa falha de atribuicao.")
+    elif event.get("entity_col") == "local_ip":
+        notes.append("Um IP publico pode usar NAT compartilhado de parceiro; sem protocolo, porta publica, UTC e mapeamento vigente, nao atribuir assinante.")
+
+    if detection == "c2":
+        label = "Contato com indicador C2/proxy — investigar"
+        reason = ("Correspondencia entre fluxo amostrado e lista de inteligencia. "
+                  "Nao confirma malware, uso nao autorizado de proxy ou ataque; "
+                  "familias/rotulos do feed nao substituem evidencias do host.")
+    elif detection == "nat":
+        label = "Anomalia operacional de portas NAT — investigar"
+        reason = ("Alocacoes por minuto e portas ativas do A10 nao sao medidas de DDoS. "
+                  "Correlacionar persistencia, historico do assinante e sinais de rede.")
+    elif detection in ("flow", "filter"):
+        pps = _number(event.get("pps"))
+        mbps = _number(event.get("mbps"))
+        remotes = _number(event.get("remote_ips"))
+        syn_ratio = _number(event.get("syn_ratio"))
+        size = (mbps * 1e6 / (pps * 8)) if pps and mbps is not None else None
+        if (detection == "flow" and direction == "in" and protocol == "tcp"
+                and mbps is not None and mbps >= 100
+                and size is not None and size >= 1200 and size <= 1600
+                and remotes is not None and remotes <= 20
+                and syn_ratio is not None and syn_ratio <= 0.05):
+            label = "TCP volumoso — verificar trafego legitimo"
+            reason = ("Pacotes estimados grandes, poucas origens observadas e baixa proporcao SYN "
+                      "inferida dos fluxos: compativel com transferencia de dados. "
+                      "Nao descarta DDoS; verificar comportamento, portas e baseline.")
+        else:
+            label = "Anomalia de trafego — revisar evidencias"
+            reason = ("Regra de fluxo/filtro acionada. Comparar com baseline, persistencia, "
+                      "diversidade de origens e cobertura antes de confirmar ataque.")
+        if protocol == "tcp":
+            notes.append("Flags TCP no NetStream podem representar flags agregadas do fluxo, nao pacotes individuais.")
+        if event.get("remote_port") == 0 or event.get("local_port") == 0:
+            notes.append("Porta zero no agregado pode representar portas nao retidas; nao afirmar que foi trafego real na porta 0.")
+    else:
+        label = "Sinal a revisar"
+        reason = "Tipo de evento sem classificacao especifica; nenhuma confirmacao automatica."
+
+    return {"label": label, "reason": reason, "notes": notes}
