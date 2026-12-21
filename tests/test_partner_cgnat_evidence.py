@@ -179,7 +179,7 @@ class PartnerPortEvidenceTests(TestCase):
             ],
         }
         rows = pe.compact_report(base)["rows"]
-        self.assertEqual(rows[0]["Tráfego"], "0,000001 MB / 1 pacotes estimados")
+        self.assertEqual(rows[0]["Tráfego"], "0,000001 MB / 1 pacote estimado")
         self.assertEqual(rows[1]["Tráfego"], "1.234.567,890 MB / 1.234.567 pacotes estimados")
         self.assertEqual(rows[2]["Tráfego"], "0,000 MB / 0 pacotes estimados")
         self.assertEqual(len(rows[1]), 4)
