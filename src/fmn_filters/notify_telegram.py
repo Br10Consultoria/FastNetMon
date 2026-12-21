@@ -269,7 +269,7 @@ class Formatter:
                         "não comprova infecção nem ataque.")
         else:
             inbound = ev["direction"] == "in"
-            body = [self.header("🚨" if inbound else "📤", "Ataque recebido" if inbound else "Ataque originado")
+            body = [self.header("⚠️" if inbound else "📤", "Anomalia recebida (F4)" if inbound else "Anomalia originada (F4)")
                     + " · " + sev, "<b>%s</b>" % e(ev["rule_name"])]
             body += self.who(ev)
             proto = (ev["protocol"] or "").upper()
