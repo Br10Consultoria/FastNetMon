@@ -99,6 +99,41 @@ Se usar política calibrada, informe `--policy /caminho/da/politica.json`;
 o relatório continua sem alertar. Nunca reutilize um limiar de IP
 dedicado para pool CGNAT inteiro.
 
+## Desempenho da consulta F4 no MariaDB
+
+Em rede com alta cardinalidade por IP, o SELECT que faz
+`COUNT(DISTINCT remote_ip)` em **24 horas** pode ser interrompido pelo
+MariaDB com erro **1969 / max_statement_time exceeded**.
+
+A versão desta branch usa o índice já existente
+`ix_flow_local_time (local_ip,bucket_utc)`, limita cada consulta detalhada
+a inicialmente 60 minutos e divide blocos em caso de erro 1969 até 5 minutos.
+Também divide a consulta de presença global quando necessário, com limite
+global de 90 segundos e de 120 consultas por execução.
+
+**Não aumentar o timeout global do banco** nem criar índice na tabela
+volumosa enquanto coleta estiver ativa sem revisão do plano `EXPLAIN`.
+O código não altera índices nem executa qualquer escrita.
+
+Para validação inicial, após atualizar o worktree, testar apenas 2 horas
+e depois ampliar para 24h se a execução for segura:
+
+```bash
+cd /tmp/orbyflow-attack-evidence
+systemd-run --quiet --wait --pipe --collect \
+  -p User=orbymon -p EnvironmentFile=/etc/orbymon/pipeline.env \
+  -p Nice=10 -p IOSchedulingClass=idle \
+  --setenv=PYTHONPATH=/tmp/orbyflow-attack-evidence/src \
+  /opt/orbymon/.venv/bin/python -m fmn_filters.attack_evidence \
+  --ip 45.238.171.3 --scope dedicated --direction out \
+  --protocol tcp --baseline-hours 2
+```
+
+Se **até uma janela de 5 minutos** exceder o limite individual,
+a análise interrompe sem apresentar resultado parcial, e deve-se inspecionar
+`EXPLAIN`/cardinalidade antes de qualquer alteração no banco.
+O relatório não liga Telegram ou qualquer mitigação.
+
 ## Pendências antes de Telegram de alta confiança
 
 1. Conferir que janelas F4 e exportador Huawei não estão incompletos
