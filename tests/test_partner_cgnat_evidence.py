@@ -141,4 +141,4 @@ class PartnerPortEvidenceTests(TestCase):
         self.assertIn('if request.method == "GET":',app)
         self.assertIn("partner_cgnat_evidence.html",app)
         self.assertIn("Parceiro CGNAT — portas públicas",nav)
-        self.assertIn("fornece", "fornece")  # assert assertions executed
+        self.assertIn("CGNAT do parceiro", (ROOT/"src/fmn_filters/admin/templates/partner_cgnat_evidence.html").read_text())
