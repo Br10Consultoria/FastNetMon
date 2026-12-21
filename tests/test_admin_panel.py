@@ -685,7 +685,7 @@ class PanelTests(unittest.TestCase):
             page = self.post(path, action="public_report", **args)
             self.assertEqual(page.status_code,200,page.data[:350])
             self.assertIn(b"22345",page.data)
-            self.assertIn(b"50000 bytes / 200 pacotes",page.data)
+            self.assertIn(b"0,050 MB / 200 pacotes",page.data)
             self.assertIn("Data/hora UTC".encode(),page.data)
             self.assertEqual(report.call_count,1)
             csv = self.post(path, action="public_report_csv", **args)
