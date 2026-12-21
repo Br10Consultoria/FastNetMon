@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from io import StringIO
 from ipaddress import ip_address
 import re
@@ -102,12 +103,12 @@ def _time_arg(o):
 def _int(row, key):
     raw = str(row.get(key, "0") or "0").strip()
     try:
-        num = int(float(raw))
-    except ValueError as exc:
+        n = Decimal(raw)
+        if not n.is_finite() or n < 0 or n != n.to_integral_value():
+            raise ValueError("contador do nfdump não inteiro ou negativo")
+        return int(n)
+    except InvalidOperation as exc:
         raise ValueError("contador do nfdump inválido") from exc
-    if num < 0:
-        raise ValueError("contador do nfdump negativo")
-    return num
 
 
 def report(o, flow_dir, lock_path=None):
