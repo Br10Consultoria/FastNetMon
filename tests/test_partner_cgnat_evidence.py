@@ -152,11 +152,38 @@ class PartnerPortEvidenceTests(TestCase):
         self.assertEqual(row["IP público"],"45.238.171.3")
         self.assertEqual(row["Porta pública"],22345)
         self.assertIn("16:31:00",row["Data/hora UTC"])
-        self.assertEqual(row["Tráfego"],"125000 bytes / 500 pacotes estimados")
+        self.assertEqual(row["Tráfego"],"0,125 MB / 500 pacotes estimados")
         csv_text=pe.export_compact_csv(simple)
         self.assertTrue(csv_text.startswith("\ufeff"))
         self.assertEqual(len(csv_text.splitlines()),2)
         self.assertEqual(csv_text.splitlines()[-1].count(";"),3)
+
+    def test_traffic_mb_precision_small_and_large_counters(self):
+        opts = pe.parse(form(mode="flows"), now=NOW)
+        base = {
+            "query": opts, "columns": pe.COLUMNS,
+            "rows": [
+                {"Porta pública": 12345,
+                 "Início UTC": "2026-12-21 16:30:00",
+                 "Fim UTC": "2026-12-21 16:30:01",
+                 "Bytes estimados": 1, "Pacotes estimados": 1},
+                {"Porta pública": 23456,
+                 "Início UTC": "2026-12-21 16:30:02",
+                 "Fim UTC": "2026-12-21 16:30:04",
+                 "Bytes estimados": 1234567890123,
+                 "Pacotes estimados": 1234567},
+                {"Porta pública": 34567,
+                 "Início UTC": "2026-12-21 16:30:05",
+                 "Fim UTC": "2026-12-21 16:30:08",
+                 "Bytes estimados": 0, "Pacotes estimados": 0},
+            ],
+        }
+        rows = pe.compact_report(base)["rows"]
+        self.assertEqual(rows[0]["Tráfego"], "0,000001 MB / 1 pacotes estimados")
+        self.assertEqual(rows[1]["Tráfego"], "1.234.567,890 MB / 1.234.567 pacotes estimados")
+        self.assertEqual(rows[2]["Tráfego"], "0,000 MB / 0 pacotes estimados")
+        self.assertEqual(len(rows[1]), 4)
+        self.assertIn("MB", pe.export_compact_csv(pe.compact_report(base)))
 
     def test_no_separate_route_or_duplicate_navigation(self):
         app=(ROOT/"src/fmn_filters/admin/app.py").read_text()
