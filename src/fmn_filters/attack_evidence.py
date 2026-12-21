@@ -22,12 +22,19 @@ import json
 import math
 import statistics
 import sys
+import time
 
 WINDOW_MINUTES = 5
 WINDOW_SECONDS = WINDOW_MINUTES * 60
 MIN_BASELINE_SAMPLES = 12
 MIN_CURRENT_WINDOWS = 3
 MAX_BASELINE_HOURS = 72
+MAX_DETAIL_QUERY_SECONDS = 4
+MAX_TOTAL_QUERY_SECONDS = 90
+INITIAL_CHUNK_MINUTES = 60
+MIN_CHUNK_MINUTES = 5
+MAX_QUERY_OPERATIONS = 120
+MAX_RESULT_WINDOWS = 1200
 ALLOWED_SCOPES = ("dedicated", "cgnat_pool", "cgnat_private")
 ALLOWED_PROTOCOLS = ("tcp", "udp", "icmp", "icmpv6", "gre", "esp")
 
@@ -217,7 +224,7 @@ SELECT TIMESTAMP(DATE(bucket_utc),
        COUNT(DISTINCT remote_ip) AS remotes,
        COUNT(DISTINCT CASE WHEN remote_port>0 THEN remote_port END) AS remote_ports,
        COUNT(DISTINCT bucket_utc) AS observed_minutes
-FROM orby_flow_minute
+FROM orby_flow_minute FORCE INDEX (ix_flow_local_time)
 WHERE source=%s AND direction=%s AND scope=%s AND local_ip=%s AND protocol=%s
       AND bucket_utc >= %s AND bucket_utc < %s
 GROUP BY win ORDER BY win
@@ -232,20 +239,103 @@ GROUP BY win ORDER BY win
 """
 
 
+def _is_statement_timeout(exc):
+    # MariaDB 1969: Query execution was interrupted (max_statement_time exceeded).
+    # Outros erros de banco não devem ser silenciosamente ocultados.
+    return bool(getattr(exc, "args", None) and exc.args[0] == 1969)
+
+
+def _require_aligned(begin, end):
+    if not isinstance(begin, datetime) or not isinstance(end, datetime) or not begin < end:
+        raise ValueError("intervalo UTC inválido")
+    if (begin.tzinfo is not None or end.tzinfo is not None or
+            any(x.second or x.microsecond or x.minute % MIN_CHUNK_MINUTES
+                for x in (begin, end))):
+        raise ValueError("intervalo deve usar UTC sem tzinfo e fronteiras de 5 minutos")
+    if end - begin > timedelta(hours=MAX_BASELINE_HOURS + 1):
+        raise ValueError("intervalo acima do limite de baseline + janela recente")
+
+
 def fetch_windows(db, source, direction, scope, local_ip, protocol, begin, end):
-    """SELECT limitado por escopo/alvo, com timeout; nenhuma escrita ou Telegram."""
-    args = (source, direction, scope, local_ip, protocol, begin, end)
+    """Consulta o F4 em blocos indexados e limitados; falha sem emitir resultado parcial.
+
+    O F4 detalhado pode ter milhões de pares numa janela de 24h. A consulta
+    anterior agregava todo o dia, perdendo o benefício de limitar a varredura
+    por intervalos. Aqui usamos índice (local_ip,bucket_utc), blocos de
+    60 minutos e divisão recursiva até 5 minutos apenas em erro 1969.
+    Um orçamento total limita a pressão no MariaDB de produção.
+    """
+    _require_aligned(begin, end)
+    if source != "huawei" or direction not in ("in", "out") or scope not in ALLOWED_SCOPES:
+        raise ValueError("fonte, direção ou escopo inválidos")
+    if protocol not in ALLOWED_PROTOCOLS:
+        raise ValueError("protocolo inválido")
+    ipaddress.ip_address(local_ip)
     cur = db.cursor()
-    # A consulta apenas lê dados; timeout para não sobrecarregar o banco.
-    cur.execute("SET STATEMENT max_statement_time=10 FOR " + SQL_5M, args)
-    rows = cur.fetchall()
-    if len(rows) > 1200:
-        raise RuntimeError("consulta excedeu 1200 janelas, não continuar parcialmente")
-    cur.execute("SET STATEMENT max_statement_time=5 FOR " + SQL_GLOBAL,
-                (source, direction, begin, end))
-    source_minutes = {r[0]: int(r[1]) for r in cur.fetchall()}
+    started = time.monotonic()
+    operations = 0
+    windows = []
+
+    def remaining():
+        return MAX_TOTAL_QUERY_SECONDS - (time.monotonic() - started)
+
+    def query(sql, args, upper_seconds):
+        nonlocal operations
+        available = remaining()
+        if available <= 0 or operations >= MAX_QUERY_OPERATIONS:
+            raise RuntimeError("orçamento de consulta esgotado; reduza --baseline-hours "
+                               "ou use período com menos tráfego. Nenhum resultado parcial foi usado.")
+        operations += 1
+        # Nunca remova o timeout: cada SELECT é interrompido pelo banco.
+        timeout = min(float(upper_seconds), available)
+        if timeout <= 0:
+            raise RuntimeError("orçamento de consulta esgotado")
+        cur.execute("SET STATEMENT max_statement_time=%.3f FOR " % timeout + sql, args)
+        return cur.fetchall()
+
+    def read_piece(left, right):
+        args = (source, direction, scope, local_ip, protocol, left, right)
+        try:
+            rows = query(SQL_5M, args, MAX_DETAIL_QUERY_SECONDS)
+        except Exception as exc:
+            if not _is_statement_timeout(exc):
+                raise
+            span = int((right - left).total_seconds() // 60)
+            if span <= MIN_CHUNK_MINUTES:
+                raise RuntimeError(
+                    "consulta F4 excede timeout mesmo em janela de 5 minutos; "
+                    "precisa revisar índice/cardinalidade do IP antes de prosseguir"
+                ) from exc
+            split = max(MIN_CHUNK_MINUTES, (span // (2 * MIN_CHUNK_MINUTES)) * MIN_CHUNK_MINUTES)
+            middle = left + timedelta(minutes=split)
+            if not left < middle < right:
+                raise RuntimeError("não foi possível dividir a janela F4") from exc
+            return read_piece(left, middle) + read_piece(middle, right)
+        if len(rows) > int((right - left).total_seconds() / WINDOW_SECONDS):
+            raise RuntimeError("F4 retornou janelas duplicadas; investigação interrompida")
+        return rows
+
+    # A tabela agregada é pequena e permite confirmar presença de minutos
+    # globais por direção. Essa presença não prova integridade do exportador.
+    global_rows = query(SQL_GLOBAL, (source, direction, begin, end), 5)
+    source_minutes = {r[0]: int(r[1]) for r in global_rows}
+    expected = int((end - begin).total_seconds() / WINDOW_SECONDS)
+    if len(source_minutes) > expected:
+        raise RuntimeError("agregado global retornou janelas duplicadas")
+
+    pos = begin
+    while pos < end:
+        right = min(pos + timedelta(minutes=INITIAL_CHUNK_MINUTES), end)
+        windows.extend(read_piece(pos, right))
+        if len(windows) > MAX_RESULT_WINDOWS:
+            raise RuntimeError("consulta excedeu limite de janelas; nenhuma saída parcial")
+        pos = right
+
+    if len({r[0] for r in windows}) != len(windows):
+        raise RuntimeError("janelas duplicadas entre blocos; investigação interrompida")
+    windows.sort(key=lambda r: r[0])
     out = []
-    for w in rows:
+    for w in windows:
         out.append(dict(zip(
             ("bucket_utc", "packets", "bytes", "flows", "remotes",
              "remote_ports", "observed_minutes"), w)))
