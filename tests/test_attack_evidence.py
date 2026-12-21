@@ -43,7 +43,7 @@ class AttackEvidenceTests(unittest.TestCase):
 
     def test_no_policy_never_labels_an_attack(self):
         r=ae.correlate(NOW,HIST,local_ip="45.238.171.3",protocol="udp",
-                       counter_multiplier=100)
+                       counter_multiplier=100,edge_dedup_confirmed=True)
         self.assertEqual(r["status"],"baseline_ready_for_calibration")
         self.assertIn("observed_vs_baseline",r["evidence"])
         self.assertEqual(r["counter_multiplier_applied_upstream"],100)
@@ -54,7 +54,7 @@ class AttackEvidenceTests(unittest.TestCase):
 
     def test_explicit_policy_correlates_but_not_confirmed(self):
         r=ae.correlate(NOW,HIST,local_ip="45.238.171.3",protocol="tcp",
-                       counter_multiplier=100,policy=POLICY)
+                       counter_multiplier=100,policy=POLICY,edge_dedup_confirmed=True)
         self.assertEqual(r["status"],"correlated_candidate_unverified")
         self.assertEqual(len(r["evidence"]["observed_vs_baseline"]),3)
         self.assertGreater(r["evidence"]["observed_vs_baseline"][0]["pps_over_p95"],5)
@@ -64,7 +64,7 @@ class AttackEvidenceTests(unittest.TestCase):
     def test_cdn_like_volume_without_diversity_does_not_correlate(self):
         peak=[window(i,pps=60000,mbps=800,remotes=5) for i in range(3)]
         r=ae.correlate(peak,HIST,local_ip="45.238.171.3",protocol="udp",
-                       counter_multiplier=100,policy=POLICY)
+                       counter_multiplier=100,policy=POLICY,edge_dedup_confirmed=True)
         self.assertEqual(r["status"],"criteria_not_met")
         self.assertFalse(r["telegram_allowed"])
 
@@ -77,15 +77,23 @@ class AttackEvidenceTests(unittest.TestCase):
         for current in cases:
             with self.subTest(current=current):
                 r=ae.correlate(current,HIST,local_ip="45.238.171.3",
-                               counter_multiplier=100,policy=POLICY)
+                               counter_multiplier=100,policy=POLICY,edge_dedup_confirmed=True)
                 self.assertEqual(r["status"],"insufficient_data")
                 self.assertFalse(r["telegram_allowed"])
         r=ae.correlate(NOW,HIST[:11],local_ip="45.238.171.3",
-                       counter_multiplier=100,policy=POLICY)
+                       counter_multiplier=100,policy=POLICY,edge_dedup_confirmed=True)
         self.assertEqual(r["status"],"insufficient_data")
         r=ae.correlate(NOW,HIST,local_ip="45.238.171.3",
-                       counter_multiplier=None,policy=POLICY)
+                       counter_multiplier=None,policy=POLICY,edge_dedup_confirmed=True)
         self.assertEqual(r["status"],"insufficient_data")
+
+    def test_no_strict_huawei_edge_fail_closed(self):
+        r = ae.correlate(NOW, HIST, local_ip="45.238.171.3",
+                         counter_multiplier=100, policy=POLICY)
+        self.assertEqual(r["status"], "insufficient_data")
+        self.assertFalse(r["edge_direction_verified"])
+        self.assertTrue(any("contagem dupla" in x for x in r["reasons"]))
+        self.assertFalse(r["telegram_allowed"])
 
     def test_invalid_counter_and_policy_rejected(self):
         for bad in (float("nan"),float("inf"),-1):
@@ -95,7 +103,7 @@ class AttackEvidenceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ae.metrics(row)
         with self.assertRaises(ValueError):
-            ae.correlate(NOW,HIST,local_ip="1.2.3.4 or any",counter_multiplier=100)
+            ae.correlate(NOW,HIST,local_ip="1.2.3.4 or any",counter_multiplier=100,edge_dedup_confirmed=True)
         for bad in ({"min_pps":1}, dict(POLICY, min_pps=-3),
                     dict(POLICY, pps_over_baseline_p95=1)):
             with self.assertRaises(ValueError):
