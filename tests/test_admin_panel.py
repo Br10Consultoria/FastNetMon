@@ -647,6 +647,9 @@ class PanelTests(unittest.TestCase):
         # A página principal continua acessível, mas o bloco de NAT público
         # só aparece para operadores que já têm permissão de consulta NAT.
         self.assertNotIn(b"report_ip", self.c.get(path).data)
+        denied = self.post(path, action="public_report",
+                           report_ip="45.238.171.3")
+        self.assertEqual(denied.status_code, 403)
         self.env["ORBYMON_NAT_ALLOWED_UIDS"] = str(user["id"])
         from fmn_filters import partner_cgnat_evidence as pe
         with mock.patch.object(pe, "report") as report:
