@@ -212,9 +212,45 @@ ON DUPLICATE KEY UPDATE if_name=VALUES(if_name)""", (if_index, name), fetch=Fals
                 out[key] = None
         return out
 
+    @staticmethod
+    def _nat_count(details, field):
+        """Contadores A10 não amostrados, distintos do tráfego NetStream.
+
+        Valores ausentes ou malformados são desconhecidos, nunca zero.
+        """
+        if not isinstance(details, dict):
+            return None
+        value = details.get(field)
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int) and value >= 0:
+            return value
+        if isinstance(value, str) and value.isascii() and value.isdecimal():
+            return int(value)
+        return None
+
     def recent_events(self, limit=15):
-        return self._q("""SELECT event_time,rule_name,severity,direction,local_ip,subscriber_ip,pps,mbps
+        rows = self._q("""SELECT event_time,rule_name,severity,direction,local_ip,subscriber_ip,
+pps,mbps,detection,details
 FROM orby_attack_events ORDER BY event_time DESC LIMIT %s""", (limit,))
+        events = []
+        for row in rows:
+            detection = row[8]
+            details = {}
+            if detection == "nat":
+                try:
+                    raw = row[9]
+                    details = json.loads(raw) if isinstance(raw, (str, bytes)) else (raw or {})
+                except (TypeError, ValueError):
+                    details = {}
+            events.append({
+                "time": row[0], "rule": row[1], "severity": row[2],
+                "direction": row[3], "ip": row[4], "subscriber": row[5],
+                "pps": row[6], "mbps": row[7], "detection": detection,
+                "allocs_per_min": self._nat_count(details, "allocs_per_min") if detection == "nat" else None,
+                "active_ports": self._nat_count(details, "active_ports") if detection == "nat" else None,
+            })
+        return events
 
     # ---------- reputacao e investigacao (etapa 2)
     def reputation_listings(self, active=True, days=7):
