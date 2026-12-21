@@ -341,7 +341,7 @@ def save(cur, ev, a, now):
 
 
 def telegram_text(ev, a, site=""):
-    head = "🔎 <b>Análise do ataque</b>" + (" · %s" % e(site) if site else "")
+    head = "🔎 <b>Análise do evento — hipótese de vetor</b>" + (" · %s" % e(site) if site else "")
     who = ev["subscriber_ip"] or ev["local_ip"]
     sense = "recebido por" if ev["direction"] == "in" else "originado de"
     lines = [head, "%s <code>%s</code> (%s)" % (sense, e(who), e(ev["rule_name"])),
