@@ -75,8 +75,27 @@ def metrics(row):
     }
 
 
+def validate_policy(raw):
+    """Limiar por rede, explicitamente calibrado pelo operador. Nunca padrão."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("política de correlação deve ser objeto JSON")
+    required = ("min_pps", "min_mbps", "min_remote_ips",
+                "pps_over_baseline_p95", "remotes_over_baseline_p95")
+    if set(raw) != set(required):
+        raise ValueError("política exige exatamente " + ", ".join(required))
+    out = {key: _num(raw[key], key) for key in required}
+    if (out["min_pps"] <= 0 or out["min_mbps"] < 0 or
+        out["min_remote_ips"] < 1 or
+        out["pps_over_baseline_p95"] <= 1 or
+        out["remotes_over_baseline_p95"] <= 1):
+        raise ValueError("limiares de política devem ser positivos e razões maiores que 1")
+    return out
+
+
 def correlate(current, baseline, *, counter_multiplier=None, source="huawei",
-              direction="in", scope="dedicated", local_ip="", protocol="udp"):
+              direction="in", scope="dedicated", local_ip="", protocol="udp", policy=None):
     """Avalia anomalias, SEM decidir que houve ataque nem permitir Telegram.
 
     São dados observados de um único alvo, escopo, sentido e protocolo.
@@ -113,11 +132,10 @@ def correlate(current, baseline, *, counter_multiplier=None, source="huawei",
         reasons.append("baseline insuficiente: mínimo de 12 janelas completas, mesma entidade/sentido/protocolo")
     # Uma lacuna na exportação não pode ser indistinguível de minuto ocioso:
     # nunca declarar cobertura do exportador usando somente rollup.
+    configured = validate_policy(policy)
     corroborated = False
     evidence = {}
     if complete and baseline_ok and scale_ok:
-        # Comparações são APENAS indicadores para investigar (não gates de
-        # notificação). Não se adotam thresholds de ataque universais.
         evidence = {
             "observed_vs_baseline": [{
                 "bucket_utc": w["bucket_utc"].isoformat() if isinstance(w["bucket_utc"], datetime) else str(w["bucket_utc"]),
@@ -131,18 +149,23 @@ def correlate(current, baseline, *, counter_multiplier=None, source="huawei",
                                      if base["unique_remote_ips"]["p95"] else None),
             } for w in recent]
         }
-        # Não chama de ataque: duas famílias de anomalias distintas observadas
-        # em três janelas (taxa e cardinalidade); fatores são diagnósticos.
-        corroborated = all(
-            x["pps_over_p95"] is not None and x["pps_over_p95"] >= 3
-            and x["remotes_over_p95"] is not None and x["remotes_over_p95"] >= 2
-            for x in evidence["observed_vs_baseline"])
-        if corroborated:
-            reasons.append("aumento persistente de PPS e diversidade remota em relação ao p95 histórico; investigar")
+        if configured is not None:
+            corroborated = all(
+                x["pps_estimated"] >= configured["min_pps"]
+                and x["mbps_estimated"] >= configured["min_mbps"]
+                and x["unique_remote_ips"] >= configured["min_remote_ips"]
+                and x["pps_over_p95"] is not None
+                and x["pps_over_p95"] >= configured["pps_over_baseline_p95"]
+                and x["remotes_over_p95"] is not None
+                and x["remotes_over_p95"] >= configured["remotes_over_baseline_p95"]
+                for x in evidence["observed_vs_baseline"])
+            reasons.append("limiares específicos, configurados pelo operador, avaliados em três janelas")
         else:
-            reasons.append("nenhuma anomalia correlacionada pelos critérios exploratórios do relatório")
-    status = "insufficient_data" if not (scale_ok and baseline_ok and complete) else (
-        "correlated_anomaly_for_review" if corroborated else "observed_no_correlated_anomaly")
+            reasons.append("sem limiares calibrados para este alvo: relatório apenas quantitativo")
+    status = ("insufficient_data" if not (scale_ok and baseline_ok and complete) else
+              "baseline_ready_for_calibration" if configured is None else
+              "correlated_candidate_unverified" if corroborated else
+              "criteria_not_met")
     return {
         "schema": "attack_evidence_observe_v1",
         "source": source, "target": local_ip, "scope": scope,
@@ -151,6 +174,7 @@ def correlate(current, baseline, *, counter_multiplier=None, source="huawei",
         "counter_multiplier_applied_upstream": counter_multiplier if scale_ok else None,
         "baseline_complete_windows": len(good),
         "baseline": base, "recent": recent,
+        "operator_policy": configured,
         "evidence": evidence, "status": status,
         "reasons": reasons,
         "limitations": [
@@ -223,6 +247,7 @@ def main(argv=None):
     ap.add_argument("--protocol", choices=ALLOWED_PROTOCOLS, required=True)
     ap.add_argument("--baseline-hours", type=int, default=24, help="entre 2 e 72 horas")
     ap.add_argument("--config", default="/etc/orbymon/bidir.json")
+    ap.add_argument("--policy", help="JSON com limites calibrados por alvo/escopo; sem ele, só observa")
     args = ap.parse_args(argv)
     try:
         if not 2 <= args.baseline_hours <= MAX_BASELINE_HOURS:
@@ -243,12 +268,17 @@ def main(argv=None):
                                     local_ip, args.protocol, start, end)
         finally:
             db.close()
+        policy = None
+        if args.policy:
+            from pathlib import Path
+            with Path(args.policy).open(encoding="utf-8") as fp:
+                policy = json.load(fp)
         report = correlate(
             [w for w in windows if recent_start <= w["bucket_utc"] < end],
             [w for w in windows if w["bucket_utc"] < recent_start],
             counter_multiplier=cfg.get("counter_multiplier"),
             direction=args.direction, scope=args.scope,
-            local_ip=local_ip, protocol=args.protocol)
+            local_ip=local_ip, protocol=args.protocol, policy=policy)
         report["time_window_utc"] = [recent_start.isoformat(), end.isoformat()]
         report["baseline_start_utc"] = start.isoformat()
         print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
