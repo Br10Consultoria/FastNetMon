@@ -1075,6 +1075,11 @@ class PanelTests(unittest.TestCase):
             self.assertIn("Resultado histórico salvo".encode(), reopened.data)
             self.assertIn(b"8.8.8.8", reopened.data)
             runner.assert_not_called()
+            # Nem o parâmetro legado run=1 pode executar um preset histórico.
+            ignored_run = self.c.get("/analise?v=1&run=1")
+            self.assertEqual(ignored_run.status_code, 200)
+            self.assertIn("Resultado histórico salvo".encode(), ignored_run.data)
+            runner.assert_not_called()
             # Reexecutar foi uma ação do usuário: pode atualizar o histórico.
             refreshed = self.post("/analise", action="executar", view_id="1", **args)
             self.assertEqual(refreshed.status_code, 200, refreshed.data[:250])
