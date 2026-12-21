@@ -1133,6 +1133,59 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                                ip=ip_text, activity=activity,
                                destinations=destinations, error=error)
 
+    @app.route("/parceiro-cgnat-portas", methods=["GET", "POST"])
+    def partner_cgnat_page():
+        """Evidências públicas para encaminhar ao parceiro com NAT estático.
+
+        Não atribui IP privado: a tabela de ranges está no MikroTik remoto.
+        Acesso como outras investigações NAT (operador liberado + TOTP).
+        """
+        if not g.nat_access:
+            abort(403)
+        from datetime import datetime as dt, timedelta as td, timezone as utc
+        from .. import partner_cgnat_evidence as pe
+        from .. import flow_query as fq
+
+        now = dt.now(utc.utc).replace(tzinfo=None, second=0, microsecond=0)
+        end = now - td(minutes=3)
+        form = {
+            "ip": "", "direction": "out", "protocol": "tcp",
+            "start": (end - td(minutes=15)).strftime("%Y-%m-%dT%H:%M"),
+            "end": end.strftime("%Y-%m-%dT%H:%M"),
+            "public_port": "", "remote_ip": "", "remote_port": "",
+            "mode": "ports",
+        }
+        result, error = None, None
+        if request.method == "GET":
+            # Somente pré-preenche (inclusive link de um evento). GET não executa.
+            for key in ("ip", "direction", "protocol", "start", "end"):
+                if key in request.args:
+                    form[key] = str(request.args[key])[:80]
+        else:
+            form.update({key: str(request.form.get(key, ""))[:90] for key in form})
+            try:
+                options = pe.parse(form, now=now)
+                cfg = config.bidir()
+                result = pe.report(options, config.p.flow_root / cfg["source"],
+                                   lock_path=str(config.p.query_lock))
+                audit("consulta_porta_publica_parceiro",
+                      "sentido=%s proto=%s modo=%s janela=%s" %
+                      (options["direction"], options["protocol"], options["mode"],
+                       options["end"]-options["start"]))
+                if request.form.get("action") == "csv":
+                    return Response(pe.export_csv(result),
+                                    content_type="text/csv; charset=utf-8",
+                                    headers={"Content-Disposition":
+                                             "attachment; filename=orbyflow-portas-publicas-parceiro.csv",
+                                             "Cache-Control": "no-store"})
+            except (ValueError, fq.QueryError) as exc:
+                error = str(exc)
+            except Exception:
+                app.logger.exception("Consulta de portas públicas do parceiro indisponível")
+                error = "Consulta indisponível; reduza a janela ou confira os arquivos nfcapd."
+        return render_template("partner_cgnat_evidence.html",
+                               form=form, result=result, error=error)
+
     @app.route("/cgnat-mikrotik", methods=["GET","POST"])
     def mikrotik_nat_page():
         if not g.nat_access:
