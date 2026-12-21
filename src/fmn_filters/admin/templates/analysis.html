@@ -6,7 +6,6 @@ selecione um modelo salvo e informe somente IP e período.</p>
 {% if form.get('drilldown') %}
 <p class="warn">Consulta preparada a partir do Grafana. Confira o IP, a porta, o protocolo e o período UTC antes de clicar em <b>Executar</b>. O link não executa consultas nem confirma ataques.</p>
 {% endif %}
-{% if g.nat_access %}
 <section class="card">
   <h2>Relatório de IP público e portas — Huawei</h2>
   <p class="muted">No mesmo painel: consulte qualquer IP público IPv4 observado pelo Huawei,
@@ -66,7 +65,6 @@ selecione um modelo salvo e informe somente IP e período.</p>
     {% endif %}
   {% endif %}
 </section>
-{% endif %}
 <div class="split">
 <div>
 <form method="post" class="card" autocomplete="off">
