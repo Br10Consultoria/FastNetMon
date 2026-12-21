@@ -133,12 +133,41 @@ class PartnerPortEvidenceTests(TestCase):
         self.assertIn("'=1+2",csv_text)
         self.assertNotIn("100.64.",csv_text)
 
-    def test_route_and_menu_restricted_and_get_only_prefills(self):
+    def test_compact_report_only_four_fields_and_correct_port(self):
+        options = pe.parse(form(mode="flows"), now=NOW)
+        detailed = {
+            "query": options, "files": 1, "expr": pe.expression(options),
+            "columns": pe.COLUMNS,
+            "rows": [{
+                "IP público": options["ip"], "Porta pública": 22345,
+                "Início UTC": "2026-12-21 16:31:00.000",
+                "Fim UTC": "2026-12-21 16:31:03.000",
+                "Pacotes estimados": 500, "Bytes estimados": 125000,
+            }],
+        }
+        simple = pe.compact_report(detailed)
+        self.assertEqual(simple["columns"],pe.COMPACT_COLUMNS)
+        self.assertEqual(len(simple["rows"][0]),4)
+        row=simple["rows"][0]
+        self.assertEqual(row["IP público"],"45.238.171.3")
+        self.assertEqual(row["Porta pública"],22345)
+        self.assertIn("16:31:00",row["Data/hora UTC"])
+        self.assertEqual(row["Tráfego"],"125000 bytes / 500 pacotes estimados")
+        csv_text=pe.export_compact_csv(simple)
+        self.assertEqual(len(csv_text.lstrip("\\ufeff").splitlines()),2)
+        self.assertEqual(csv_text.splitlines()[-1].count(";"),3)
+
+    def test_no_separate_route_or_duplicate_navigation(self):
         app=(ROOT/"src/fmn_filters/admin/app.py").read_text()
         nav=(ROOT/"src/fmn_filters/admin/templates/base.html").read_text()
-        self.assertIn('@app.route("/parceiro-cgnat-portas"',app)
+        template=(ROOT/"src/fmn_filters/admin/templates/analysis.html").read_text()
+        self.assertNotIn('"/parceiro-cgnat-portas"',app)
+        self.assertNotIn("partner_cgnat_page",app)
+        self.assertNotIn("partner_cgnat_page",nav)
+        self.assertIn('report_action in ("public_report", "public_report_csv")',app)
         self.assertIn("if not g.nat_access:",app)
-        self.assertIn('if request.method == "GET":',app)
-        self.assertIn("partner_cgnat_evidence.html",app)
-        self.assertIn("Parceiro CGNAT — portas públicas",nav)
-        self.assertIn("CGNAT do parceiro", (ROOT/"src/fmn_filters/admin/templates/partner_cgnat_evidence.html").read_text())
+        self.assertIn("report_result=report_result",app)
+        self.assertIn('name="report_ip"',template)
+        self.assertIn("IP público e portas",template)
+        self.assertNotIn("partner_cgnat_evidence.html",app)
+        self.assertFalse((ROOT/"src/fmn_filters/admin/templates/partner_cgnat_evidence.html").exists())
