@@ -111,11 +111,20 @@ def correlate(current, baseline, *, counter_multiplier=None, source="huawei",
     ipaddress.ip_address(local_ip)
     scale_ok = (type(counter_multiplier) in (int, float)
                 and math.isfinite(counter_multiplier) and counter_multiplier > 0)
-    measured = [metrics(row) for row in current]
-    historical = [metrics(row) for row in baseline]
+    measured = sorted((metrics(row) for row in current), key=lambda x: x["bucket_utc"])
+    historical = sorted((metrics(row) for row in baseline), key=lambda x: x["bucket_utc"])
     good = [row for row in historical if row["observed_minutes"] == WINDOW_MINUTES]
     recent = measured[-MIN_CURRENT_WINDOWS:]
-    complete = (len(recent) == MIN_CURRENT_WINDOWS and all(
+    # Exigir três janelas fechadas e contíguas; três amostras separadas por
+    # horas não demonstram persistência. Datas devem ser UTC ingênuas F4.
+    sequence_ok = len(recent) == MIN_CURRENT_WINDOWS and all(
+        isinstance(row["bucket_utc"], datetime) for row in recent)
+    if sequence_ok:
+        sequence_ok = all(
+            recent[i]["bucket_utc"] - recent[i - 1]["bucket_utc"]
+            == timedelta(minutes=WINDOW_MINUTES)
+            for i in range(1, len(recent)))
+    complete = (sequence_ok and all(
         row["observed_minutes"] == WINDOW_MINUTES for row in recent))
     baseline_ok = len(good) >= MIN_BASELINE_SAMPLES
     base = {
@@ -186,7 +195,7 @@ def correlate(current, baseline, *, counter_multiplier=None, source="huawei",
             "Sinais não provam ataque, autoria ou impacto no serviço/host",
         ],
         "confidence": "not_confirmed",
-        "telegram_allowed": False,
+        "telegram_allowed": False,  # deliberadamente não acoplado a qualquer notificador
         "mitigation_allowed": False,
     }
 
