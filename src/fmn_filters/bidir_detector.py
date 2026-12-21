@@ -154,6 +154,8 @@ def evaluate(rows, rule, start, exc=None, dyn=None):
                 "public_ips": [ip for ip, _ in last.pubs.most_common(3)],
                 "interfaces": [{"in": i, "out": o} for (i, o), _ in last.ifaces.most_common(3)],
                 "zero_port_ratio": round(max(c[5] for c in checks), 4),
+                "syn_ratio_kind": "packet_share_of_S_only_flagged_flows_not_SYN_packet_ratio",
+                "syn_ratio_is_packet_flag_count": False,
                 "minutes": n,
                 "limits": {k: used[-1][k] for k in ("min_pps", "min_mbps") if k in used[-1]},
                 "dynamic_limit": dynamic, "limit_multiplier": mult},
