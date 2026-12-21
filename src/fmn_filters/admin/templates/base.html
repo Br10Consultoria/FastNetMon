@@ -12,22 +12,76 @@
   {% if g.user %}
   <nav>
     {% set here = request.endpoint %}
+    {# A navegação mostra os fluxos principais. Nenhuma rota ou detector é excluído. #}
     {% set nav_groups = [
-      ('Monitoramento', [('index','Status',('index',)),('attacks_page','Ataques',('attacks_page','attack_detail')),('network','Rede',('network',)),('asn_groups','Grupos de ASN',('asn_groups',)),('transit_networks','Redes e clientes BGP',('transit_networks',)),('bgp_security_page','Segurança BGP',('bgp_security_page',)),('borders','Bordas',('borders',)),('health_page','Saúde',('health_page',))]),
-      ('Detecção', [('rules','Regras',('rules',)),('alarms','Alarmes',('alarms','alarm_edit')),('exceptions_page','Exceções',('exceptions_page',)),('baseline_page','Base',('baseline_page',)),('mitigation_page','Mitigação',('mitigation_page',))]),
-      ('Investigação', [('investigate','Investigar',('investigate',)),('scan_watch_page','Varreduras TCP',('scan_watch_page',)),('udp_watch_page','Varreduras UDP',('udp_watch_page',)),('scan_policy_page','Critérios de varredura',('scan_policy_page',)),('behavior_page','Análise comportamental',('behavior_page',)),('ports_investigation','Tráfego por portas',('ports_investigation',)),('investigation_center','Central de investigação',('investigation_center',)),('ip_evidence_page','Análise consolidada de IP',('ip_evidence_page',)),('firewall_audit_page','Auditoria de Firewall',('firewall_audit_page',)),('quick_analysis_page','Consultas rápidas',('quick_analysis_page',)),('analysis','Análise avançada',('analysis',)),('reputation','Reputação',('reputation',)),('threats','C2 e botnets',('threats',)),('customers_page','Clientes',('customers_page',)),('report_page','Relatório',('report_page',)),('bgp_security_report_page','Relatório de segurança BGP',('bgp_security_report_page',))]),
-      ('Notificações', [('telegram','Telegram',('telegram',)),('channels_page','E-mail/Webhook',('channels_page',))]),
-      ('Sistema', [('tools_page','Ferramentas',('tools_page',)),('snmp_page','Equipamentos SNMP',('snmp_page',)),('backup_page','Backup',('backup_page',)),('retention','Retenção',('retention',)),('users','Usuários',('users',)),('audit_page','Auditoria',('audit_page',))]),
+      ('Operação', [
+        ('index','Status e coleta',('index',)),
+        ('attacks_page','Ocorrências de segurança',('attacks_page','attack_detail')),
+        ('health_page','Saúde dos detectores',('health_page',))
+      ]),
+      ('Detecção', [
+        ('rules','Regras bidirecionais (F4)',('rules',)),
+        ('alarms','Alarmes por filtro',('alarms','alarm_edit')),
+        ('scan_watch_page','Varreduras TCP',('scan_watch_page',)),
+        ('udp_watch_page','Varreduras UDP',('udp_watch_page',)),
+        ('behavior_page','Análise comportamental',('behavior_page',)),
+        ('scan_policy_page','Critérios de varredura',('scan_policy_page',)),
+        ('baseline_page','Linha de base',('baseline_page',)),
+        ('exceptions_page','Exceções',('exceptions_page',))
+      ]),
+      ('Investigação', [
+        ('analysis','Análise avançada / filtros',('analysis',)),
+        ('quick_analysis_page','Modelos e consultas rápidas',('quick_analysis_page',)),
+        ('ip_evidence_page','Evidências por IP',('ip_evidence_page',)),
+        ('investigation_center','Central de investigação',('investigation_center',)),
+        ('investigate','Investigar denúncia',('investigate',)),
+        ('ports_investigation','Tráfego por portas',('ports_investigation',)),
+        ('firewall_audit_page','Auditoria de Firewall',('firewall_audit_page',)),
+        ('report_page','Relatório técnico',('report_page',))
+      ]),
+      ('Rede e inteligência', [
+        ('network','Rede / prefixos',('network',)),
+        ('borders','Bordas e interfaces',('borders',)),
+        ('asn_groups','Grupos ASN / CDN',('asn_groups',)),
+        ('transit_networks','Redes e clientes BGP',('transit_networks',)),
+        ('bgp_security_page','Segurança BGP',('bgp_security_page',)),
+        ('bgp_security_report_page','Relatório BGP',('bgp_security_report_page',)),
+        ('reputation','Reputação',('reputation',)),
+        ('threats','C2 e botnets',('threats',)),
+        ('customers_page','Clientes',('customers_page',)),
+        ('snmp_page','Equipamentos SNMP',('snmp_page',))
+      ]),
+      ('CGNAT', []),
+      ('Administração', [
+        ('telegram','Alertas Telegram',('telegram',)),
+        ('channels_page','E-mail / Webhook',('channels_page',)),
+        ('tools_page','Ferramentas',('tools_page',)),
+        ('backup_page','Backup',('backup_page',)),
+        ('retention','Retenção',('retention',)),
+        ('users','Usuários',('users',)),
+        ('audit_page','Auditoria',('audit_page',)),
+        ('mitigation_page','Mitigação (preservada)',('mitigation_page',))
+      ]),
     ] %}
     {% for title, items in nav_groups %}
     {% set active = namespace(v=false) %}{% for ep, label, eps in items %}{% if here in eps %}{% set active.v = true %}{% endif %}{% endfor %}
+    {% if title != 'CGNAT' or g.nat_access %}
     <div class="dd {{ 'on' if active.v }}">
       <button type="button" class="ddbtn" aria-haspopup="true">{{ title }} ▾</button>
       <div class="menu" role="menu">
-        {% if title == "Investigação" and g.nat_access %}<a role="menuitem" href="{{ url_for('cgnat_outbound_page') }}">CGNAT — tráfego de saída</a><a role="menuitem" href="{{ url_for('cgnat_ports_investigate') }}">CGNAT — investigar portas por IP</a><a role="menuitem" href="{{ url_for('cgnat_baseline_page') }}">CGNAT — comportamento 24h</a><a role="menuitem" href="{{ url_for('mikrotik_nat_page') }}" class="{{ 'on' if here == 'mikrotik_nat_page' }}">CGNAT MikroTik</a><a role="menuitem" href="{{ url_for('mikrotik_security_page') }}" class="{{ 'on' if here == 'mikrotik_security_page' }}">Segurança CGNAT MikroTik</a>{% endif %}
+        {% if title == "CGNAT" and g.nat_access %}
+        <a role="menuitem" href="{{ url_for('cgnat_outbound_page') }}">Tráfego de saída</a>
+        <a role="menuitem" href="{{ url_for('cgnat_search_page') }}">Pesquisa de IPs e portas</a>
+        <a role="menuitem" href="{{ url_for('cgnat_ports_investigate') }}">Portas por IP privado</a>
+        <a role="menuitem" href="{{ url_for('cgnat_baseline_page') }}">Comportamento 24h</a>
+        <a role="menuitem" href="{{ url_for('cgnat_netmap_page') }}">Mapeamento NETMAP</a>
+        <a role="menuitem" href="{{ url_for('mikrotik_nat_page') }}">CGNAT MikroTik</a>
+        <a role="menuitem" href="{{ url_for('mikrotik_security_page') }}">Segurança CGNAT MikroTik</a>
+        {% endif %}
         {% for ep, label, eps in items %}<a role="menuitem" href="{{ url_for(ep) }}" class="{{ 'on' if here in eps }}">{{ label }}</a>{% endfor %}
       </div>
     </div>
+    {% endif %}
     {% endfor %}
   </nav>
   <form method="post" action="{{ url_for('logout') }}" class="who">
