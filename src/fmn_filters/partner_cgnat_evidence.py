@@ -199,6 +199,45 @@ def report(o, flow_dir, lock_path=None):
     return outcome
 
 
+# A interface apresenta somente o necessário para o parceiro identificar
+# a faixa estática; não confundir porta pública com porta remota.
+COMPACT_COLUMNS = ("IP público", "Porta pública", "Data/hora UTC", "Tráfego")
+
+
+def compact_report(outcome):
+    if outcome["query"]["mode"] != "flows":
+        raise ValueError("relatório simples exige registros com porta e horário")
+    records = []
+    for row in outcome["rows"]:
+        start = str(row.get("Início UTC", "")).strip()
+        end = str(row.get("Fim UTC", "")).strip()
+        port = row.get("Porta pública")
+        if not start or not end or not port:
+            continue
+        packets = int(row["Pacotes estimados"])
+        nbytes = int(row["Bytes estimados"])
+        records.append({
+            "IP público": outcome["query"]["ip"],
+            "Porta pública": port,
+            "Data/hora UTC": start + " até " + end,
+            "Tráfego": f"{nbytes} bytes / {packets} pacotes estimados",
+        })
+    return {**outcome, "columns": COMPACT_COLUMNS, "rows": records}
+
+
+def export_compact_csv(outcome):
+    """CSV de quatro colunas, com protocolo/sentido no nome do arquivo."""
+    if tuple(outcome["columns"]) != COMPACT_COLUMNS:
+        raise ValueError("relatório simples inválido para exportação")
+    stream = StringIO(newline="")
+    writer = csv.writer(stream, delimiter=";")
+    writer.writerow(COMPACT_COLUMNS)
+    for row in outcome["rows"]:
+        writer.writerow((row["IP público"], row["Porta pública"],
+                         row["Data/hora UTC"], row["Tráfego"]))
+    return "\ufeff" + stream.getvalue()
+
+
 def export_csv(outcome):
     """CSV para encaminhar ao parceiro; não contém identificação privada."""
     stream = StringIO(newline="")
