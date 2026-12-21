@@ -1559,6 +1559,61 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         from ..bidir_config import build_scopes
         from . import analysis_views as av
         f = request.form if request.method == "POST" else request.args
+        # Consultar qualquer IPv4 público observado no Huawei, sem depender
+        # da classificação local dedicated / CGNAT. Não consulta o NAT A10.
+        from .. import partner_cgnat_evidence as pe
+        now_utc = dt.now(dt_timezone.utc).replace(tzinfo=None, second=0, microsecond=0)
+        report_end = now_utc - td(minutes=3)
+        report_form = {
+            "ip": "", "direction": "out", "protocol": "tcp",
+            "start": (report_end - td(minutes=15)).strftime("%Y-%m-%dT%H:%M"),
+            "end": report_end.strftime("%Y-%m-%dT%H:%M"),
+            "public_port": "", "remote_ip": "", "remote_port": "",
+            "mode": "flows",
+        }
+        if request.method == "GET":
+            # O link de um incidente apenas prepara o formulário.
+            for key in ("ip", "direction", "protocol"):
+                raw = request.args.get("report_" + key)
+                if raw is not None:
+                    report_form[key] = str(raw)[:80]
+        else:
+            for key in report_form:
+                field = "report_" + key
+                if field in request.form:
+                    report_form[key] = str(request.form[field])[:90]
+        report_result, report_error = None, None
+        report_action = f.get("action", "")
+        if request.method == "POST" and report_action in ("public_report", "public_report_csv"):
+            if not g.nat_access:
+                abort(403)
+            try:
+                opts = pe.parse(report_form, now=now_utc)
+                if opts["mode"] != "flows":
+                    raise ValueError("modo de relatório inválido")
+                cfg = config.bidir()
+                if cfg["source"] != "huawei":
+                    raise ValueError("relatório disponível para coleta Huawei NetStream")
+                report_result = pe.compact_report(pe.report(
+                    opts, config.p.flow_root / cfg["source"],
+                    lock_path=str(config.p.query_lock)))
+                audit("consulta_ip_porta_huawei",
+                      "sentido=%s proto=%s janela=%s" %
+                      (opts["direction"], opts["protocol"],
+                       opts["end"] - opts["start"]))
+                if report_action == "public_report_csv":
+                    name = "orbyflow-portas-%s-%s.csv" % (
+                        opts["protocol"], opts["direction"])
+                    return Response(
+                        pe.export_compact_csv(report_result),
+                        content_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": "attachment; filename=" + name,
+                                 "Cache-Control": "no-store"})
+            except (ValueError, fq.QueryError) as exc:
+                report_error = str(exc)
+            except Exception:
+                app.logger.exception("Relatório IP/porta Huawei indisponível")
+                report_error = "Relatório indisponível; reduza a janela ou confira os arquivos NetStream."
         saved = store.saved_filters()
         asn_options = getattr(store, "asn_groups", lambda: [])() or []
         views = getattr(store, "analysis_views", lambda username: [])(g.user["username"])
@@ -1728,7 +1783,9 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                                human=fq.human, macro_names=macro_names, builder=builder,
                                asn_options=asn_options, service_catalog=SERVICE_CATALOG,
                                views=views, snapshot_at=snapshot_at,
-                               snapshot_note=snapshot_note)
+                               snapshot_note=snapshot_note,
+                               report_form=report_form, report_result=report_result,
+                               report_error=report_error)
 
     # ---------------------------------------------------------------- alarmes por filtro
     @app.route("/alarmes")

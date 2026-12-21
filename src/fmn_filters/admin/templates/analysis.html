@@ -6,6 +6,67 @@ selecione um modelo salvo e informe somente IP e período.</p>
 {% if form.get('drilldown') %}
 <p class="warn">Consulta preparada a partir do Grafana. Confira o IP, a porta, o protocolo e o período UTC antes de clicar em <b>Executar</b>. O link não executa consultas nem confirma ataques.</p>
 {% endif %}
+{% if g.nat_access %}
+<section class="card">
+  <h2>Relatório de IP público e portas — Huawei</h2>
+  <p class="muted">No mesmo painel: consulte qualquer IP público IPv4 observado pelo Huawei,
+  inclusive endereços compartilhados de parceiros. Sem identificar assinantes nem depender
+  do CGNAT A10. A saída usa a porta pública de <b>origem</b>; a entrada, a porta pública
+  de <b>destino</b>. Horários em UTC.</p>
+  <form method="post" autocomplete="off">
+    {% include "_csrf.html" %}
+    <input type="hidden" name="report_mode" value="flows">
+    <div class="grid">
+      <label>IP público
+        <input name="report_ip" value="{{ report_form.ip }}" placeholder="45.238.171.3" required>
+      </label>
+      <label>Sentido
+        <select name="report_direction">
+          <option value="out" {{ 'selected' if report_form.direction=='out' }}>Saída — porta de origem</option>
+          <option value="in" {{ 'selected' if report_form.direction=='in' }}>Entrada — porta de destino</option>
+        </select>
+      </label>
+      <label>Protocolo
+        <select name="report_protocol">
+          {% for p in ('tcp','udp') %}<option value="{{ p }}" {{ 'selected' if report_form.protocol==p }}>{{ p|upper }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Porta pública (opcional)
+        <input name="report_public_port" value="{{ report_form.public_port }}" inputmode="numeric" placeholder="Ex.: 22345">
+      </label>
+      <label>Início UTC
+        <input type="datetime-local" name="report_start" value="{{ report_form.start }}" required>
+      </label>
+      <label>Fim UTC
+        <input type="datetime-local" name="report_end" value="{{ report_form.end }}" required>
+      </label>
+    </div>
+    <button name="action" value="public_report">Consultar IP e portas</button>
+    <button name="action" value="public_report_csv" class="secondary">Exportar CSV</button>
+  </form>
+  {% if report_error %}<p class="flash">{{ report_error }}</p>{% endif %}
+  {% if report_result %}
+    <p class="muted"><b>{{ report_result.query.ip }}</b> ·
+      {{ report_result.query.protocol|upper }} ·
+      {{ 'Saída: porta de origem' if report_result.query.direction=='out' else 'Entrada: porta de destino' }} ·
+      {{ report_result.query.start }} a {{ report_result.query.end }} UTC.
+      {{ report_result.files }} arquivo(s) NetStream.</p>
+    <p class="warn">Somente os até 200 maiores fluxos observados por bytes; relatório não exaustivo.
+      Tráfego estimado pelo NetStream. Ausência de registro não comprova ausência de conexão.
+      O parceiro verifica a distribuição estática de portas vigente no MikroTik.</p>
+    {% if report_result.rows %}
+      <div class="scroll"><table>
+        <tr>{% for c in report_result.columns %}<th>{{ c }}</th>{% endfor %}</tr>
+        {% for r in report_result.rows %}
+          <tr>{% for c in report_result.columns %}<td>{{ r[c] }}</td>{% endfor %}</tr>
+        {% endfor %}
+      </table></div>
+    {% else %}
+      <p>Nenhum fluxo observado nesse intervalo e filtro. Reduza ou ajuste a janela para investigar.</p>
+    {% endif %}
+  {% endif %}
+</section>
+{% endif %}
 <div class="split">
 <div>
 <form method="post" class="card" autocomplete="off">
