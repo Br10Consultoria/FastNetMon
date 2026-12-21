@@ -1651,9 +1651,22 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 else:
                     end = dt.now(dt_timezone.utc).replace(tzinfo=None, microsecond=0)
                     start = end - td(minutes=int(form["period"]))
-                result = fq.run(form["expr"], start, end, form["mode"], form["order"], int(form["limit"]),
+                # País: quando a GeoDB nfdump não foi gerada, reutilizar a
+                # base MaxMind já presente no painel. O top-500 é PARCIAL
+                # e o resultado explicita essa limitação, sem fingir total.
+                country_mode = form["mode"] in ("srcgeo", "dstgeo")
+                native_geodb = os.environ.get("ORBYMON_NFDUMP_GEODB") or os.environ.get("NFGEODB")
+                maxmind_fallback = country_mode and not (
+                    native_geodb and os.path.isfile(native_geodb)
+                    and os.access(native_geodb, os.R_OK))
+                query_mode = ("srcip" if form["mode"] == "srcgeo" else "dstip") if maxmind_fallback else form["mode"]
+                query_limit = 500 if maxmind_fallback else int(form["limit"])
+                result = fq.run(form["expr"], start, end, query_mode, form["order"], query_limit,
                                 config.p.flow_root / cfg["source"], fq.macros(cfg, profile),
                                 lock_path=str(config.p.query_lock))
+                if maxmind_fallback:
+                    fq.rank_countries_maxmind(result, geo(), form["mode"],
+                                              int(form["limit"]), form["order"])
                 nat = None
                 if cfg.get("nat_socket"):
                     from ..a10_nat import lookup_many
