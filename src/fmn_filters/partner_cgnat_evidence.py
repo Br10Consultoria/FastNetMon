@@ -224,11 +224,12 @@ def compact_report(outcome):
         decimals = 6 if 0 < volume_mb < Decimal("0.001") else 3
         mb_pt = f"{volume_mb:,.{decimals}f}".replace(",", "_").replace(".", ",").replace("_", ".")
         packets_pt = f"{packets:,}".replace(",", ".")
+        packet_label = "pacote estimado" if packets == 1 else "pacotes estimados"
         records.append({
             "IP público": outcome["query"]["ip"],
             "Porta pública": port,
             "Data/hora UTC": start + " até " + end,
-            "Tráfego": f"{mb_pt} MB / {packets_pt} pacotes estimados",
+            "Tráfego": f"{mb_pt} MB / {packets_pt} {packet_label}",
         })
     return {**outcome, "columns": COMPACT_COLUMNS, "rows": records}
 
