@@ -421,6 +421,46 @@ def run(expr, start, end, mode, order, limit, flow_dir, table, lock_path=None, b
     return res
 
 
+def rank_countries_maxmind(res, enricher, mode, limit, order):
+    """Agrupa por país o top 500 IPs de uma consulta de IPs.
+
+    A consulta nfdump original já foi executada com modo srcip/dstip e -n 500.
+    País MMDB não é filtro global de fluxo: o ranking é PARCIAL por construção.
+    O resumo do filtro, quando existente, continua descrevendo TODOS os fluxos.
+    """
+    if mode not in ("srcgeo", "dstgeo"):
+        raise QueryError("modo de país inválido")
+    if enricher is None or getattr(enricher, "city_reader", None) is None:
+        raise QueryError("Ranking por país exige a base MaxMind GeoLite2-City.mmdb "
+                         "legível pelo painel Admin.")
+    original = "IP de origem" if mode == "srcgeo" else "IP de destino"
+    label = "País de origem (MaxMind)" if mode == "srcgeo" else "País de destino (MaxMind)"
+    group = {}
+    for row in res.rows:
+        ip = row.get(original, "").strip()
+        if not ip:
+            continue
+        country = (enricher.lookup(ip) or {}).get("country") or "Sem identificação"
+        item = group.setdefault(country, {"Fluxos": 0.0, "Pacotes": 0.0,
+                                          "Bytes": 0.0, "pps": 0.0, "bps": 0.0})
+        for key in item:
+            item[key] += float(row.get(key) or 0)
+    rows = [{label: country, **values} for country, values in group.items()]
+    sorter = {"bytes":"Bytes","packets":"Pacotes","flows":"Fluxos",
+              "pps":"pps","bps":"bps","bpp":"Bytes"}.get(order,"Bytes")
+    rows.sort(key=lambda x: x[sorter], reverse=True)
+    res.columns = [label, "Fluxos", "Pacotes", "Bytes", "pps", "bps"]
+    res.rows = rows[:limit]
+    res.mode = mode
+    res.notes.append(
+        "Ranking por país com MaxMind GeoLite2: distribuição PARCIAL dos até 500 "
+        "IPs mais relevantes da consulta. Os indicadores gerais e o gráfico "
+        "representam o filtro total, não apenas esses países. País do bloco IP "
+        "não comprova localização física nem autoria do tráfego."
+    )
+    return res
+
+
 # ------------------------------------------------------------------ apresentacao
 def annotate(res, scopes=None, ifnames=None, geo=None, nat=None):
     """Acrescenta rotulos as linhas: tipo do IP (nosso), nome da interface, servico da porta, ASN/pais do IP
