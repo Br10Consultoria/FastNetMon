@@ -25,16 +25,26 @@
 </section>
 </div>
 <section class="card">
-  <h2>Eventos recentes <small><a href="{{ url_for('attacks_page') }}">ver todos os ataques →</a></small></h2>
+  <h2>Eventos recentes <small><a href="{{ url_for('attacks_page') }}">ver todos os eventos →</a></small></h2>
   {% if events %}
   <div class="scroll"><table>
-    <tr><th>Hora (UTC)</th><th>Regra</th><th>Severidade</th><th>Sentido</th><th>IP</th><th>Assinante</th><th>pps</th><th>Mbps</th></tr>
+    <tr><th>Hora (UTC)</th><th>Regra</th><th>Severidade</th><th>Sentido</th><th>IP</th><th>Assinante</th><th>Indicadores do evento</th></tr>
     {% for e in events %}
-    <tr><td>{{ e[0] }}</td><td>{{ e[1] }}</td><td><span class="pill sev-{{ e[2] }}">{{ e[2] }}</span></td>
-      <td>{{ 'entrada' if e[3]=='in' else 'saída' }}</td><td>{{ e[4] }}</td><td>{{ e[5] or '—' }}</td>
-      <td class="num">{{ '{:,.0f}'.format(e[6]).replace(',', '.') }}</td><td class="num">{{ '%.1f'|format(e[7]) }}</td></tr>
+    <tr><td>{{ e.time }}</td><td>{{ e.rule }}</td><td><span class="pill sev-{{ e.severity }}">{{ e.severity }}</span></td>
+      <td>{{ 'entrada' if e.direction=='in' else 'saída' }}</td><td>{{ e.ip }}</td><td>{{ e.subscriber or '—' }}</td>
+      <td class="num">
+        {% if e.detection == 'nat' %}
+          {% if e.allocs_per_min is not none %}{{ '{:,.0f}'.format(e.allocs_per_min).replace(',', '.') }} alocações/min (pico){% else %}— alocações/min{% endif %}
+          <br><small>{% if e.active_ports is not none %}{{ '{:,.0f}'.format(e.active_ports).replace(',', '.') }} portas ativas (pico){% else %}— portas ativas{% endif %}</small>
+        {% else %}
+          {% if e.pps is not none %}{{ '{:,.0f}'.format(e.pps).replace(',', '.') }} pps{% else %}— pps{% endif %}
+          <br><small>{% if e.mbps is not none %}{{ '%.1f'|format(e.mbps) }} Mbps{% else %}— Mbps{% endif %}</small>
+        {% endif %}
+      </td></tr>
     {% endfor %}
   </table></div>
+  <p class="muted">Eventos NAT: picos de alocações/min e de portas ativas registrados pelo A10 durante a janela da regra.
+  Eventos de fluxo: pps e Mbps estimados pelo NetStream. Esses indicadores são distintos e não comprovam ataque isoladamente.</p>
   {% else %}<p class="muted">Nenhum evento registrado.</p>{% endif %}
 </section>
 {% endblock %}

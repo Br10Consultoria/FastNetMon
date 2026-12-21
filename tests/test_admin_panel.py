@@ -93,8 +93,18 @@ class FakeStore:
         return {"eventos_24h": 3}
 
     def recent_events(self, limit=15):
-        return [(datetime(2026, 11, 1, 10, 0), "IN UDP volumetrico", "high", "in", "45.238.170.70", "100.64.64.9",
-                 123456.0, 812.5)]
+        return [
+            dict(time=datetime(2026, 11, 1, 10, 0),
+                 rule="NAT taxa de alocacao de portas", severity="warning",
+                 direction="out", ip="100.64.64.132", subscriber="100.64.64.132",
+                 detection="nat", pps=1399, mbps=1.1,
+                 allocs_per_min=7200, active_ports=18600),
+            dict(time=datetime(2026, 11, 1, 10, 1),
+                 rule="IN UDP volumetrico", severity="high", direction="in",
+                 ip="45.238.170.70", subscriber="100.64.64.9",
+                 pps=123456.0, mbps=812.5, detection="flow",
+                 allocs_per_min=None, active_ports=None),
+        ]
 
     def reputation_listings(self, active=True, days=7):
         if not active:
@@ -611,6 +621,19 @@ class PanelTests(unittest.TestCase):
         r = self.post("/senha", current="provisoria-123", new="nova-senha-segura", confirm="nova-senha-segura")
         self.assertEqual(r.status_code, 302)
         self.assertEqual(self.c.get("/rede").status_code, 200)
+
+    def test_status_shows_nat_port_metrics_not_nat_pps_or_mbps(self):
+        self.login()
+        page = self.c.get("/")
+        self.assertEqual(page.status_code, 200)
+        text = page.data.decode("utf-8")
+        self.assertIn("7.200 alocações/min", text)
+        self.assertIn("18.600 portas ativas", text)
+        self.assertIn("123.456 pps", text)
+        self.assertIn("812.5 Mbps", text)
+        self.assertNotIn("1.399 pps", text)
+        self.assertNotIn("1.1 Mbps", text)
+        self.assertIn("Indicadores do evento", text)
 
     def test_nat_requires_explicit_allowlist_and_csrf(self):
         self.assertEqual(self.c.get("/cgnat-mikrotik").status_code,302)
