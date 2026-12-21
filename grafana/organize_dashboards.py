@@ -9,7 +9,7 @@ DETAIL={"orbyflow-huawei-live.json","orbyflow-ip-analytics.json"}
 GROUPS=[
 ("Tráfego e capacidade",["orbyflow-huawei-consolidado.json","orbyflow-portas-scans.json","orbyflow-grupos-asn.json","orbyflow-mikrotik-ip-analytics.json"]),
 ("Redes e trânsito BGP",["orbyflow-redes-bgp.json","orbyflow-asns-monitorados.json"]),
-("Segurança e investigação",["orbyflow-f4-ataques.json","orbyflow-alarmes.json","orbyflow-c2-botnets.json","orbyflow-reputacao.json"]),
+("Segurança e investigação",["orbyflow-overview.json","orbyflow-f4-ataques.json","orbyflow-analise-ataques.json","orbyflow-ataques-originados.json","orbyflow-alarmes.json","orbyflow-c2-botnets.json","orbyflow-reputacao.json"]),
 ("CGNAT",["orbyflow-cgnat-netmap.json","orbyflow-cgnat-investigacao.json","orbyflow-cgnat.json","orbyflow-cgnat-portas.json","orbyflow-cgnat-assinantes.json"]),
 ("Detalhes Huawei (legado)",["orbyflow-huawei-live.json","orbyflow-ip-analytics.json"])]
 
@@ -120,6 +120,12 @@ def organize(directory,output,ch,vendor,admin_url="",mikrotik_active=True):
         if group.startswith("Detalhes"): continue
         lines=[]
         for name in files:
+            # Oculta somente o atalho da Central, nao o dashboard
+            # provisionado nem seus dados/consultas originais.
+            if group=="Segurança e investigação" and name in (
+                "orbyflow-overview.json","orbyflow-analise-ataques.json",
+                "orbyflow-ataques-originados.json"):
+                continue
             if name not in available or (name in A10 and vendor != "a10") or (name=="orbyflow-mikrotik-ip-analytics.json" and not mikrotik_active): continue
             d=available[name]
             lines.append("- ["+d["title"]+"](/d/"+d["uid"]+")")
