@@ -1,70 +1,52 @@
-# CGNAT estático de parceiro — consulta de portas públicas (Huawei pós-NAT)
+# Relatório de IP público e porta no painel Análise Avançada
 
-O IP público `45.238.171.3` foi descrito como parte de um bloco **/29
-compartilhado por um parceiro**, com CGNAT em **MikroTik e blocos estáticos
-de portas**. Apesar de atualmente aparecer em F4 como `dedicated`, ele
-**não representa necessariamente um cliente nem um IP dedicado a um
-único assinante**.
+O objetivo é investigar **qualquer IPv4 público observado pelo Huawei**
+(inclusive IP de parceiros, sem depender da classificação `dedicated` ou
+de pools CGNAT cadastrados), sem abrir outra página/dashboard.
 
-## Consulta no Admin
+## Onde encontrar
 
-Menu: **Investigação → Parceiro CGNAT — portas públicas**.
-URL: `/parceiro-cgnat-portas`, somente usuários autorizados a NAT via 2FA.
+Admin atual: **Investigação → Análise Avançada** (`/analise`).
+O bloco **Relatório de IP público e portas — Huawei** aparece no começo da
+página para operadores já autorizados a consultas NAT (2FA/allowlist).
+Nenhuma rota ou item de menu novo.
 
-1. IP público exato, como `45.238.171.3`.
-2. Sentido **saída**: buscar IP público como origem e **porta de origem**
-   como porta pública pós-NAT. Sentido **entrada**: buscar IP público como
-   destino e **porta de destino**; entrada pode não comprovar tradução ativa.
-3. Protocolo TCP **ou** UDP (tabelas ou exceções de portas podem diferir).
-4. Início/fim **UTC**, preferencialmente 5–15 minutos do evento,
-   máximo 60 minutos, não superior à retenção de 15 dias.
-5. **Ranking das portas públicas**: principais portas, registros,
-   pacotes/bytes estimados, PPS e Mbps médios da janela escolhida.
-6. **Fluxos individuais**: IP remoto, porta remota, porta pública exata,
-   protocolo, início/fim UTC, flags agregadas, ifIndexes e volume.
-   Após escolher uma porta no ranking, clique **Ver fluxos desta porta**.
-7. **Exportar evidências CSV** e encaminhar ao parceiro.
+Campos: IP público, sentido (entrada/saída), protocolo (TCP/UDP),
+início e fim UTC e porta pública opcional. **A saída usa a porta de
+ORIGEM**, e **a entrada usa a porta de DESTINO**. O sentido e o protocolo
+aparecem no cabeçalho e no nome do arquivo CSV; o relatório mostra somente:
 
-Também há atalho de preparação a partir dos detalhes de eventos F4
-públicos; o link **não consulta automaticamente**. Selecione horário UTC.
+| IP público | Porta pública | Data/hora UTC | Tráfego |
+|---|---|---|---|
+| 45.238.171.3 | porta observada | primeiro até último UTC | bytes e pacotes estimados |
 
-### Exemplo para encaminhar ao parceiro
+O número ilustrativo do IP não implica que ele seja um IP exclusivo
+de cliente. Neste caso, o `45.238.171.3` faz parte de um bloco /29
+de parceiro que opera CGNAT em MikroTik com distribuição estática de
+portas. O sistema **não atribui IP privado**: encaminhe o relatório
+com protocolo/sentido/horário UTC para o parceiro correlacionar com a
+tabela de portas **vigente naquele horário**.
 
-- IP público: `45.238.171.3`
-- Sentido: saída
-- Protocolo: TCP
-- Porta pública (origem pós-NAT): **a porta efetivamente observada**
-- Destino IP:porta: **conforme fluxo capturado**
-- Primeiro/último UTC: **conforme fluxo capturado**
+O botão **Exportar CSV** gera quatro colunas como a tabela, com
+nome `orbyflow-portas-<tcp|udp>-<out|in>.csv`. O relatório não busca
+identidades no A10, não altera mapeamentos NAT e não cria alerta.
 
-O parceiro consulta a distribuição estática **vigente naquela data/hora**
-no MikroTik, incluindo regras excepcionais e reversões, e retorna o
-**IP privado**. Para associar um cliente, o parceiro deve confirmar
-sessão DHCP/PPPoE e identidade administrativa, quando aplicável.
+## Limitações importantes
 
-**Nunca deduzir IP privado a partir do endereço público /29.**
+- NetStream Huawei pode estar amostrado; somente arquivos nfcapd
+  encerrados são consultados. Sem dados não significa sem tráfego.
+- Busca por IP público **exato** e até 60 minutos; preferir 5–15 min.
+- Resultados limitados aos **200 maiores registros por bytes**, não
+  aos primeiros 200 da captura; isso **não é relatório exaustivo**.
+- Data/hora vem de início/fim observados de fluxo no exportador em UTC.
+  A precisão depende de sincronismo e cobertura do fluxo.
+- Em tráfego recebido, a porta de destino **não comprova** que houve
+  NAT para um assinante; cabe ao parceiro validar estado e regras.
+- Uma consulta do IP por si só não identifica o IP privado, o cliente
+  nem comprova ataque; o parceiro precisa do mapeamento de portas.
+- Não altera configurações Huawei, A10, MikroTik, coleta ou Telegram.
 
-## Limitações
-
-- Coleta Huawei NetStream pós-NAT é amostrada; nem toda tradução aparece
-  e nem toda porta ativa aparecerá. Um resultado vazio **não exclui**
-  uso ou evento de ataque.
-- Ranking mostra top 200 portas (por bytes); fluxos individuais são top
-  200 por bytes. Não são necessariamente toda a população observada.
-  Para evidência de port específico, filtre a porta e diminua o período.
-- O horário do fluxo `first/last` é UTC do exportador; a precisão depende
-  da sincronização NTP e das janelas/exportação.
-- Contadores de pacotes e bytes são estimados conforme escala de sampling
-  do NetStream; fluxo não é conexão, flag agregada não é SYN/ACK PPS.
-- Consulta `nfdump` é apenas leitura; usa o comando `-t` para restringir
-  o intervalo real, além de selecionar arquivos fechados pela janela.
-- Exportação CSV não contém IP privado ou identidade do assinante.
-- O A10 local não participa desta consulta, nem a base NAT MikroTik piloto
-  do OrbyFlow: são fontes diferentes.
-- Não altera classificação `dedicated` automaticamente, nem regras de NAT,
-  BNG, alertas Telegram ou mitigação.
-
-## Testes antes de integrar à main
+## Homologação isolada (sem deploy)
 
 ```bash
 cd /opt/orbymon
@@ -72,12 +54,10 @@ git fetch origin feat/partner-cgnat-public-port-evidence-20261221
 git worktree add --detach /tmp/orbyflow-partner-cgnat \
   origin/feat/partner-cgnat-public-port-evidence-20261221
 cd /tmp/orbyflow-partner-cgnat
-PYTHONPATH=src /opt/orbymon/.venv/bin/python \
-  -m unittest discover -s tests -p 'test_partner_cgnat_evidence.py' -v
-PYTHONPATH=src /opt/orbymon/.venv/bin/python \
-  -m unittest discover -s tests -q
+PYTHONPATH=src /opt/orbymon/.venv/bin/python -m unittest discover -s tests \
+  -p test_partner_cgnat_evidence.py -v
+PYTHONPATH=src /opt/orbymon/.venv/bin/python -m unittest discover -s tests -q
 ```
 
-Testes executam em worktree isolado, sem atualizar serviço. Depois de
-aprovados, atualizar Admin via `update-fleet-safe.sh --apply`; não
-precisa `--dashboards`. Nenhuma instalação nova até finalização.
+Depois dos testes e aprovação: PR pode ser integrada à main e
+implantada via update-fleet-safe.sh; **não instalar servidor novo** agora.
