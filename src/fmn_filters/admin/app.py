@@ -1521,7 +1521,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                         nat = functools.partial(lookup_many, cfg["nat_socket"], timeout=5.0)
                     fq.annotate(result, build_scopes(cfg, profile),
                                 {int(i): n for i, n in store.interfaces()}, geo=geo(), nat=nat)
-                    chart = fq.svg_series(result.series, links=av.slice_links(result.series, form, url_for("analysis")))
+                    chart = fq.svg_series(result.series)
                     audit("analise_rapida", "%s | %s | %s a %s" %
                           (selected["name"][:80], form["ip"], start, end))
                     if action == "exportar":
@@ -1673,7 +1673,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                     nat = functools.partial(lookup_many, cfg["nat_socket"], timeout=5.0)
                 fq.annotate(result, build_scopes(cfg, profile), {int(i): n for i, n in store.interfaces()},
                             geo=geo(), nat=nat)
-                chart = fq.svg_series(result.series)
+                chart = fq.svg_series(result.series, links=av.slice_links(result.series, form, url_for("analysis")))
                 audit("analise", "%s | %s | %s a %s" % (form["mode"], form["expr"][:500], start, end))
             except (fq.QueryError, ValueError) as exc:
                 error = str(exc)
