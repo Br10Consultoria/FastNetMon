@@ -216,11 +216,20 @@ def compact_report(outcome):
             continue
         packets = int(row["Pacotes estimados"])
         nbytes = int(row["Bytes estimados"])
+        # Volume em MB decimais (1 MB = 1.000.000 bytes), não taxa Mbps.
+        # Usar Decimal evita imprecisão para contadores grandes do NetStream.
+        volume_mb = Decimal(nbytes) / Decimal(1_000_000)
+        # Em fluxos pequenos, preservar os dígitos para não exibir
+        # incorretamente 0,000 MB quando houve tráfego observado.
+        decimals = 6 if 0 < volume_mb < Decimal("0.001") else 3
+        mb_pt = f"{volume_mb:,.{decimals}f}".replace(",", "_").replace(".", ",").replace("_", ".")
+        packets_pt = f"{packets:,}".replace(",", ".")
+        packet_label = "pacote estimado" if packets == 1 else "pacotes estimados"
         records.append({
             "IP público": outcome["query"]["ip"],
             "Porta pública": port,
             "Data/hora UTC": start + " até " + end,
-            "Tráfego": f"{nbytes} bytes / {packets} pacotes estimados",
+            "Tráfego": f"{mb_pt} MB / {packets_pt} {packet_label}",
         })
     return {**outcome, "columns": COMPACT_COLUMNS, "rows": records}
 
