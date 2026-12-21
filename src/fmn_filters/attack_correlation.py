@@ -152,7 +152,10 @@ def correlate(cur, key, attack):
     detection = (attack or {}).get("detection", "")
     severity = (attack or {}).get("severity", "")
     flow_signal = detection in ("flow", "filter")
-    if flow_signal and scanning:
+    # Mesmo IP público de saída pode conter dezenas de assinantes distintos.
+    # Não cruzar dois padrões públicos como se fossem o mesmo originador.
+    scan_attributable = scanning and (direction == "in" or subscriber)
+    if flow_signal and scan_attributable:
         assessment = "Sinais concordantes F4/filtro + varredura — priorizar revisão"
     elif flow_signal and bgp:
         assessment = "Sinais concordantes F4/filtro + DDoS BGP — priorizar revisão"
@@ -162,6 +165,8 @@ def correlate(cur, key, attack):
         assessment = "Padrão adicional observado — revisar evidências"
     else:
         assessment = "Sem corroboração adicional comprovada"
+    if scanning and direction == "out" and shared_or_unverified:
+        assessment += " (origem pública compartilhável, sem atribuição de assinante)"
     if missing:
         assessment += " (fontes incompletas)"
 
@@ -178,6 +183,6 @@ def correlate(cur, key, attack):
         limitations.append("Correspondências C2 usam primeiro/último registro agregado; não provam coincidência exata do minuto.")
     return dict(assessment=assessment, signals=signals[:30],
                 missing=sorted(set(missing)), limitations=limitations,
-                direction=direction, corroborated=bool(flow_signal and (scanning or bgp)),
+                direction=direction, corroborated=bool(flow_signal and (scan_attributable or bgp)),
                 # Não alterar o estado do incidente nem o Telegram nesta etapa.
                 verdict="investigacao_humana")
