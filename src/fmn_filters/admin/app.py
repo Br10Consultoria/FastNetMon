@@ -1585,8 +1585,9 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         report_result, report_error = None, None
         report_action = f.get("action", "")
         if request.method == "POST" and report_action in ("public_report", "public_report_csv"):
-            if not g.nat_access:
-                abort(403)
+            # A consulta usa somente NetStream do Huawei. Os operadores
+            # já autenticados na Análise Avançada podem utilizá-la sem
+            # pertencer à allowlist reservada às consultas privadas NAT.
             try:
                 opts = pe.parse(report_form, now=now_utc)
                 if opts["mode"] != "flows":

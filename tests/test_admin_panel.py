@@ -643,14 +643,13 @@ class PanelTests(unittest.TestCase):
 
     def test_analysis_report_public_port_stays_in_existing_page(self):
         path = "/analise"
-        user = self.login()
-        # A página principal continua acessível, mas o bloco de NAT público
-        # só aparece para operadores que já têm permissão de consulta NAT.
-        self.assertNotIn(b"report_ip", self.c.get(path).data)
-        denied = self.post(path, action="public_report",
-                           report_ip="45.238.171.3")
-        self.assertEqual(denied.status_code, 403)
-        self.env["ORBYMON_NAT_ALLOWED_UIDS"] = str(user["id"])
+        # O próprio painel já exige autenticação/2FA.
+        self.assertEqual(self.c.get(path).status_code, 302)
+        self.login()
+        # Relatório público aparece sem a allowlist de CGNAT privado.
+        self.assertIn(b"report_ip", self.c.get(path).data)
+        # As rotas de NAT privado permanecem restritas.
+        self.assertEqual(self.c.get("/cgnat-portas-investigar").status_code, 403)
         from fmn_filters import partner_cgnat_evidence as pe
         with mock.patch.object(pe, "report") as report:
             prefill = self.c.get(path + "?report_ip=45.238.171.3&report_direction=out&report_protocol=tcp")
