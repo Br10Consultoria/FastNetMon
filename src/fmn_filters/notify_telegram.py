@@ -469,8 +469,8 @@ peak_pps=VALUES(peak_pps),last_sent=VALUES(last_sent),closed_at=NULL""",
                 inc["last_seen"] = max(inc["last_seen"], ev["event_time"])
                 # Não notificar repetidamente a mesma ocupação NAT. Apenas
                 # uma abertura por regra+IP; reabre após encerrar o episódio.
-                due = (not is_nat_operational_incident(inc) and
-                       (inc["last_sent"] is None or
+                due = (inc["last_sent"] is None or
+                       (not is_nat_operational_incident(inc) and
                         now - inc["last_sent"] >= timedelta(minutes=settings.reminder_min)))
                 if due and budget > 0:
                     message = fmt.reminder(inc, now)
