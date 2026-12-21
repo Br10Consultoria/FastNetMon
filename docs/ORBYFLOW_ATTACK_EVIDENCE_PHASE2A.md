@@ -76,7 +76,13 @@ Após testes, para **inspeção somente leitura de uma entidade** (antes de
 integrar à `main`), ainda no worktree:
 
 ```bash
-PYTHONPATH=src /opt/orbymon/.venv/bin/python -m fmn_filters.attack_evidence \
+cd /tmp/orbyflow-attack-evidence
+systemd-run --quiet --wait --pipe --collect \
+  -p User=orbymon \
+  -p EnvironmentFile=/etc/orbymon/pipeline.env \
+  -p Nice=10 -p IOSchedulingClass=idle \
+  --setenv=PYTHONPATH=/tmp/orbyflow-attack-evidence/src \
+  /opt/orbymon/.venv/bin/python -m fmn_filters.attack_evidence \
   --ip 45.238.171.3 --scope dedicated --direction out --protocol tcp
 ```
 
@@ -84,7 +90,8 @@ Troque o IP/escopo/direção/protocolo por uma entidade sob auditoria.
 No servidor com exportação Huawei ingress/egress ainda não validada, é
 normal que a classificação fique como `insufficient_data` mesmo com
 tráfego e baseline: isso evita chamar uma possível dupla contagem de ataque. O
-comando consulta o banco em até 15 s de timeout por duas SELECTs; não
+comando executado via systemd carrega as credenciais já usadas pelo pipeline
+sem exportá-las no terminal. As SELECTs têm timeouts de 10 s e 5 s; não
 cria alertas, não grava estado e não lê credenciais Telegram. O arquivo
 bidir.json fornece a fonte e o fator já aplicado pelo rollup.
 
