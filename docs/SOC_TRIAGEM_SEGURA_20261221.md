@@ -12,6 +12,7 @@ A triagem distingue:
 - C2/proxy: contato com IOC, sem conclusao de ataque, infeccao ou proxy nao autorizado.
 - F4 TCP entrada: quando picos com pacotes estimados grandes, poucas origens e
   baixa proporcao SYN observada sao compativeis com transferencia de dados,
+  com **pico de SYN preservado ao agrupar** multiplos eventos da mesma ocorrencia;
   sinaliza revisao humana; **nao suprime alarmes e nao declara inocencia**.
 - F4/filtros demais: exige conferencia de baseline, persistencia, direcao e cobertura.
 
