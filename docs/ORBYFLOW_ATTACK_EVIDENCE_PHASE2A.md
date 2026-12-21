@@ -10,6 +10,12 @@ Fonte: `orby_flow_minute` de Huawei/NetStream já gravada pelo rollup F4.
 O comando consulta uma única combinação explícita de IP protegido, escopo,
 sentido e protocolo; não soma duas faces da coleta ou dois escopos CGNAT.
 Contadores `packets` e `bytes` já usam `counter_multiplier` do servidor.
+Para permitir candidatura exploratória, exige também que a instalação tenha
+`strict_edge_direction=true` **e** `observation_ifindexes` definidos
+para aquele sentido. Sem essa evidência, a correlação informa
+`insufficient_data` porque pode haver duplicação das faces do Huawei.
+**Não habilite strict_edge_direction às cegas**: valide antes os campos
+exportados e as interfaces no BNG; esta etapa apenas lê a configuração.
 
 Agrupamento por 5 minutos:
 - PPS estimado = soma de pacotes estimados / **300 s**.
@@ -74,7 +80,10 @@ PYTHONPATH=src /opt/orbymon/.venv/bin/python -m fmn_filters.attack_evidence \
   --ip 45.238.171.3 --scope dedicated --direction out --protocol tcp
 ```
 
-Troque o IP/escopo/direção/protocolo por uma entidade sob auditoria. O
+Troque o IP/escopo/direção/protocolo por uma entidade sob auditoria.
+No servidor com exportação Huawei ingress/egress ainda não validada, é
+normal que a classificação fique como `insufficient_data` mesmo com
+tráfego e baseline: isso evita chamar uma possível dupla contagem de ataque. O
 comando consulta o banco em até 15 s de timeout por duas SELECTs; não
 cria alertas, não grava estado e não lê credenciais Telegram. O arquivo
 bidir.json fornece a fonte e o fator já aplicado pelo rollup.
