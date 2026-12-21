@@ -15,6 +15,14 @@
     <label>URL do Grafana (links nos alertas) <input name="grafana_url" value="{{ t.get('ORBYMON_GRAFANA_URL', '') }}" placeholder="https://orbyflow.exemplo:3000"></label>
     <label>Nome do site nos alertas <input name="site" value="{{ t.get('ORBYMON_SITE_NAME', '') }}" maxlength="60"></label>
   </div>
+  <h2>Avisos operacionais de portas CGNAT</h2>
+  <p class="muted">Não são alertas de ataque. Quando habilitado, avisa se um IP privado ultrapassar
+  o limite de <b>portas ativas</b> da regra NAT configurada no OrbyFlow, mesmo quando a severidade
+  global mínima for alta. A medição do A10 é estimada a partir dos logs de alocação/liberação.
+  O limite da regra precisa ser alinhado manualmente à política real de cada equipamento;
+  isso não consulta automaticamente a cota do A10, MikroTik ou Hillstone.</p>
+  <label><input type="checkbox" name="nat_ports" value="1" {{'checked' if t.get('ORBYMON_NOTIFY_NAT_PORTS')=='1'}}>
+  Alertar excesso de portas ativas no A10 (independente da severidade mínima, sem lembretes repetidos).</label>
   <h2>Investigação passiva — avisos adicionais</h2>
   <p class="muted">Opt-in. Enviados aos mesmos chats do bot, somente se habilitados. Dados amostrados e suspeitas, nunca confirmação de abuso.</p>
   <label><input type="checkbox" name="c2_events" value="1" {{'checked' if t.get('ORBYMON_NOTIFY_C2_EVENTS')=='1'}}> Notificar coincidências C2 do detector de reputação (não são ataques confirmados). <b>Desativado por padrão:</b> as evidências continuam nos painéis, sem abertura/lembrete/encerramento no Telegram.</label>
