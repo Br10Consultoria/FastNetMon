@@ -45,9 +45,9 @@ class FormatTests(unittest.TestCase):
         out = self.fmt.opened(event(direction="out", scope="cgnat_private", local_ip="100.64.80.9",
                                     subscriber_ip="100.64.80.9", syn_ratio=0.95, out_name="Vlanif460",
                                     in_name="", pool=""))
-        self.assertIn("Ataque originado", out)
+        self.assertIn("Anomalia originada (F4)", out)
         self.assertIn("Saiu por: Vlanif460", out)
-        self.assertIn("95% SYN", out)
+        self.assertIn("95% dos pacotes estimados em fluxos TCP com flags somente S", out)
         self.assertIn("IPs de destino", out)
         nat = self.fmt.opened(event(detection="nat", rule_name="NAT taxa de alocacao de portas", direction="out",
                                     scope="cgnat_private", details=json.dumps({"allocs_per_min": 9000,
