@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}CGNAT do parceiro — portas públicas{% endblock %}
+{% block body %}
+<h1>CGNAT do parceiro — consultar portas públicas</h1>
+<p class="muted">Identifique <b>IP público + protocolo + porta pública + horário UTC</b> para encaminhar
+ao parceiro que opera a distribuição estática de portas no MikroTik. O OrbyFlow enxerga a interface
+<b>pós-NAT</b> pelo Huawei/NetStream, não a atribuição privada no equipamento do parceiro.</p>
+<p class="warn">Não atribua o evento a um assinante apenas pelo IP público /29.
+Na <b>saída</b>, a porta pública é a porta <b>de origem</b> do fluxo; na <b>entrada</b>,
+é a porta <b>de destino</b> — tráfego recebido pode não corresponder a uma tradução ativa.
+O parceiro deve confirmar o bloco TCP/UDP, sua vigência e exceções do firewall/NAT.</p>
+
+<section class="card">
+<form method="post" autocomplete="off">
+  {% include "_csrf.html" %}
+  <div class="grid">
+    <label>IP público exato do parceiro
+      <input name="ip" value="{{form.ip}}" placeholder="45.238.171.3" required>
+    </label>
+    <label>Sentido
+      <select name="direction">
+        <option value="out" {{'selected' if form.direction=='out'}}>Saída — porta pública de origem</option>
+        <option value="in" {{'selected' if form.direction=='in'}}>Entrada — porta pública de destino</option>
+      </select>
+    </label>
+    <label>Protocolo
+      <select name="protocol">
+        <option value="tcp" {{'selected' if form.protocol=='tcp'}}>TCP</option>
+        <option value="udp" {{'selected' if form.protocol=='udp'}}>UDP</option>
+      </select>
+    </label>
+    <label>Consulta
+      <select name="mode">
+        <option value="ports" {{'selected' if form.mode=='ports'}}>Ranking das portas públicas</option>
+        <option value="flows" {{'selected' if form.mode=='flows'}}>Fluxos individuais (top 200)</option>
+      </select>
+    </label>
+    <label>Início UTC
+      <input name="start" type="datetime-local" value="{{form.start}}" required>
+    </label>
+    <label>Fim UTC
+      <input name="end" type="datetime-local" value="{{form.end}}" required>
+    </label>
+    <label>Porta pública (opcional)
+      <input name="public_port" inputmode="numeric" min="1" max="65535"
+             placeholder="Ex.: 22456" value="{{form.public_port}}">
+    </label>
+    <label>IP remoto (opcional)
+      <input name="remote_ip" placeholder="Ex.: 8.8.8.8" value="{{form.remote_ip}}">
+    </label>
+    <label>Porta remota (opcional)
+      <input name="remote_port" inputmode="numeric" min="1" max="65535"
+             value="{{form.remote_port}}">
+    </label>
+  </div>
+  <button name="action" value="query">Consultar</button>
+  <button name="action" value="csv" class="secondary">Exportar evidências CSV</button>
+</form>
+<p class="muted">Consulta manual, somente leitura, com intervalo máximo de 60 minutos UTC.
+Selecione um intervalo pequeno em torno do incidente, preferencialmente 5–15 minutos.
+Top 200 portas ou fluxos por volume; não é uma lista exaustiva. O horário de cada fluxo
+é apresentado em UTC, e os pacotes/bytes podem ser estimados conforme a amostragem da coleta.
+Nenhum bloqueio nem envio ao Telegram.</p>
+</section>
+
+{% if error %}<p class="flash">{{error}}</p>{% endif %}
+{% if result %}
+<section class="card">
+  <h2>Evidências para repassar ao parceiro</h2>
+  <p><b>IP:</b> <code>{{result.query.ip}}</code> ·
+     <b>Protocolo:</b> {{result.query.protocol|upper}} ·
+     <b>Sentido:</b> {{'Saída (porta de origem)' if result.query.direction=='out' else 'Entrada (porta de destino)'}} ·
+     <b>Início UTC:</b> {{result.query.start}} · <b>Fim UTC:</b> {{result.query.end}} ·
+     <b>Arquivos fechados:</b> {{result.files}}</p>
+  <p class="muted">Filtro usado: <code>{{result.expr}}</code></p>
+  <p class="warn">{{result.note}}</p>
+  {% if result.rows %}
+  <div class="scroll"><table>
+    <tr>{% for c in result.columns %}<th>{{c}}</th>{% endfor %}
+    {% if result.query.mode=='ports' %}<th>Investigação</th>{% endif %}</tr>
+    {% for r in result.rows %}
+      <tr>
+      {% for c in result.columns %}
+        <td>{{r.get(c, '')}}</td>
+      {% endfor %}
+      {% if result.query.mode=='ports' %}
+        <td><form method="post" class="inlineform">
+          {% include "_csrf.html" %}
+          <input type="hidden" name="ip" value="{{form.ip}}">
+          <input type="hidden" name="direction" value="{{form.direction}}">
+          <input type="hidden" name="protocol" value="{{form.protocol}}">
+          <input type="hidden" name="start" value="{{form.start}}">
+          <input type="hidden" name="end" value="{{form.end}}">
+          <input type="hidden" name="mode" value="flows">
+          <input type="hidden" name="public_port" value="{{r['Porta pública']}}">
+          <input type="hidden" name="remote_ip" value="{{form.remote_ip}}">
+          <input type="hidden" name="remote_port" value="{{form.remote_port}}">
+          <button class="link" name="action" value="query">Ver fluxos desta porta</button>
+        </form></td>
+      {% endif %}
+      </tr>
+    {% endfor %}
+  </table></div>
+  {% else %}<p>Nenhum fluxo capturado nesta consulta. Isso <b>não comprova</b> ausência
+  de conexão ou uso de portas; considere amostragem, horário e retenção.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}
