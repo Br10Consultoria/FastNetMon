@@ -196,6 +196,7 @@ def classify(s, direction):
              "protocolos": {k: round(_share(v, total), 3) for k, v in s["proto"].most_common(4)}}
     if s["tcp_pk"]:
         facts["flags_tcp"] = {k: round(_share(v, s["tcp_pk"]), 3) for k, v in s["flags"].most_common()}
+        facts["flags_tcp_semantics"] = "participação dos pacotes estimados em fluxos com flags agregadas, não SYN/ACK por pacote"
     return main, [(l, round(sh, 3)) for l, sh in vectors], facts
 
 
@@ -248,7 +249,8 @@ def analyze(ev, flow_dir, geo=None, run=nfdump):
     s = stats_of(rows, ev["direction"])
     main, vectors, facts = classify(s, ev["direction"])
     remotes, asns = top_sources(s, geo)
-    out = {"vector": main, "vectors": vectors, "facts": facts, "top_remotos": remotes, "top_asns": asns,
+    facts["classification_status"] = "unverified_vector_hypothesis"
+    out = {"vector": "Hipótese de vetor: " + main, "vectors": vectors, "facts": facts, "top_remotos": remotes, "top_asns": asns,
            "start": start, "end": end, "files": len(files)}
     # carpet bombing: o mesmo vetor (porta de origem) contra varios IPs do /24 na mesma janela
     if ev["direction"] == "in" and ip_address(ip).version == 4 and s["bytes"]:
