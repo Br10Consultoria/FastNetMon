@@ -23,6 +23,16 @@ Preparar relatório de IP público/porta na Análise Avançada</a>
   </div>
 </section>
 
+{% if d.triage %}
+<section class="card">
+  <h2>Triagem preliminar — sem confirmacao automatica</h2>
+  <p><strong>{{ d.triage.label }}</strong></p>
+  <p>{{ d.triage.reason }}</p>
+  {% for note in d.triage.notes %}<p class="muted">{{ note }}</p>{% endfor %}
+  <p class="muted">A severidade historica da regra e mantida. Esta triagem nao altera alertas, NAT ou mitigacao.</p>
+</section>
+{% endif %}
+
 {% if d.correlation %}
 <section class="card">
   <h2>Correlação de detecções — entrada / saída / C2</h2>
