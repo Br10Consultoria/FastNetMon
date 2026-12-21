@@ -2381,6 +2381,19 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             except Exception:
                 pass
             d = at.build_detail(cur, k, at.MariaFlows(cur, cfg["source"]), click, geo(), remote)
+            # Correlacao somente leitura: F4 + scans + BGP + indicadores C2.
+            # Dados incompletos nunca sao apresentados como ausência de ataques.
+            try:
+                from ..attack_correlation import correlate
+                d["correlation"] = correlate(cur, k, d.get("attack"))
+            except Exception:
+                app.logger.exception("Falha na correlacao de evidencias do incidente")
+                d["correlation"] = {
+                    "assessment": "Correlacao indisponivel (fontes incompletas)",
+                    "signals": [], "missing": ["correlacao"],
+                    "limitations": ["Nao concluir ausencia de ataque sem evidencias."],
+                    "verdict": "investigacao_humana",
+                }
             d["analyses"] = []
             try:                                     # analise automatica (attack_analysis), se instalada
                 col = "subscriber_ip" if k["entity_col"] == "subscriber_ip" else "local_ip"

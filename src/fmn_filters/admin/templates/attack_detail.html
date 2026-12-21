@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block title %}Ataque {{ k.entity }}{% endblock %}
+{% extends "base.html" %}{% block title %}Ocorrência {{ k.entity }}{% endblock %}
 {% block body %}
 {% set a = d.attack %}{% set fl = d.flows %}{% set inbound = k.direction == 'in' %}
 <p><a href="{{ back }}">← ataques deste IP</a></p>
@@ -7,7 +7,7 @@
 Preparar relatório de IP público/porta na Análise Avançada</a>
 <small class="muted">Selecionar horário UTC do incidente e conferir protocolo; não atribui assinante pelo IP.</small></p>
 {% endif %}
-<h1>Ataque {{ 'recebido' if inbound else 'originado' }} · <code>{{ k.entity }}</code></h1>
+<h1>Ocorrência {{ 'recebida' if inbound else 'originada' }} · <code>{{ k.entity }}</code></h1>
 <section class="card">
   <div class="grid">
     <div><b>IP da rede</b><br><code>{{ k.entity }}</code> — {{ scope_pt.get(k.scope, k.scope) }}{% if a and a.pool %} ({{ a.pool }}){% endif %}
@@ -22,6 +22,27 @@ Preparar relatório de IP público/porta na Análise Avançada</a>
       {% elif a %}{{ human(a.pps) }} pacotes/s · {{ mbps(a.mbps) }} Mbps<br>{{ a.remote_ips }} IPs remotos{% else %}—{% endif %}</div>
   </div>
 </section>
+
+{% if d.correlation %}
+<section class="card">
+  <h2>Correlação de detecções — entrada / saída / C2</h2>
+  <p><strong>{{ d.correlation.assessment }}</strong></p>
+  <p class="muted">A avaliação cruza evidências na janela UTC do incidente. Concordância entre filtros
+  do mesmo NetStream não equivale a sensores independentes e não produz um veredito automático.</p>
+  {% for s in d.correlation.signals %}
+  <p><b>{{ s.title }}</b> — {{ s.detail }}</p>
+  {% else %}
+  <p class="muted">Nenhum sinal adicional retornado pelas fontes consultadas. Isso não prova ausência de ataque.</p>
+  {% endfor %}
+  {% if d.correlation.missing %}
+  <p class="warn">Cobertura incompleta: {{ d.correlation.missing|join(', ') }}.
+  Não considerar estes itens como fontes sem incidentes.</p>
+  {% endif %}
+  {% for note in d.correlation.limitations %}<p class="muted">{{ note }}</p>{% endfor %}
+  <p><a href="{{url_for('ip_evidence_page',ip=k.entity,hours=24)}}">Todas as evidências do IP e saúde das fontes</a>
+  · <a href="{{url_for('analysis')}}">Análise avançada e filtros combinados</a></p>
+</section>
+{% endif %}
 
 {% if d.analyses %}{% set an = d.analyses[0] %}
 <section class="card">

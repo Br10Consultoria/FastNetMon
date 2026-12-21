@@ -79,6 +79,15 @@ def organize(directory,output,ch,vendor,admin_url="",mikrotik_active=True):
                 for panel in d.get("panels",[]):
                     panel["title"]=panel.get("title","").replace("A10 CGNAT - ","CGNAT - ").replace("A10 - ","CGNAT - ")
                 d["description"]="Observação de pools e redes por NetFlow; não é associação de portas NAT a assinantes."
+            if name=="orbyflow-f4-ataques.json":
+                # O F4 grava sinais dos detectores, nao vereditos humanos.
+                rename={
+                    "Ataque RECEBIDOS no período":"Detecções recebidas no período",
+                    "Ataque ORIGINADOS no período":"Detecções originadas no período",
+                    "Eventos de ataque detectados":"Sinais de segurança registrados",
+                }
+                for panel in d.get("panels",[]):
+                    panel["title"]=rename.get(panel.get("title"),panel.get("title"))
             if name=="orbyflow-mikrotik-ip-analytics.json":
                 d["tags"]=[x for x in d.get("tags",[]) if x!="huawei"]+["mikrotik"]
                 d["tags"]=list(dict.fromkeys(d["tags"]))
@@ -97,6 +106,20 @@ def organize(directory,output,ch,vendor,admin_url="",mikrotik_active=True):
         if "orbyflow-cgnat-netmap.json" in available:
             d["links"].append({"type":"link","title":"NETMAP — investigação CGNAT",
                 "url":"/d/orbyflow-cgnat-netmap","keepTime":True,"includeVars":False})
+    # A Central lista as telas operacionais sem repetir os mesmos eventos.
+    # Dashboards complementares permanecem provisionados e acessiveis por
+    # links do dashboard principal (sem deletar JSONs, consultas ou historico).
+    if "orbyflow-f4-ataques.json" in available:
+        main=available["orbyflow-f4-ataques.json"]
+        for name,label in (
+            ("orbyflow-analise-ataques.json","Vetores e analise aprofundada"),
+            ("orbyflow-ataques-originados.json","Somente ataques originados"),
+            ("orbyflow-overview.json","Visao geral de trafego e defesa")):
+            if name in available:
+                url="/d/"+available[name]["uid"]
+                if not any(link.get("url")==url for link in main.get("links",[])):
+                    main["links"].append({"type":"link","title":label,"url":url,
+                                          "keepTime":True,"includeVars":False})
     available["orbyflow-huawei-consolidado.json"]=consolidate(ch)
     available["orbyflow-huawei-consolidado.json"]["links"]=[{"type":"link","title":"Central OrbyFlow","url":"/d/orbyflow-central","keepTime":True}]
     for name,d in available.items(): write(output/name,d)
@@ -106,6 +129,12 @@ def organize(directory,output,ch,vendor,admin_url="",mikrotik_active=True):
         if group.startswith("Detalhes"): continue
         lines=[]
         for name in files:
+            # Oculta somente o atalho da Central, nao o dashboard
+            # provisionado nem seus dados/consultas originais.
+            if group=="Segurança e investigação" and name in (
+                "orbyflow-overview.json","orbyflow-analise-ataques.json",
+                "orbyflow-ataques-originados.json"):
+                continue
             if name not in available or (name in A10 and vendor != "a10") or (name=="orbyflow-mikrotik-ip-analytics.json" and not mikrotik_active): continue
             d=available[name]
             lines.append("- ["+d["title"]+"](/d/"+d["uid"]+")")

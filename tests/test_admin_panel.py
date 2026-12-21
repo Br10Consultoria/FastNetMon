@@ -1513,7 +1513,7 @@ class PanelTests(unittest.TestCase):
             r = self.c.get("/ataques?sentido=out&porta=23&tz=UTC&export=csv")
         self.assertEqual(r.status_code, 200)
         self.assertIn(b"Exportar CSV", page.data)
-        for grupo in (b"Monitoramento", b"Detec", b"Investiga", b"Sistema"):
+        for grupo in (b"Opera", b"Detec", b"Investiga", b"Rede e intelig", b"Administra"):
             self.assertIn(grupo, page.data)                            # menus agrupados no cabecalho
         self.assertIn("text/csv", r.headers["Content-Type"])
         self.assertIn("attachment", r.headers["Content-Disposition"])
@@ -1527,7 +1527,7 @@ class PanelTests(unittest.TestCase):
         self.login()
         r = self.c.get("/ataques")
         self.assertEqual(r.status_code, 200)
-        self.assertIn("Nenhum ataque".encode(), r.data)
+        self.assertIn("Nenhuma ocorrência com esses filtros no período.".encode(), r.data)
         t0 = datetime(2026, 11, 1, 10, 0)
         events = [{"event_time": t0, "rule_name": "OUT varredura", "severity": "critical", "detection": "flow",
                    "direction": "out", "scope": "cgnat_private", "pool": "NAT-POOL-08", "local_ip": "45.238.170.10",

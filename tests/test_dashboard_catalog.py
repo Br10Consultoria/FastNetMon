@@ -11,6 +11,24 @@ class Tests(unittest.TestCase):
             self.assertEqual(len({p["id"] for p in panels}),len(panels))
             self.assertGreater(len(panels),20)
             self.assertTrue(all(p["collapsed"] for p in d["panels"]))
+    def test_security_catalog_removes_repeated_entry_points_but_keeps_details(self):
+        import tempfile
+        import json
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)
+            o.organize(o.ROOT/"grafana"/"dashboards",out,False,"a10")
+            central=json.loads((out/"orbyflow-central.json").read_text())
+            content=" ".join(p["options"]["content"] for p in central["panels"])
+            self.assertIn("/d/orbyflow-f4-ataques",content)
+            self.assertNotIn("/d/orbyflow-analise-ataques",content)
+            self.assertNotIn("/d/orbyflow-ataques-originados",content)
+            main=json.loads((out/"orbyflow-f4-ataques.json").read_text())
+            urls={link["url"] for link in main["links"]}
+            self.assertIn("/d/orbyflow-analise-ataques",urls)
+            self.assertIn("/d/orbyflow-ataques-originados",urls)
+            self.assertTrue((out/"orbyflow-cgnat.json").exists())
+
     def test_vendor(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)
