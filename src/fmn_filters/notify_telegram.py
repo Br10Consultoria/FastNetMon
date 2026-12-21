@@ -473,7 +473,11 @@ peak_pps=VALUES(peak_pps),last_sent=VALUES(last_sent),closed_at=NULL""",
                        (not is_nat_operational_incident(inc) and
                         now - inc["last_sent"] >= timedelta(minutes=settings.reminder_min)))
                 if due and budget > 0:
-                    message = fmt.reminder(inc, now)
+                    # Se o primeiro envio ficou sem orçamento, a primeira
+                    # mensagem tardia ainda deve conter contadores NAT
+                    # reais, jamais um "ataque em andamento" com PPS falso.
+                    message = (fmt.opened(ev) if is_nat_operational_incident(inc)
+                               else fmt.reminder(inc, now))
                 else:
                     stats["agrupadas"] += 1
                 cur.execute("""UPDATE orby_notify_incidents SET events=%s,peak_bps=%s,peak_pps=%s,last_seen=%s,
