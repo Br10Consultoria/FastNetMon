@@ -33,12 +33,20 @@ class Tests(unittest.TestCase):
     def test_outbound_f4_and_scan_correlate_without_confirming_attack(self):
         c = Cursor({"orby_scan_findings": [
             (self.key["end"], "horizontal", "22", 29, 1, 90)]})
-        r = correlate(c, self.key, self.attack)
+        private = {**self.key, "entity": "100.80.6.13", "entity_col": "subscriber_ip"}
+        r = correlate(c, private, self.attack)
         self.assertTrue(r["corroborated"])
         self.assertEqual(r["verdict"], "investigacao_humana")
         self.assertIn("priorizar revisão", r["assessment"])
         self.assertTrue(any("src_ip=%s" in sql and "direction=%s" in sql
                             for sql, args in c.calls))
+
+    def test_shared_public_ip_scan_cannot_be_ascribed_to_one_subscriber(self):
+        c = Cursor({"orby_scan_findings": [
+            (self.key["end"], "horizontal", "23", 31, 1, 100)]})
+        r = correlate(c, self.key, self.attack)
+        self.assertFalse(r["corroborated"])
+        self.assertIn("sem atribuição de assinante", r["assessment"])
 
     def test_inbound_is_target_never_scanner_origin(self):
         k = {**self.key, "direction": "in"}
