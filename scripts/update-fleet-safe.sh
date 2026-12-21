@@ -134,8 +134,28 @@ fi
 echo "Backup: $ARCHIVE"
 
 echo "=== ATUALIZAR MAIN SEM REBASE OU RESET ==="
+# IMPORTANTE: nao executar checkout Git sob umask 077. Novos .py/.html
+# ficariam com 0600 e o Gunicorn (usuario orbymon-admin) nao conseguiria
+# importar fmn_filters.admin.app. Manter arquivos de backup restritos.
+umask 022
 git merge --ff-only "$TARGET"
+umask 077
 [[ "$(git rev-parse HEAD)" == "$TARGET" ]] || { echo "SHA incorreto" >&2; exit 1; }
+
+echo "=== VALIDAR LEITURA DO CODIGO PELOS SERVICOS ==="
+# Apenas arquivos do codigo e templates. NUNCA abrir /etc/orbymon,
+# .venv, senhas, bancos, logs ou arquivos privados do servidor.
+find "$BASE/src" -type d -exec chmod a+rx {} +
+find "$BASE/src" -type f \( -name '*.py' -o -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.svg' -o -name '*.png' \) -exec chmod a+r {} +
+if command -v runuser >/dev/null && systemctl cat orbymon-admin.service >/dev/null 2>&1; then
+  ADMIN_USER=$(systemctl show orbymon-admin.service -p User --value)
+  if [[ -n "$ADMIN_USER" ]]; then
+    runuser -u "$ADMIN_USER" -- test -r "$BASE/src/fmn_filters/admin/app.py" || {
+      echo "ERRO: $ADMIN_USER nao consegue ler o codigo Admin. Nao reiniciar painel." >&2
+      exit 1
+    }
+  fi
+fi
 
 echo "=== MIGRACOES IDPOTENTES ==="
 for sql in saved_filters.sql scan_watch.sql udp_watch.sql investigation_cases.sql security_operations.sql; do

@@ -38,6 +38,24 @@ class FleetUpdateTests(unittest.TestCase):
                           "setup-mitigation.sh"):
             self.assertNotIn(forbidden,text)
 
+    def test_git_checkout_does_not_lock_out_admin_user(self):
+        text = UPD.read_text()
+        merge = text.index('git merge --ff-only "$TARGET"')
+        self.assertLess(text.rfind("umask 022", 0, merge), merge)
+        self.assertLess(merge, text.index("umask 077", merge))
+        self.assertIn('find "$BASE/src" -type d -exec chmod a+rx {} +', text)
+        self.assertIn("find \"$BASE/src\" -type f", text)
+        self.assertIn("-exec chmod a+r {} +", text)
+        self.assertIn('runuser -u "$ADMIN_USER" -- test -r', text)
+        self.assertIn("Nao reiniciar painel", text)
+        self.assertLess(text.index("VALIDAR LEITURA DO CODIGO"), text.index("systemctl restart orbymon-admin.service"))
+        # Permissões de produção/segredos não podem ser abertas pelo reparo.
+        code_block = text.split("=== VALIDAR LEITURA DO CODIGO PELOS SERVICOS ===")[1].split(
+            "=== MIGRACOES IDPOTENTES ===")[0]
+        self.assertNotIn("chmod -R", code_block)
+        self.assertNotIn('find "/etc/orbymon"', code_block)
+        self.assertNotIn('find "$BASE/.venv"', code_block)
+
     def test_audit_has_no_remote_mutations(self):
         text=AUDIT.read_text()
         self.assertIn("git rev-list --left-right --count",text)
