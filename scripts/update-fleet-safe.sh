@@ -146,10 +146,7 @@ echo "=== VALIDAR LEITURA DO CODIGO PELOS SERVICOS ==="
 # Apenas arquivos do codigo e templates. NUNCA abrir /etc/orbymon,
 # .venv, senhas, bancos, logs ou arquivos privados do servidor.
 find "$BASE/src" -type d -exec chmod a+rx {} +
-find "$BASE/src" -type f \\
-  \\( -name '*.py' -o -name '*.html' -o -name '*.css' \\
-     -o -name '*.js' -o -name '*.svg' -o -name '*.png' \\) \\
-  -exec chmod a+r {} +
+find "$BASE/src" -type f \( -name '*.py' -o -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.svg' -o -name '*.png' \) -exec chmod a+r {} +
 if command -v runuser >/dev/null && systemctl cat orbymon-admin.service >/dev/null 2>&1; then
   ADMIN_USER=$(systemctl show orbymon-admin.service -p User --value)
   if [[ -n "$ADMIN_USER" ]]; then
