@@ -54,8 +54,8 @@ def view_to_form(view):
             stamp = view.get(dbkey)
             if not stamp:
                 raise ValueError("visualização personalizada sem período UTC")
-            form[key] = stamp.strftime("%Y-%m-%d %H:%M:%S")
-        form["tz"] = "UTC"
+            zone = timezone.utc if form["tz"] == "UTC" else ZoneInfo(form["tz"])
+            form[key] = stamp.replace(tzinfo=timezone.utc).astimezone(zone).strftime("%Y-%m-%d %H:%M:%S")
     return form
 
 
