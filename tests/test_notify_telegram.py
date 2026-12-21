@@ -5,7 +5,8 @@ import unittest
 import urllib.error
 
 from fmn_filters.notify_telegram import (Formatter, Settings, Telegram, fmt_duration, fmt_pps, fmt_rate, fmt_estimated_bytes,
-                                         incident_key)
+                                         incident_key, nat_port_limit_exceeded,
+                                         is_nat_operational_incident)
 
 ENV = {"TELEGRAM_BOT_TOKEN": "123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij", "TELEGRAM_CHAT_IDS": "-1001, 42",
        "ORBYMON_GRAFANA_URL": "https://187.87.201.198:3000/", "ORBYMON_SITE_NAME": "POP <Teste>"}
@@ -52,8 +53,42 @@ class FormatTests(unittest.TestCase):
         nat = self.fmt.opened(event(detection="nat", rule_name="NAT taxa de alocacao de portas", direction="out",
                                     scope="cgnat_private", details=json.dumps({"allocs_per_min": 9000,
                                                                                "active_ports": 3000})))
-        self.assertIn("excesso de conexões", nat)
+        self.assertIn("Uso elevado de portas CGNAT", nat)
         self.assertIn("9000/min", nat)
+        self.assertIn("Não comprova ataque", nat)
+
+    def test_a10_quota_override_only_for_verified_port_metric(self):
+        payload = {"allocs_per_min": 9000, "active_ports": 4100,
+                   "evidence_type": "a10_nat_operational",
+                   "thresholds": {"min_active_ports": 4000},
+                   "minute_samples": [{"active_ports": 4100}]}
+        nat = event(detection="nat", rule_name="NAT portas ativas por assinante",
+                    severity="warning", direction="out", scope="cgnat_private",
+                    local_ip="100.64.64.132", subscriber_ip="100.64.64.132",
+                    details=json.dumps(payload))
+        self.assertTrue(nat_port_limit_exceeded(nat))
+        self.assertTrue(Settings.from_env(dict(ENV, ORBYMON_NOTIFY_NAT_PORTS="1")).notify_nat_ports)
+        self.assertFalse(Settings.from_env(ENV).notify_nat_ports)
+        message = self.fmt.opened(nat)
+        self.assertIn("4100", message)
+        self.assertIn("Limite da regra OrbyFlow: 4000 portas", message)
+        self.assertIn("Não comprova ataque, malware", message)
+        self.assertNotIn("Ataque originado", message)
+        self.assertFalse(nat_port_limit_exceeded(event(**dict(nat, details=json.dumps({
+            **payload, "active_ports": 3999})))))
+        for bad in (
+            {"active_ports": 6000, "thresholds": {"min_active_ports": 4000}},
+            {"evidence_type": "a10_nat_operational", "active_ports": 6000},
+            {"evidence_type": "a10_nat_operational",
+             "active_ports": 6000, "thresholds": {"min_allocs_per_min": 100}},
+            {"evidence_type": "a10_nat_operational",
+             "active_ports": -1, "thresholds": {"min_active_ports": 4000}},
+        ):
+            with self.subTest(details=bad):
+                self.assertFalse(nat_port_limit_exceeded(event(**dict(nat,details=json.dumps(bad)))))
+        inc = dict(rule_name="NAT portas ativas por assinante",
+                   scope="cgnat_private", protocol="nat")
+        self.assertTrue(is_nat_operational_incident(inc))
 
     def test_c2_open_reports_evidence_not_zero_rate(self):
         c2 = event(detection="c2", direction="out", rule_name="C2/botnet: linkfog",
