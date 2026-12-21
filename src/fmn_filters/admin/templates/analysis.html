@@ -62,8 +62,7 @@ selecione um modelo salvo e informe somente IP e período.</p>
     <div class="card">
       <h3>Filtros orientados por grupos, país e serviço</h3>
       <p class="muted">ASN/CDN usa os grupos cadastrados em Monitoramento → Grupos de ASN. Serviço filtra
-      por protocolo e portas conhecidas (não identifica o aplicativo real). País no filtro nfdump
-      exige GeoDB própria; as bases MaxMind já existentes continuam usadas no enriquecimento ASN/país.
+      por protocolo e portas conhecidas (não identifica o aplicativo real). País no filtro nfdump exige GeoDB convertida com geolookup; o ranking por país pode usar a base MaxMind City já instalada, exibindo claramente quando for parcial (top 500 IPs).
       Estes critérios também entram no E / OU / NÃO acima.</p>
       <div class="grid">
         <label>Grupo ASN / CDN
@@ -136,7 +135,7 @@ selecione um modelo salvo e informe somente IP e período.</p>
     <button name="action" value="salvar_visao" class="secondary">Salvar visualização (filtro, ranking e período)</button>
   </div>
   <p class="muted">Lê os arquivos de fluxo guardados (até 15 dias). Máximo de 24 h por consulta (6 h em “fluxos individuais”).
-  Valores com a amostragem já expandida pelo nfdump. Rankings de país usam GeoDB do nfdump quando configurada.</p>
+  Valores com a amostragem já expandida pelo nfdump. Ranking por país: GeoDB nativa, quando configurada, ou MaxMind City sobre até 500 IPs (parcial e identificado).</p>
 </form>
 
 {% if error %}<p class="flash">{{ error }}</p>{% endif %}
