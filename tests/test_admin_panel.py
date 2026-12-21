@@ -641,6 +641,48 @@ class PanelTests(unittest.TestCase):
                 self.assertEqual(r.status_code,200)
                 self.assertIn(b"CGNAT",r.data)
 
+    def test_partner_nat_public_port_investigation_is_restricted_and_exportable(self):
+        path="/parceiro-cgnat-portas"
+        self.assertEqual(self.c.get(path).status_code,302)
+        user=self.login()
+        self.assertEqual(self.c.get(path).status_code,403)
+        self.env["ORBYMON_NAT_ALLOWED_UIDS"]=str(user["id"])
+        from fmn_filters import partner_cgnat_evidence as pe
+        with mock.patch.object(pe,"report") as report:
+            prefill=self.c.get(path+"?ip=45.238.171.3&direction=out&protocol=tcp")
+            self.assertEqual(prefill.status_code,200)
+            self.assertIn(b"45.238.171.3",prefill.data)
+            report.assert_not_called()
+            invalid=self.post(path,ip="45.238.171.3;rm",
+                              protocol="tcp",direction="out",mode="ports",
+                              start="2026-12-21T12:00",end="2026-12-21T12:10")
+            self.assertEqual(invalid.status_code,200)
+            self.assertIn("informe um endereço IPv4 público válido".encode(),invalid.data)
+            report.assert_not_called()
+
+            end=datetime.now(timezone.utc).replace(second=0,microsecond=0)-timedelta(minutes=3)
+            start=end-timedelta(minutes=10)
+            data=dict(ip="45.238.171.3",protocol="tcp",direction="out",
+                      mode="ports",start=start.strftime("%Y-%m-%dT%H:%M"),
+                      end=end.strftime("%Y-%m-%dT%H:%M"),
+                      public_port="",remote_ip="",remote_port="")
+            opts=pe.parse(data,now=end+timedelta(minutes=3))
+            report.return_value=dict(query=opts,files=3,expr=pe.expression(opts),
+                                    columns=("Porta pública","Protocolo"),rows=[
+                                        {"Porta pública":22345,"Protocolo":"TCP"}],
+                                    note="Somente evidência pública pós-NAT; parceiro confirma.")
+            page=self.post(path,action="query",**data)
+            self.assertEqual(page.status_code,200,page.data[:300])
+            self.assertIn(b"22345",page.data)
+            self.assertIn("IP privado".encode(),page.data)
+            self.assertEqual(report.call_count,1)
+            download=self.post(path,action="csv",**data)
+            self.assertEqual(download.status_code,200,download.data[:300])
+            self.assertIn(b"text/csv",download.content_type.encode())
+            self.assertIn(b"22345",download.data)
+            self.assertIn(b"attachment",download.headers["Content-Disposition"].encode())
+            self.assertTrue(all("45.238.171.3" not in a[2] for a in self.db.audits))
+
     def test_port_destination_investigation_requires_nat_permission_and_valid_ip(self):
         path = "/cgnat-portas-investigar"
         self.assertEqual(self.c.get(path).status_code, 302)
