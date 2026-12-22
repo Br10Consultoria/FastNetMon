@@ -1522,6 +1522,50 @@ class PanelTests(unittest.TestCase):
         self.assertIn("originado", body[1])
         self.assertIn("01/11/2026", body[1])
 
+    def test_soc_auditoria_calibracao_opt_in_somente_leitura_na_tela_atual(self):
+        from fmn_filters import soc_calibration as cal
+        self.login()
+        report = dict(
+            start_utc=datetime(2026, 12, 21, 18),
+            end_utc=datetime(2026, 12, 22, 18),
+            hours_expected=24, windows_complete=23,
+            window_states={"complete":23, "missing":1},
+            preselected_findings=6, preselected_inbound=4,
+            preselected_outbound=2, metadata_incomplete=0,
+            strong_observations=3, strong_unique_signatures=1,
+            strong_repeated_windows=2,
+            scenarios=[
+                dict(name="Atual 24+ origens, 12+ fatias, 4+/6h",
+                     observations=3, unique_signatures=1),
+                dict(name="Rigoroso 48+ origens, 24+ fatias, 6/6h",
+                     observations=2, unique_signatures=1),
+            ],
+            top_signatures=[
+                dict(ip="187.87.201.139", direction="in", protocol="tcp",
+                     port=3389, network="Rede propria", windows=3,
+                     max_peers=52, last_qualified_hours=6,
+                     last_bucket_utc=datetime(2026,12,22,18))
+            ],
+            warnings=["Cobertura incompleta; falso positivo nao estimado"],
+            read_only=True, telegram_sent=0,
+        )
+        with mock.patch.object(cal, "audit", return_value=report) as fn:
+            regular = self.c.get("/ataques")
+            self.assertEqual(regular.status_code, 200)
+            self.assertEqual(fn.call_count, 0)
+            self.assertIn("Auditar calibração (24h)".encode(), regular.data)
+            page = self.c.get("/ataques?tz=UTC&soc_calibration=1")
+            self.assertEqual(page.status_code, 200)
+            self.assertEqual(fn.call_count, 1)
+            self.assertIn("Auditoria dos detectores".encode(), page.data)
+            self.assertIn(b"187.87.201.139", page.data)
+            self.assertIn(b"3389", page.data)
+            self.assertIn(b"23/24", page.data)
+            self.assertIn(b"3 observ", page.data)
+            self.assertIn("falso positivo nao estimado".encode(), page.data)
+            self.assertIn(b"Rigoroso 48+", page.data)
+        self.assertEqual(self.sent, [])
+
     def test_soc_preview_opt_in_na_pagina_existente_sem_disparar_telegram(self):
         from fmn_filters import soc_notification_preview as soc
         self.login()

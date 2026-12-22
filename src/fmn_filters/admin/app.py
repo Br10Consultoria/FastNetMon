@@ -2420,6 +2420,19 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             except Exception:
                 app.logger.exception("Falha ao simular a revisao SOC em modo leitura")
                 soc_error = "Simulacao SOC indisponivel: verificar cobertura 6h ou consultas MariaDB."
+        # Auditoria de qualidade opt-in; nenhuma regra/limiar e modificado.
+        soc_calibration_requested = a.get("soc_calibration") == "1"
+        soc_calibration, soc_calibration_error = None, None
+        if soc_calibration_requested and not error:
+            try:
+                from ..soc_calibration import audit as audit_soc
+                soc_calibration = store.with_connection(lambda db: audit_soc(db.cursor()))
+            except Exception:
+                app.logger.exception("Falha na auditoria SOC de calibracao")
+                soc_calibration_error = (
+                    "Auditoria indisponivel; conferir cobertura, limites e MariaDB. "
+                    "Dados ausentes nao comprovam ausencia de sinais."
+                )
         soc_cases_requested = soc_requested or a.get("soc_cases") == "1"
         soc_cases, soc_decisions, soc_cases_error = [], [], None
         if soc_cases_requested and not error:
@@ -2438,7 +2451,10 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                                soc_requested=soc_requested, soc_end=soc_end, soc_items=soc_items,
                                soc_error=soc_error, soc_cases_requested=soc_cases_requested,
                                soc_cases=soc_cases, soc_decisions=soc_decisions,
-                               soc_cases_error=soc_cases_error)
+                               soc_cases_error=soc_cases_error,
+                               soc_calibration_requested=soc_calibration_requested,
+                               soc_calibration=soc_calibration,
+                               soc_calibration_error=soc_calibration_error)
 
     @app.route("/ataques/detalhe")
     def attack_detail():

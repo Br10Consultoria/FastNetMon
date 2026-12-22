@@ -112,7 +112,8 @@ def classify(item, now, f4_times=(), earlier=(), f4_complete=True, prior_complet
     if not has_f4:
         result["status"] = "REVISAO_MANUAL_PRIORITARIA"
         result["reason"] = ("Persistencia distribuida forte 6h, mas sem evento F4 exato. "
-                            "Revisar firewall e logs do destino; nao enviar Telegram.")
+                            "Amostra para auditar cobertura, classificacao e repeticao "
+                            "dos detectores; nao enviar Telegram.")
         return result
     result["status"] = "NOVO_NA_SIMULACAO"
     result["reason"] = ("Persistencia distribuida forte 6h e ocorrencia F4 exata. "

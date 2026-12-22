@@ -41,7 +41,8 @@ origem, destino, portas, IP privado do assinante e os IPs remotos.</p>
   independente dos filtros de ocorrências acima. Não cria ocorrências,
   não envia avisos e não identifica assinantes de IPs CGNAT públicos.</p>
   <p><a href="{{ url_for('attacks_page', soc_preview='1', tz=form.tz) }}">Consultar última janela 6h (somente leitura)</a>
-  · <a href="{{ url_for('attacks_page', soc_cases='1', tz=form.tz) }}">Casos SOC registrados</a></p>
+  · <a href="{{ url_for('attacks_page', soc_cases='1', tz=form.tz) }}">Casos SOC registrados</a>
+  · <a href="{{ url_for('attacks_page', soc_calibration='1', tz=form.tz) }}">Auditar calibração (24h)</a></p>
   {% if soc_requested %}
     {% if soc_error %}
       <p class="warn">{{ soc_error }} Ausência de resultado não prova normalidade.</p>
@@ -85,6 +86,50 @@ origem, destino, portas, IP privado do assinante e os IPs remotos.</p>
         <small class="muted">Grava somente casos SOC no MariaDB; repetir a mesma janela não duplica registros.
         Não envia Telegram. Fechamentos manuais são preservados.</small>
       </form>
+    {% endif %}
+  {% endif %}
+  {% if soc_calibration_requested %}
+    <h3>Auditoria dos detectores — 24h, somente leitura</h3>
+    <p class="muted">Avalia janelas rolantes de 6h já processadas e cenários de
+      limiares mais restritivos, sem tocar em nenhuma regra. Repetições entre
+      janelas não são incidentes independentes, e nenhuma métrica abaixo
+      comprova ataque, precisão ou taxa de falsos positivos.</p>
+    {% if soc_calibration_error %}
+      <p class="warn">{{ soc_calibration_error }}</p>
+    {% elif soc_calibration %}
+      <p><strong>Período UTC:</strong> {{ soc_calibration.start_utc }} a
+        {{ soc_calibration.end_utc }}
+        · <strong>Cobertura:</strong> {{ soc_calibration.windows_complete }}/{{ soc_calibration.hours_expected }} janelas completas
+        · Estados: {{ soc_calibration.window_states }}</p>
+      <p><strong>Achados pré-selecionados:</strong> {{ soc_calibration.preselected_findings }}
+        (entrada {{ soc_calibration.preselected_inbound }}, saída {{ soc_calibration.preselected_outbound }})
+        · <strong>Metadados incompletos:</strong> {{ soc_calibration.metadata_incomplete }}</p>
+      <p><strong>Sinais fortes:</strong> {{ soc_calibration.strong_observations }} observações,
+        {{ soc_calibration.strong_unique_signatures }} assinaturas únicas,
+        {{ soc_calibration.strong_repeated_windows }} repetições entre janelas.</p>
+      <div class="scroll"><table>
+        <tr><th>Cenário de limiar (sem alterar regras)</th><th>Observações</th><th>Assinaturas únicas</th></tr>
+        {% for s in soc_calibration.scenarios %}
+        <tr><td>{{ s.name }}</td><td>{{ s.observations }}</td><td>{{ s.unique_signatures }}</td></tr>
+        {% endfor %}
+      </table></div>
+      {% if soc_calibration.top_signatures %}
+      <details>
+        <summary>Amostras de maior persistência (até 20 assinaturas)</summary>
+        <div class="scroll"><table>
+          <tr><th>IP observado / serviço</th><th>Janelas 6h</th><th>Origens máximas</th><th>Última qualificação</th></tr>
+          {% for x in soc_calibration.top_signatures %}
+          <tr><td><code>{{ x.ip }}</code> · {{ x.direction|upper }} {{ x.protocol|upper }}/{{ x.port }}
+            <br><small class="muted">{{ x.network }}</small></td>
+            <td>{{ x.windows }}</td><td>{{ x.max_peers }}</td><td>{{ x.last_qualified_hours }}/6 horas
+            <br><small class="muted">{{ x.last_bucket_utc }} UTC</small></td></tr>
+          {% endfor %}
+        </table></div>
+      </details>
+      {% endif %}
+      {% for warning in soc_calibration.warnings %}
+      <p class="muted">Limitação: {{ warning }}</p>
+      {% endfor %}
     {% endif %}
   {% endif %}
   {% if soc_cases_requested %}
