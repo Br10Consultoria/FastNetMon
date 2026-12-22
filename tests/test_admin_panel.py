@@ -1544,6 +1544,7 @@ class PanelTests(unittest.TestCase):
             self.assertIn("Revisão manual prioritária".encode(), page.data)
             self.assertIn("Análise Avançada".encode(), page.data)
             self.assertIn(b"0 avisos enviados", page.data)
+            self.assertIn(b'name="bucket_end"', page.data)
             csv = self.c.get("/ataques?tz=UTC&soc_preview=1&export=csv")
             self.assertEqual(csv.status_code, 200)
             self.assertEqual(run.call_count, 1)  # exportacao nao consulta SOC
@@ -1566,7 +1567,8 @@ class PanelTests(unittest.TestCase):
             self.assertEqual(self.c.post("/ataques",
                 data={"soc_action": "sync", "tz": "UTC"}).status_code, 400)
             self.assertEqual(save.call_count, 0)
-            r = self.post("/ataques", soc_action="sync", tz="UTC")
+            r = self.post("/ataques", soc_action="sync", tz="UTC",
+                          bucket_end="2026-12-22T18:00:00")
             self.assertEqual(r.status_code, 302)
             self.assertIn("soc_cases=1", r.headers["Location"])
             self.assertEqual(dry.call_count, 1)
