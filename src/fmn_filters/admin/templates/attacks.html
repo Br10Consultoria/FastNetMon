@@ -75,6 +75,7 @@ origem, destino, portas, IP privado do assinante e os IPs remotos.</p>
         {% include "_csrf.html" %}
         <input type="hidden" name="tz" value="{{ form.tz }}">
         <input type="hidden" name="soc_action" value="sync">
+        <input type="hidden" name="bucket_end" value="{{ soc_end.strftime('%Y-%m-%dT%H:%M:%S') }}">
         <button type="submit" class="secondary">Registrar casos qualificados desta janela</button>
         <small class="muted">Grava somente casos SOC no MariaDB; repetir a mesma janela não duplica registros.
         Não envia Telegram. Fechamentos manuais são preservados.</small>
