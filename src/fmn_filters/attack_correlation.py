@@ -4,6 +4,7 @@ Sem criar eventos, mudar regras, interagir com roteadores ou notificar.
 Fluxo F4, varreduras e listas C2 podem derivar do MESMO NetStream:
 concordância de detectores não significa fontes independentes.
 """
+import json
 from datetime import timedelta
 
 
@@ -175,6 +176,68 @@ def correlate(cur, key, attack):
                            (proto, port, peers, slices, records, at))
             })
 
+    # Correlacao historica 6h/24h: a janela termina em bucket_end e o
+    # resultado e agregado, nao prova que o evento aconteceu no mesmo minuto.
+    # Somente janelas completas podem fornecer achados, e somente para o
+    # IP publico observado. Nao inferir assinantes a partir de CGNAT.
+    long_history = []
+    long_signal = False
+    if not subscriber:
+        for hours in (6, 24):
+            label = "Historico comportamental %dh" % hours
+            # Restricao a janela imediatamente proxima ao incidente:
+            # resultados de horas/dias depois nao podem corroborar incidente antigo.
+            windows = query(label + " - cobertura",
+                            "SELECT bucket_end,state,available,reason "
+                            "FROM orby_behavior_long_windows WHERE horizon=%s "
+                            "AND bucket_end>%s AND bucket_end<=%s "
+                            "ORDER BY bucket_end DESC LIMIT 1",
+                            (hours, start, end + timedelta(hours=1)))
+            entry = dict(hours=hours, state="absent", available=0,
+                         bucket_end=None, reason="", findings=[])
+            if not windows:
+                long_history.append(entry)
+                continue
+            at, state, available, reason = windows[0]
+            entry.update(state=str(state), available=int(available or 0),
+                         bucket_end=at, reason=str(reason or ""))
+            if state != "complete":
+                long_history.append(entry)
+                continue
+            sql = ("SELECT protocol,kind,port,peers,slices,records,detail "
+                   "FROM orby_behavior_long_findings WHERE horizon=%s "
+                   "AND bucket_end=%s AND direction=%s AND ip=%s")
+            args = (hours, at, direction, ip)
+            if key["protocol"] in ("tcp", "udp"):
+                sql += " AND protocol=%s"
+                args += (key["protocol"],)
+            sql += " ORDER BY records DESC LIMIT 11"
+            rows = query(label + " - achados", sql, args)
+            if len(rows) > 10:
+                missing.append(label + ": achados limitados")
+            for proto, kind, port, peers, slices, records, detail in rows[:10]:
+                try:
+                    info = json.loads(detail) if isinstance(detail, (str, bytes)) else detail
+                    if not isinstance(info, dict):
+                        raise ValueError("JSON nao e objeto")
+                    active_hours = int(info["active_hours"])
+                    qualified_hours = int(info["hourly_qualified"])
+                    low_volume = info["low_volume"]
+                    if (not 0 <= active_hours <= hours or
+                            not 0 <= qualified_hours <= hours or
+                            not isinstance(low_volume, bool)):
+                        raise ValueError("Metadados historicos invalidos")
+                except (KeyError, ValueError, TypeError):
+                    missing.append(label + ": detalhe de achado invalido")
+                    continue
+                entry["findings"].append(dict(
+                    protocol=proto, kind=kind, port=port, peers=peers,
+                    slices=slices, records=records, active_hours=active_hours,
+                    qualified_hours=qualified_hours, low_volume=low_volume,
+                ))
+                long_signal = True
+            long_history.append(entry)
+
     # Estado das fontes de IOC: um feed desatualizado nao equivale a
     # ausencia de contatos maliciosos.
     feed_rows = query("Saude das fontes C2",
@@ -201,7 +264,7 @@ def correlate(cur, key, attack):
         assessment = "Sinais concordantes F4/filtro + DDoS BGP — priorizar revisão"
     elif flow_signal and severity in ("critical", "high"):
         assessment = "Regra de tráfego de severidade alta — revisar evidências"
-    elif scanning or bgp or behavior:
+    elif scanning or bgp or behavior or long_signal:
         assessment = "Padrão adicional observado — revisar evidências"
     else:
         assessment = "Sem corroboração adicional comprovada"
@@ -225,7 +288,10 @@ def correlate(cur, key, attack):
         limitations.append("Achados comportamentais por IP publico nao foram atribuidos a este assinante privado sem correspondencia NAT verificavel.")
     if behavior:
         limitations.append("Comportamento horario e F4/varreduras podem usar o mesmo NetStream; observacoes nao confirmam ataque nem sucesso de login.")
+    if long_signal:
+        limitations.append("A persistencia em 6/24h representa uma janela agregada: nao prova mesmo minuto, mesma conexao ou origem individual em CGNAT.")
     return dict(assessment=assessment, signals=signals[:30],
+                long_history=long_history,
                 missing=sorted(set(missing)), limitations=limitations,
                 direction=direction, corroborated=bool(flow_signal and (scan_attributable or bgp)),
                 # Não alterar o estado do incidente nem o Telegram nesta etapa.
