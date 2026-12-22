@@ -2398,6 +2398,10 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                     "limitations": ["Nao concluir ausencia de ataque sem evidencias."],
                     "verdict": "investigacao_humana",
                 }
+            # Prioridade apenas visual, calculada dos resultados ja consultados:
+            # sem SQL adicional, alteracao de incidentes ou novos alertas.
+            from ..soc_priority import assess_priority
+            d["priority"] = assess_priority(k, d.get("attack"), d["correlation"], d["triage"])
             d["analyses"] = []
             try:                                     # analise automatica (attack_analysis), se instalada
                 col = "subscriber_ip" if k["entity_col"] == "subscriber_ip" else "local_ip"
