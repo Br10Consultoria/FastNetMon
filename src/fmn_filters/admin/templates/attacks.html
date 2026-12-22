@@ -30,6 +30,49 @@ origem, destino, portas, IP privado do assinante e os IPs remotos.</p>
 </form>
 {% if error %}<p class="flash">{{ error }}</p>{% endif %}
 {% if note %}<p class="muted">{{ note }}</p>{% endif %}
+<section class="card">
+  <h2>Revisão SOC de persistência — simulação sem Telegram</h2>
+  <p class="muted">Exibe a ultima janela 6h completa dos detectores comportamentais,
+  independente dos filtros de ocorrências acima. Não cria ocorrências,
+  não envia avisos e não identifica assinantes de IPs CGNAT públicos.</p>
+  <p><a href="{{ url_for('attacks_page', soc_preview='1', tz=form.tz) }}">Consultar última janela 6h (somente leitura)</a></p>
+  {% if soc_requested %}
+    {% if soc_error %}
+      <p class="warn">{{ soc_error }} Ausência de resultado não prova normalidade.</p>
+    {% elif soc_end %}
+      <p><strong>Janela encerrada em {{ soc_end }} UTC</strong> ·
+      {{ soc_items|length }} candidato(s) · 0 avisos enviados.</p>
+      <p class="muted">Revisão manual prioritária não é proposta de Telegram.
+      Uma revisão repetida indica o mesmo alvo/serviço já qualificado em hora anterior,
+      não envio de mensagem. Indicadores NetStream não comprovam ataque.</p>
+      {% if soc_items %}
+      <div class="scroll"><table>
+        <tr><th>Destino / IP observado</th><th>Sentido e serviço</th><th>Atividade 6h</th><th>Resultado da simulação</th><th></th></tr>
+        {% for x in soc_items %}
+        <tr>
+          <td><code>{{ x.ip }}</code></td>
+          <td>{{ 'entrada' if x.direction=='in' else 'saída' }} · {{ x.protocol|upper }}/{{ x.port }}</td>
+          <td>{{ x.peers }} IPs remotos · {{ x.slices }} fatias<br><small class="muted">{{ x.qualified_hours if x.qualified_hours is not none else '—' }}/6 horas com sinal</small></td>
+          <td>
+            <b>
+              {% if x.status == 'REVISAO_MANUAL_PRIORITARIA' %}Revisão manual prioritária
+              {% elif x.status == 'REVISAO_MANUAL_REPETIDA' %}Revisão manual repetida (sem novo aviso)
+              {% elif x.status == 'NOVO_NA_SIMULACAO' %}Proposta de aviso — simulação
+              {% elif x.status == 'REPETIDO_NA_SIMULACAO' %}Proposta repetida — suprimida
+              {% elif x.status == 'DADOS_INCOMPLETOS' %}Cobertura incompleta
+              {% else %}Descartado para aviso
+              {% endif %}
+            </b>
+            <br><small class="muted">{{ x.reason }}</small>
+          </td>
+          <td><a href="{{ url_for('analysis',report_ip=x.ip,report_direction=x.direction,report_protocol=x.protocol) }}">Análise Avançada</a></td>
+        </tr>
+        {% endfor %}
+      </table></div>
+      {% else %}<p class="muted">Sem candidatos nesta janela. Não comprova ausência de atividade.</p>{% endif %}
+    {% endif %}
+  {% endif %}
+</section>
 <p class="muted">Estes registros são sinais dos detectores, não ataques automaticamente confirmados.
   Uma ocorrência pode ter evidências sobrepostas entre F4, filtros, varreduras e C2;
   a análise do detalhe preserva a direção e mostra falhas das fontes consultadas.</p>
