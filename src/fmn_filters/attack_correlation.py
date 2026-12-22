@@ -27,6 +27,10 @@ def correlate(cur, key, attack):
     direction = key["direction"]
     subscriber = key["entity_col"] == "subscriber_ip"
     shared_or_unverified = not subscriber
+    # O destino monitorado recebe na porta local; o originador envia a
+    # uma porta remota. Porta zero/ausente nao autoriza inferir porta do servico.
+    service_port = (key.get("local_port") if direction == "in"
+                    else key.get("remote_port")) or 0
     signals, missing = [], []
     scanning = False
     botnet = False
@@ -158,6 +162,9 @@ def correlate(cur, key, attack):
         if key["protocol"] in ("tcp", "udp"):
             sql += " AND protocol=%s"
             args += (key["protocol"],)
+        if service_port:
+            sql += " AND port=%s"
+            args += (service_port,)
         sql += " ORDER BY bucket_end DESC,records DESC LIMIT 11"
         rows = query("Achados comportamentais", sql, args)
         if len(rows) > 10:
@@ -211,6 +218,9 @@ def correlate(cur, key, attack):
             if key["protocol"] in ("tcp", "udp"):
                 sql += " AND protocol=%s"
                 args += (key["protocol"],)
+            if service_port:
+                sql += " AND port=%s"
+                args += (service_port,)
             sql += " ORDER BY records DESC LIMIT 11"
             rows = query(label + " - achados", sql, args)
             if len(rows) > 10:
