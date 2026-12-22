@@ -1549,6 +1549,78 @@ class PanelTests(unittest.TestCase):
             self.assertEqual(run.call_count, 1)  # exportacao nao consulta SOC
         self.assertEqual(self.sent, [])
 
+    def test_soc_cases_sync_somente_post_com_csrf_sem_telegram(self):
+        from fmn_filters import soc_notification_preview as preview
+        from fmn_filters import soc_case_store as cases
+        self.login()
+        row = dict(ip="187.87.201.139", direction="in", protocol="tcp",
+                   port=3389, network="Rede propria", kind="distributed",
+                   peers=52, slices=36, records=740, active_hours=6,
+                   qualified_hours=6, low_volume=False,
+                   status="REVISAO_MANUAL_REPETIDA")
+        status = dict(cases_seen=1, cases_created=1,
+                      observations_added=1, skipped=0, alerts_sent=0)
+        with mock.patch.object(preview, "preview", return_value=(
+                datetime(2026, 12, 22, 18), [row])) as dry, \
+             mock.patch.object(cases, "sync", return_value=status) as save:
+            self.assertEqual(self.c.post("/ataques",
+                data={"soc_action": "sync", "tz": "UTC"}).status_code, 400)
+            self.assertEqual(save.call_count, 0)
+            r = self.post("/ataques", soc_action="sync", tz="UTC")
+            self.assertEqual(r.status_code, 302)
+            self.assertIn("soc_cases=1", r.headers["Location"])
+            self.assertEqual(dry.call_count, 1)
+            self.assertEqual(save.call_count, 1)
+            self.assertEqual(save.call_args[0][1], datetime(2026, 12, 22, 18))
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.db.audits[-1][1], "soc_cases_sync")
+
+    def test_soc_case_manual_state_registra_auditoria_uma_vez(self):
+        from fmn_filters import soc_case_store as cases
+        self.login()
+        case_id = "a"*64
+        with mock.patch.object(cases, "set_state", side_effect=[True, False]) as write:
+            r = self.post("/ataques", soc_action="state", tz="UTC",
+                          case_id=case_id, state="closed", note="Firewall validado")
+            self.assertEqual(r.status_code, 302)
+            self.assertEqual(write.call_args[0][1:],
+                             (case_id, "closed", "Firewall validado", "admin"))
+            r2 = self.post("/ataques", soc_action="state", tz="UTC",
+                           case_id=case_id, state="closed", note="Firewall validado")
+            self.assertEqual(r2.status_code, 302)
+            self.assertEqual(write.call_count, 2)
+        self.assertEqual(
+            sum(action=="soc_case_decision" for _,action,_ in self.db.audits), 1)
+        self.assertEqual(self.sent, [])
+
+    def test_soc_cases_persistidos_na_pagina_existente(self):
+        from fmn_filters import soc_case_store as cases
+        self.login()
+        case = dict(case_id="a"*64, ip="187.87.201.139", direction="in",
+                    protocol="tcp", port=3389, kind="distributed",
+                    network="Rede propria", state="closed",
+                    first_seen_utc=datetime(2026,12,22,14),
+                    last_seen_utc=datetime(2026,12,22,18),
+                    observation_count=5, last_preview_status="REVISAO_MANUAL_REPETIDA",
+                    last_peers=52, last_records=740, last_qualified_hours=6,
+                    reviewed_by="admin", reviewed_at_utc=datetime(2026,12,22,17),
+                    review_note="Acesso restrito", reappeared=True)
+        decision = dict(case_id="a"*64, old_state="new",
+                        new_state="closed", actor="admin",
+                        note="Acesso restrito", decided_at_utc=datetime(2026,12,22,17))
+        with mock.patch.object(cases, "list_cases", return_value=[case]) as listing, \
+             mock.patch.object(cases, "list_decisions", return_value=[decision]):
+            regular = self.c.get("/ataques")
+            self.assertEqual(listing.call_count, 0)
+            page = self.c.get("/ataques?soc_cases=1&tz=UTC")
+            self.assertEqual(page.status_code, 200, page.data[:300])
+            self.assertEqual(listing.call_count, 1)
+            self.assertIn(b"187.87.201.139", page.data)
+            self.assertIn("Atividade observada após encerramento".encode(), page.data)
+            self.assertIn("Histórico recente de decisões SOC".encode(), page.data)
+            self.assertIn(b'name="soc_action" value="state"', page.data)
+        self.assertEqual(self.sent, [])
+
     def test_attacks_page_and_detail(self):
         from fmn_filters import attacks as at
         self.login()
