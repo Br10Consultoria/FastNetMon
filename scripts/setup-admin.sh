@@ -80,6 +80,9 @@ GRANT INSERT, UPDATE, DELETE ON orbymon.orby_interface_names TO 'orbymon_admin'@
 GRANT INSERT, UPDATE, DELETE ON orbymon.orby_saved_filters TO 'orbymon_admin'@'127.0.0.1';
 GRANT SELECT, INSERT, UPDATE, DELETE ON orbymon.orby_analysis_views TO 'orbymon_admin'@'127.0.0.1';
 GRANT SELECT, INSERT, UPDATE, DELETE ON orbymon.orby_analysis_recent TO 'orbymon_admin'@'127.0.0.1';
+GRANT SELECT, INSERT, UPDATE ON orbymon.orby_soc_cases TO 'orbymon_admin'@'127.0.0.1';
+GRANT SELECT, INSERT ON orbymon.orby_soc_case_observations TO 'orbymon_admin'@'127.0.0.1';
+GRANT SELECT, INSERT ON orbymon.orby_soc_case_decisions TO 'orbymon_admin'@'127.0.0.1';
 GRANT INSERT, DELETE ON orbymon.orby_net_prefixes TO 'orbymon_admin'@'127.0.0.1';
 GRANT INSERT, UPDATE, DELETE ON orbymon.orby_filter_rules TO 'orbymon_admin'@'127.0.0.1';
 GRANT INSERT, UPDATE, DELETE ON orbymon.orby_exceptions TO 'orbymon_admin'@'127.0.0.1';

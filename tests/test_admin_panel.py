@@ -1595,6 +1595,37 @@ class PanelTests(unittest.TestCase):
             sum(action=="soc_case_decision" for _,action,_ in self.db.audits), 1)
         self.assertEqual(self.sent, [])
 
+    def test_soc_permissao_negada_exibe_erro_no_card_existente(self):
+        from fmn_filters import soc_case_store as cases
+        self.login()
+        with mock.patch.object(cases, "set_state",
+                               side_effect=Exception(1142, "UPDATE command denied")):
+            r = self.post("/ataques", soc_action="state", tz="UTC",
+                          case_id="a"*64, state="in_review",
+                          note="Investigar RDP")
+        self.assertEqual(r.status_code, 302)
+        page = self.c.get(r.headers["Location"])
+        self.assertEqual(page.status_code, 200, page.data[:250])
+        # A mensagem permanece visivel na secao SOC, alem do flash global.
+        self.assertIn("permissao de escrita negada".encode(), page.data)
+        self.assertIn(b"orby_soc_case_decisions", page.data)
+        self.assertIn(b'role="status"', page.data)
+        self.assertEqual(
+            sum(action=="soc_case_decision" for _, action, _ in self.db.audits), 0)
+        self.assertEqual(self.sent, [])
+
+    def test_soc_sucesso_mostra_feedback_junto_aos_casos(self):
+        from fmn_filters import soc_case_store as cases
+        self.login()
+        with mock.patch.object(cases, "set_state", return_value=True):
+            r = self.post("/ataques", soc_action="state", tz="UTC",
+                          case_id="a"*64, state="in_review", note="Investigando RDP")
+        self.assertEqual(r.status_code, 302)
+        page = self.c.get(r.headers["Location"])
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("SOC: estado atualizado e decisao auditada.".encode(), page.data)
+        self.assertIn(b'role="status"', page.data)
+
     def test_soc_cases_persistidos_na_pagina_existente(self):
         from fmn_filters import soc_case_store as cases
         self.login()

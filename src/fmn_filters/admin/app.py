@@ -2317,7 +2317,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                           (end, saved["cases_seen"], saved["observations_added"]))
                     flash("SOC: %d caso(s) observado(s), %d nova(s) observacao(oes). "
                           "Nenhum aviso enviado." %
-                          (saved["cases_seen"], saved["observations_added"]))
+                          (saved["cases_seen"], saved["observations_added"]), "soc")
                 elif action == "state":
                     case_id = request.form.get("case_id", "")
                     state = request.form.get("state", "")
@@ -2326,12 +2326,28 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                         lambda db: sc.set_state(db, case_id, state, note, g.user["username"]))
                     if changed:
                         audit("soc_case_decision", "%s %s" % (case_id, state))
-                    flash("Estado SOC atualizado." if changed else "Caso SOC sem mudanca.")
+                    flash("SOC: estado atualizado e decisao auditada." if changed
+                          else "SOC: caso sem alteracao (estado e nota ja registrados).",
+                          "soc")
             except ValueError as exc:
-                flash("SOC: %s" % exc)
-            except Exception:
+                flash("SOC: %s" % exc, "soc")
+            except Exception as exc:
                 app.logger.exception("Falha em operacao de caso SOC")
-                flash("SOC: operacao indisponivel; confira as tabelas e permissoes.")
+                # Erro de operacao SQL sem expor consulta, senha ou dados privados.
+                # O historico MariaDB e o journal do serviço continuam a fonte
+                # diagnostica; mostrar no mesmo painel que o operador usa.
+                args = getattr(exc, "args", ())
+                code = args[0] if args and isinstance(args[0], int) else None
+                if code in (1044, 1142, 1143):
+                    flash("SOC: permissao de escrita negada no MariaDB (erro %s). "
+                          "Conferir UPDATE em orby_soc_cases e INSERT em "
+                          "orby_soc_case_decisions para o usuario do Admin." % code, "soc")
+                elif code == 1146:
+                    flash("SOC: tabela de casos ausente no MariaDB do painel (erro 1146). "
+                          "Conferir banco/porta e migracao.", "soc")
+                else:
+                    flash("SOC: falha ao gravar decisao; alteracao nao confirmada. "
+                          "Consultar journalctl -u orbymon-admin.service.", "soc")
             return redirect(url_for("attacks_page", soc_cases="1", tz=tzpost))
         a = request.args
         tzname = a.get("tz") if a.get("tz") in TZ_CHOICES else "America/Sao_Paulo"
