@@ -181,7 +181,7 @@ for sql in saved_filters.sql analysis_views.sql scan_watch.sql udp_watch.sql inv
 done
 # O proprio coletor/simulador usa o usuario de /etc/orbymon/pipeline.env.
 # Restringir os grants a estas tabelas, sem acesso a NAT ou Telegram.
-SOC_DB_USER=$(sed -n 's/^ORBYMON_DB_USER=//p' /etc/orbymon/pipeline.env | tr -d "\\"' " | head -n 1)
+SOC_DB_USER=$(sed -n 's/^ORBYMON_DB_USER=//p' /etc/orbymon/pipeline.env | tr -d "\"' " | head -n 1)
 [[ "$SOC_DB_USER" =~ ^[A-Za-z0-9_]+$ ]] || {
   echo "Usuario SOC do pipeline invalido." >&2; exit 1;
 }
