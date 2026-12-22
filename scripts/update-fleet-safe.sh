@@ -203,6 +203,21 @@ if [[ "$(mariadb -NBe "SELECT COUNT(*) FROM mysql.user WHERE User='orbymon_admin
   mariadb -e "GRANT SELECT, INSERT ON orbymon.orby_soc_case_decisions TO 'orbymon_admin'@'127.0.0.1'"
 fi
 
+echo "=== VALIDAR SCHEMA SOC NA CONEXAO REAL DO PIPELINE ==="
+# O comando "mariadb orbymon" usa o socket local. O pipeline usa host/porta
+# de /etc/orbymon/pipeline.env (TCP): podem ser instancias diferentes!
+# Nao considerar o deploy bem sucedido sem a validacao do endpoint real.
+if ! systemd-run --wait --pipe --collect \
+    -p User=orbymon -p Group=orbymon \
+    -p WorkingDirectory=/opt/orbymon \
+    -p EnvironmentFile=/etc/orbymon/pipeline.env \
+    -p Environment=PYTHONPATH=/opt/orbymon/src \
+    /opt/orbymon/.venv/bin/python -m fmn_filters.soc_db_verify; then
+  echo "ERRO: schema SOC ausente/inacessivel na conexao do pipeline." >&2
+  echo "Nao execute --sync-cases. Compare o endpoint do pipeline e o MariaDB CLI local." >&2
+  exit 1
+fi
+
 if [[ "$DASHBOARDS" -eq 1 ]]; then
   echo "=== PUBLICAR TODOS OS DASHBOARDS DA INSTALACAO ==="
   # Uma unica rotina oficial para servidores existentes e instalacoes novas:
