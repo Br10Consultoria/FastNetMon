@@ -68,9 +68,33 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(r["status"], "NOVO_NA_SIMULACAO")
         self.assertIn("proposta", r["reason"])
 
-    def test_sem_f4_exato_ignora_persistencia_isolada(self):
+    def test_sem_f4_exato_vira_revisao_manual_sem_telegram(self):
         r = classify(finding(), END, [])
-        self.assertEqual(r["status"], "SEM_F4_CORRESPONDENTE")
+        self.assertEqual(r["status"], "REVISAO_MANUAL_PRIORITARIA")
+        self.assertIn("sem evento F4", r["reason"])
+        self.assertIn("nao enviar Telegram", r["reason"])
+
+    def test_sem_f4_no_historico_repetido_nao_gera_novo_aviso(self):
+        prior = END - timedelta(hours=1)
+        r = classify(finding(), END, [], [(prior, finding())])
+        self.assertEqual(r["status"], "REVISAO_MANUAL_REPETIDA")
+        self.assertIn("Nenhum Telegram", r["reason"])
+
+    def test_revisao_manual_nao_duplica_quando_anterior_era_fraco(self):
+        prior = END - timedelta(hours=1)
+        previous = finding(qualified_hours=2)
+        r = classify(finding(), END, [], [(prior, previous)])
+        self.assertEqual(r["status"], "REVISAO_MANUAL_PRIORITARIA")
+
+    def test_revisao_manual_e_proposta_f4_sao_separadas(self):
+        prior = END - timedelta(hours=1)
+        f4_current = [END - timedelta(minutes=20)]
+        # Hora anterior nao tem F4 na sua janela; ha proposta nova.
+        r = classify(finding(), END, f4_current, [(prior, finding())])
+        self.assertEqual(r["status"], "NOVO_NA_SIMULACAO")
+        # Sem F4 atual, a mesma historia gera somente repeticao manual.
+        manual = classify(finding(), END, [], [(prior, finding())])
+        self.assertEqual(manual["status"], "REVISAO_MANUAL_REPETIDA")
 
     def test_duplicata_da_mesma_identidade_qualificada_24h(self):
         prior = END-timedelta(hours=1)
@@ -150,8 +174,26 @@ class PreviewTests(unittest.TestCase):
         c = Cursor(now_rows=[row(finding())], f4_rows=[])
         _, out = preview(c)
         self.assertEqual(len(out), 1)
-        self.assertEqual(out[0]["status"], "SEM_F4_CORRESPONDENTE")
+        self.assertEqual(out[0]["status"], "REVISAO_MANUAL_PRIORITARIA")
         self.assertFalse(any("horizon=24" in sql for sql, _ in c.calls))
+
+    def test_preview_repeticao_manual_sem_f4_nao_escreve(self):
+        previous = END - timedelta(hours=1)
+        c = Cursor(now_rows=[row(finding())],
+                   prior_rows=[(previous,) + row(finding())], f4_rows=[])
+        _, out = preview(c)
+        self.assertEqual(out[0]["status"], "REVISAO_MANUAL_REPETIDA")
+        self.assertEqual(sum("FROM orby_attack_events" in sql for sql, _ in c.calls), 1)
+        self.assertFalse(any(
+            "telegram" in sql.lower() or
+            sql.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))
+            for sql, _ in c.calls))
+
+    def test_sem_f4_gerado_por_filtro_desligado_nao_bloqueia_visualizacao(self):
+        c = Cursor(now_rows=[row(finding())], f4_rows=[])
+        _, out = preview(c)
+        self.assertEqual(out[0]["status"], "REVISAO_MANUAL_PRIORITARIA")
+        self.assertIn("sem evento F4", out[0]["reason"])
 
     def test_janela_6h_incompleta_bloqueia_execucao(self):
         c = Cursor(state="warming", available=5)
