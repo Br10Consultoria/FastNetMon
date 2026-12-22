@@ -75,6 +75,7 @@ def classify(item, now, f4_times=(), earlier=(), f4_complete=True, prior_complet
         peers=item["peers"], slices=item["slices"], records=item["records"],
         active_hours=item.get("active_hours"),
         qualified_hours=item.get("qualified_hours"),
+        low_volume=item.get("low_volume"),
         status="DESCARTADO", reason="",
     )
     if not _strong(item):
@@ -191,6 +192,8 @@ def main():
     parser.add_argument("--utc-end", default=None,
                         help="Fim de janela exato, ex. 2026-12-22T14:00:00 (UTC)")
     parser.add_argument("--json", action="store_true", help="Saida JSON para revisao")
+    parser.add_argument("--sync-cases", action="store_true",
+                        help="Registra casos elegiveis no MariaDB em transacao (SEM Telegram)")
     args = parser.parse_args()
     bucket = None
     if args.utc_end:
@@ -201,17 +204,31 @@ def main():
         if bucket.minute or bucket.second or bucket.microsecond:
             parser.error("--utc-end precisa ser uma hora cheia UTC")
     db = connection_from_env(read_timeout=15)
+    sync_result = None
     try:
         with db.cursor() as cur:
             end, results = preview(cur, bucket)
+        if args.sync_cases:
+            from .soc_case_store import sync
+            sync_result = sync(db, end, results)
+        else:
+            db.rollback()
     finally:
-        db.rollback()
         db.close()
     if args.json:
-        print(json.dumps(dict(bucket_end_utc=end.isoformat(), dry_run=True, alerts_sent=0,
-                              proposals=results), ensure_ascii=False))
+        print(json.dumps(dict(bucket_end_utc=end.isoformat(),
+                              dry_run=not args.sync_cases, alerts_sent=0,
+                              case_sync=sync_result, proposals=results),
+                         ensure_ascii=False))
     else:
-        print("SOC SIMULACAO SOMENTE LEITURA | UTC fim=%s | avisos_enviados=0" % end)
+        print("SOC %s | UTC fim=%s | avisos_enviados=0" %
+              ("REGISTRO EXPLICITO DE CASOS" if args.sync_cases
+               else "SIMULACAO SOMENTE LEITURA", end))
+        if sync_result is not None:
+            print("Casos vistos=%s novos=%s observacoes_inseridas=%s "
+                  "ignorados=%s; nenhuma notificacao enviada." %
+                  (sync_result["cases_seen"], sync_result["cases_created"],
+                   sync_result["observations_added"], sync_result["skipped"]))
         print("NOVO = proposta F4 na simulacao; REVISAO_MANUAL = comportamento "
               "forte sem F4 (nenhum aviso proposto). Historico nao comprova ataque.")
         for r in results:

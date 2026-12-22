@@ -2280,12 +2280,59 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         return Response("\ufeff" + out.getvalue(), mimetype="text/csv; charset=utf-8",
                         headers={"Content-Disposition": "attachment; filename=" + name})
 
-    @app.route("/ataques")
+    @app.route("/ataques", methods=["GET", "POST"])
     def attacks_page():
         from datetime import timezone as dt_timezone
         from zoneinfo import ZoneInfo
         from .. import attacks as at
         from ..abuse_lookup import fmt_ts, parse_time
+        # Mutacoes SOC somente por POST autenticado + CSRF global.
+        # Nao altera incidentes F4, Telegram, NAT nem mitigacao.
+        if request.method == "POST":
+            from .. import soc_case_store as sc
+            from ..soc_notification_preview import preview as soc_preview
+            action = request.form.get("soc_action", "")
+            if action not in ("sync", "state"):
+                abort(400, "Acao SOC desconhecida")
+            tzpost = request.form.get("tz", "America/Sao_Paulo")
+            if tzpost not in TZ_CHOICES:
+                tzpost = "America/Sao_Paulo"
+            try:
+                if action == "sync":
+                    from datetime import datetime as soc_datetime
+                    raw_end = request.form.get("bucket_end", "")
+                    try:
+                        requested_end = soc_datetime.strptime(raw_end, "%Y-%m-%dT%H:%M:%S")
+                    except ValueError:
+                        raise ValueError("Fim da janela UTC invalido; consulte novamente a janela")
+                    if requested_end.minute or requested_end.second:
+                        raise ValueError("Fim da janela deve ser uma hora cheia UTC")
+                    def register(db):
+                        # Registrar exatamente a janela exibida no momento do clique;
+                        # nao trocar silenciosamente de janela ao virar a hora.
+                        end, items = soc_preview(db.cursor(), requested_end)
+                        return end, sc.sync(db, end, items)
+                    end, saved = store.with_connection(register)
+                    audit("soc_cases_sync", "%s UTC: %s casos, %s observacoes novas" %
+                          (end, saved["cases_seen"], saved["observations_added"]))
+                    flash("SOC: %d caso(s) observado(s), %d nova(s) observacao(oes). "
+                          "Nenhum aviso enviado." %
+                          (saved["cases_seen"], saved["observations_added"]))
+                elif action == "state":
+                    case_id = request.form.get("case_id", "")
+                    state = request.form.get("state", "")
+                    note = request.form.get("note", "")
+                    changed = store.with_connection(
+                        lambda db: sc.set_state(db, case_id, state, note, g.user["username"]))
+                    if changed:
+                        audit("soc_case_decision", "%s %s" % (case_id, state))
+                    flash("Estado SOC atualizado." if changed else "Caso SOC sem mudanca.")
+            except ValueError as exc:
+                flash("SOC: %s" % exc)
+            except Exception:
+                app.logger.exception("Falha em operacao de caso SOC")
+                flash("SOC: operacao indisponivel; confira as tabelas e permissoes.")
+            return redirect(url_for("attacks_page", soc_cases="1", tz=tzpost))
         a = request.args
         tzname = a.get("tz") if a.get("tz") in TZ_CHOICES else "America/Sao_Paulo"
         tz = dt_timezone.utc if tzname == "UTC" else ZoneInfo(tzname)
@@ -2357,11 +2404,25 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             except Exception:
                 app.logger.exception("Falha ao simular a revisao SOC em modo leitura")
                 soc_error = "Simulacao SOC indisponivel: verificar cobertura 6h ou consultas MariaDB."
+        soc_cases_requested = soc_requested or a.get("soc_cases") == "1"
+        soc_cases, soc_decisions, soc_cases_error = [], [], None
+        if soc_cases_requested and not error:
+            try:
+                from ..soc_case_store import list_cases, list_decisions
+                def read_cases(db):
+                    cur = db.cursor()
+                    return list_cases(cur), list_decisions(cur)
+                soc_cases, soc_decisions = store.with_connection(read_cases)
+            except Exception:
+                app.logger.exception("Falha ao consultar casos SOC")
+                soc_cases_error = "Casos SOC indisponiveis: confira migracao e acesso ao banco."
         return render_template("attacks.html", form=form, attacks=attacks, total=total, error=error, note=note,
                                customers=customers, rules=rules, tz=tz, tz_choices=TZ_CHOICES, ts=fmt_ts,
                                human=at.human, mbps=at.mbps, scope_pt=at.SCOPE_PT, backend=backend,
                                soc_requested=soc_requested, soc_end=soc_end, soc_items=soc_items,
-                               soc_error=soc_error)
+                               soc_error=soc_error, soc_cases_requested=soc_cases_requested,
+                               soc_cases=soc_cases, soc_decisions=soc_decisions,
+                               soc_cases_error=soc_cases_error)
 
     @app.route("/ataques/detalhe")
     def attack_detail():
