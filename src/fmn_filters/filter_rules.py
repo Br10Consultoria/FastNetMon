@@ -622,11 +622,13 @@ def test_all(db, cfg, profile, flow_root, minutes=60, now=None, budget=40.0, log
     out = []
     for rule in load_rules(db.cursor(), only_enabled=False):
         d = rule["definition"]
+        rule_started = time.monotonic()
         try:
             pts = simulate(flow_dir, rule["expr"], d, table, now, minutes, budget, direction=rule["direction"],
                            cfg=cfg)
         except (fq.QueryError, ValueError) as exc:
-            out.append({"nome": rule["name"], "ligado": bool(rule["enabled"]), "erro": str(exc)[:160]})
+            out.append({"nome": rule["name"], "ligado": bool(rule["enabled"]), "erro": str(exc)[:160],
+                        "duracao_s": round(time.monotonic() - rule_started, 3)})
             continue
         conds = []
         for c in d["conditions"]:
@@ -635,22 +637,23 @@ def test_all(db, cfg, profile, flow_root, minutes=60, now=None, budget=40.0, log
                           "p95": vals[int(0.95 * (len(vals) - 1))]})
         out.append({"nome": rule["name"], "ligado": bool(rule["enabled"]), "minutos": len(pts),
                     "casaram": sum(1 for p in pts if p["matched"]), "abririam": sum(1 for p in pts if p["opens"]),
-                    "condicoes": conds})
+                    "duracao_s": round(time.monotonic() - rule_started, 3), "condicoes": conds})
     return out
 
 
 def print_test(rows, minutes):
     fmt = lambda v: ("%.0f" % v) if v >= 100 else ("%.1f" % v)
     print("Simulacao dos ultimos %d min (nada gravado, nenhum aviso enviado)" % minutes)
-    print("%-48s %-6s %8s %8s  %s" % ("alarme", "ligado", "casaram", "abririam", "condicao: limite | max medido | p95"))
+    print("%-48s %-6s %8s %8s %8s  %s" % ("alarme", "ligado", "casaram", "abririam", "tempo", "condicao: limite | max medido | p95"))
     for r in rows:
         if "erro" in r:
-            print("%-48s %-6s ERRO: %s" % (r["nome"][:48], "sim" if r["ligado"] else "nao", r["erro"]))
+            print("%-48s %-6s %8s %8s %7.1fs  ERRO: %s" % (r["nome"][:48], "sim" if r["ligado"] else "nao", "-", "-", r.get("duracao_s", 0.0), r["erro"]))
             continue
         cond = "; ".join("%s %s %s | max %s | p95 %s" % (c["medida"], c["op"], fmt(float(c["valor"])), fmt(c["max"]),
                                                          fmt(c["p95"])) for c in r["condicoes"])
-        print("%-48s %-6s %8s %8s  %s" % (r["nome"][:48], "sim" if r["ligado"] else "nao",
-                                          "%d/%d" % (r["casaram"], r["minutos"]), r["abririam"], cond))
+        print("%-48s %-6s %8s %8s %7.1fs  %s" % (r["nome"][:48], "sim" if r["ligado"] else "nao",
+                                          "%d/%d" % (r["casaram"], r["minutos"]), r["abririam"], r.get("duracao_s", 0.0), cond))
+    print("Tempo: duracao da simulacao por regra (nfdump), sem gravacao e sem notificar.")
     print("abririam = quantos alarmes teriam aberto; 'acima do habitual' so funciona com historico do alarme ligado.")
 
 

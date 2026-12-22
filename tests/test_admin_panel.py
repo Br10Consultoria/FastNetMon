@@ -1539,6 +1539,7 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(fe.call_args[0][1]["porta_n"], 23)
         self.assertIn(b"100.64.65.10 (p\xc3\xbablico 45.238.170.10)", r.data)
         self.assertIn(b"Telnet", r.data)
+        self.assertIn(b"Triagem:", r.data)
         link = re.search(rb'href="(/ataques/detalhe\?[^"]+)"', r.data).group(1).decode().replace("&amp;", "&")
         attack = at.group_events(events)[0][0]
         detail = {"key": None, "attack": attack, "events": events, "backend": "MariaDB", "since": t0, "partial": False,
@@ -1561,6 +1562,7 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.data[:300])
         self.assertIn(b"198.51.100.9", r.data)
         self.assertIn(b"AS64500", r.data)
+        self.assertIn("Triagem preliminar".encode(), r.data)
         self.assertIn("varredura Telnet".encode(), r.data)
         self.assertIn(b"<svg", r.data)
         self.assertEqual(self.db.audits[-1][1], "ataque")

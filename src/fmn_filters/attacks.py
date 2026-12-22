@@ -178,6 +178,7 @@ def _new(k, e):
          "local_port": k[6], "remote_port": k[7], "first": e["event_time"], "last": e["event_time"],
          "start": e["event_time"] - timedelta(minutes=minutes - 1), "events": 0, "severity": e["severity"],
          "detection": e["detection"], "pool": e["pool"], "pps": 0.0, "mbps": 0.0, "remote_ips": 0,
+         "syn_ratio": None,
          "allocs": 0, "active_ports": 0, "remotes": Counter(), "publics": Counter(), "subs": Counter(),
          "ports": {}, "local_ips": Counter()}
     _merge(a, e)
@@ -193,6 +194,9 @@ def _merge(a, e):
     a["pps"] = max(a["pps"], float(e["pps"] or 0))
     a["mbps"] = max(a["mbps"], float(e["mbps"] or 0))
     a["remote_ips"] = max(a["remote_ips"], int(e["remote_ips"] or 0))
+    if e.get("syn_ratio") is not None:
+        value = float(e["syn_ratio"])
+        a["syn_ratio"] = value if a["syn_ratio"] is None else max(a["syn_ratio"], value)
     a["allocs"] = max(a["allocs"], int(d.get("allocs_per_min") or 0))
     a["active_ports"] = max(a["active_ports"], int(d.get("active_ports") or 0))
     a["pool"] = a["pool"] or e["pool"]

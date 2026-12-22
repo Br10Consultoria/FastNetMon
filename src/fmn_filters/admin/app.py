@@ -2340,7 +2340,9 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             backend = "ClickHouse" if click is not None else "MariaDB"
         except at.AttackError as exc:
             error = str(exc)
+        from ..soc_triage import assess as assess_soc
         for x in attacks:
+            x["triage"] = assess_soc(x)
             x["link"] = url_for("attack_detail", tz=tzname, **at.key_params(x))
         if a.get("export") == "csv" and not error:
             return attacks_csv(attacks, tz, tzname, fmt_ts, at)
@@ -2381,6 +2383,8 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             except Exception:
                 pass
             d = at.build_detail(cur, k, at.MariaFlows(cur, cfg["source"]), click, geo(), remote)
+            from ..soc_triage import assess as assess_soc
+            d["triage"] = assess_soc(d.get("attack"))
             # Correlacao somente leitura: F4 + scans + BGP + indicadores C2.
             # Dados incompletos nunca sao apresentados como ausência de ataques.
             try:

@@ -59,6 +59,7 @@ origem, destino, portas, IP privado do assinante e os IPs remotos.</p>
       <td class="num">{% if x.detection == 'nat' %}{{ x.allocs }} aloc./min<br><small>{{ x.active_ports }} portas</small>
           {% else %}{{ human(x.pps) }} pps<br><small>{{ mbps(x.mbps) }} Mbps · {{ x.remote_ips }} IPs</small>{% endif %}</td>
       <td><span class="pill sev-{{ x.severity }}">{{ x.severity }}</span><br><small>{{ x.rule }}</small>
+          {% if x.triage %}<br><small class="muted">Triagem: {{ x.triage.label }}</small>{% endif %}
           {% if x.vector %}<br><b><small>{{ x.vector }}</small></b>{% endif %}</td>
       <td><a href="{{ x.link }}">detalhe</a></td>
     </tr>
