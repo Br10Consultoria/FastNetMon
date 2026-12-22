@@ -32,6 +32,11 @@ origem, destino, portas, IP privado do assinante e os IPs remotos.</p>
 {% if note %}<p class="muted">{{ note }}</p>{% endif %}
 <section class="card">
   <h2>Revisão SOC de persistência — simulação sem Telegram</h2>
+  {% with soc_messages = get_flashed_messages(category_filter=['soc']) %}
+    {% for msg in soc_messages %}
+      <p class="flash" role="status">{{ msg }}</p>
+    {% endfor %}
+  {% endwith %}
   <p class="muted">Exibe a ultima janela 6h completa dos detectores comportamentais,
   independente dos filtros de ocorrências acima. Não cria ocorrências,
   não envia avisos e não identifica assinantes de IPs CGNAT públicos.</p>
