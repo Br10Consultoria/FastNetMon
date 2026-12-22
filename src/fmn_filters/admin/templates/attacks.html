@@ -35,7 +35,8 @@ origem, destino, portas, IP privado do assinante e os IPs remotos.</p>
   <p class="muted">Exibe a ultima janela 6h completa dos detectores comportamentais,
   independente dos filtros de ocorrências acima. Não cria ocorrências,
   não envia avisos e não identifica assinantes de IPs CGNAT públicos.</p>
-  <p><a href="{{ url_for('attacks_page', soc_preview='1', tz=form.tz) }}">Consultar última janela 6h (somente leitura)</a></p>
+  <p><a href="{{ url_for('attacks_page', soc_preview='1', tz=form.tz) }}">Consultar última janela 6h (somente leitura)</a>
+  · <a href="{{ url_for('attacks_page', soc_cases='1', tz=form.tz) }}">Casos SOC registrados</a></p>
   {% if soc_requested %}
     {% if soc_error %}
       <p class="warn">{{ soc_error }} Ausência de resultado não prova normalidade.</p>
@@ -70,6 +71,74 @@ origem, destino, portas, IP privado do assinante e os IPs remotos.</p>
         {% endfor %}
       </table></div>
       {% else %}<p class="muted">Sem candidatos nesta janela. Não comprova ausência de atividade.</p>{% endif %}
+      <form method="post" action="{{ url_for('attacks_page') }}">
+        {% include "_csrf.html" %}
+        <input type="hidden" name="tz" value="{{ form.tz }}">
+        <input type="hidden" name="soc_action" value="sync">
+        <button type="submit" class="secondary">Registrar casos qualificados desta janela</button>
+        <small class="muted">Grava somente casos SOC no MariaDB; repetir a mesma janela não duplica registros.
+        Não envia Telegram. Fechamentos manuais são preservados.</small>
+      </form>
+    {% endif %}
+  {% endif %}
+  {% if soc_cases_requested %}
+    <h3>Casos SOC persistidos — acompanhamento manual</h3>
+    <p class="muted">Somente os casos já registrados por ação explícita são exibidos.
+    Primeiro/último representam fins de janela UTC, não horários exatos das conexões.
+    Encerrar não bloqueia IP nem oculta nova observação: um novo sinal após encerramento será destacado.</p>
+    {% if soc_cases_error %}
+      <p class="warn">{{ soc_cases_error }}</p>
+    {% elif soc_cases %}
+      <div class="scroll"><table>
+        <tr><th>Identidade</th><th>Estado e observações</th><th>Última evidência</th><th>Revisão manual</th></tr>
+        {% for c in soc_cases %}
+        <tr>
+          <td><code>{{ c.ip }}</code><br>{{ c.direction|upper }} {{ c.protocol|upper }}/{{ c.port }} · {{ c.kind }}
+          <br><small class="muted">{{ c.network }} · caso {{ c.case_id[:12] }}</small>
+          <br><a href="{{ url_for('analysis',report_ip=c.ip,report_direction=c.direction,report_protocol=c.protocol) }}">Análise Avançada</a></td>
+          <td><b>{{ 'Novo' if c.state=='new' else 'Em análise' if c.state=='in_review' else 'Encerrado' }}</b>
+          {% if c.reappeared %}<br><strong>Atividade observada após encerramento — reavaliar</strong>{% endif %}
+          <br>{{ c.observation_count }} janela(s) registrada(s)
+          <br><small class="muted">Primeira: {{ c.first_seen_utc }} UTC
+          <br>Última: {{ c.last_seen_utc }} UTC</small></td>
+          <td>{{ c.last_peers }} origens · {{ c.last_records }} registros
+          <br>{{ c.last_qualified_hours }}/6 horas qualificadas
+          <br><small class="muted">{{ c.last_preview_status }}</small>
+          {% if c.reviewed_by %}<br><small class="muted">Revisado por {{ c.reviewed_by }} em {{ c.reviewed_at_utc }} UTC</small>{% endif %}
+          </td>
+          <td><form method="post" action="{{ url_for('attacks_page') }}">
+            {% include "_csrf.html" %}
+            <input type="hidden" name="soc_action" value="state">
+            <input type="hidden" name="case_id" value="{{ c.case_id }}">
+            <input type="hidden" name="tz" value="{{ form.tz }}">
+            <label>Estado
+              <select name="state">
+                <option value="new" {{ 'selected' if c.state=='new' }}>Novo</option>
+                <option value="in_review" {{ 'selected' if c.state=='in_review' }}>Em análise</option>
+                <option value="closed" {{ 'selected' if c.state=='closed' }}>Encerrado</option>
+              </select>
+            </label>
+            <label>Justificativa / nota (obrigatória para encerrar)
+              <input name="note" maxlength="500" value="{{ c.review_note }}" placeholder="Ex.: firewall restrito; verificar autenticações">
+            </label>
+            <button type="submit" class="secondary">Salvar decisão</button>
+          </form></td>
+        </tr>
+        {% endfor %}
+      </table></div>
+    {% else %}
+      <p class="muted">Nenhum caso persistido. Consulte a janela e registre apenas os qualificados.</p>
+    {% endif %}
+    {% if soc_decisions %}
+      <details><summary>Histórico recente de decisões SOC</summary>
+        <div class="scroll"><table>
+        <tr><th>UTC</th><th>Caso</th><th>Transição</th><th>Operador</th><th>Justificativa</th></tr>
+        {% for d in soc_decisions %}
+        <tr><td>{{ d.decided_at_utc }}</td><td><code>{{ d.case_id[:12] }}</code></td>
+        <td>{{ d.old_state }} → {{ d.new_state }}</td><td>{{ d.actor }}</td><td>{{ d.note }}</td></tr>
+        {% endfor %}
+        </table></div>
+      </details>
     {% endif %}
   {% endif %}
 </section>
