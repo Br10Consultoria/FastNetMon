@@ -2292,6 +2292,8 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             from .. import soc_case_store as sc
             from ..soc_notification_preview import preview as soc_preview
             action = request.form.get("soc_action", "")
+            if action not in ("sync", "state"):
+                abort(400, "Acao SOC desconhecida")
             tzpost = request.form.get("tz", "America/Sao_Paulo")
             if tzpost not in TZ_CHOICES:
                 tzpost = "America/Sao_Paulo"
@@ -2325,8 +2327,6 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                     if changed:
                         audit("soc_case_decision", "%s %s" % (case_id, state))
                     flash("Estado SOC atualizado." if changed else "Caso SOC sem mudanca.")
-                else:
-                    abort(400, "Acao SOC desconhecida")
             except ValueError as exc:
                 flash("SOC: %s" % exc)
             except Exception:
