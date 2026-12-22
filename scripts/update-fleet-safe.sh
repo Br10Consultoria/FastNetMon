@@ -138,6 +138,17 @@ fi
 if mariadb orbymon -NBe "SHOW TABLES LIKE 'orby_analysis_recent'" | grep -qx orby_analysis_recent; then
   mariadb-dump --single-transaction orbymon orby_analysis_recent > "$ARCHIVE/orby_analysis_recent.sql"
 fi
+# Casos SOC ja registrados e historico das decisoes sao dados persistentes
+# importantes: antes de migrar, salvaguardar estas tabelas quando existirem.
+SOC_BACKUP_TABLES=""
+for table in orby_soc_cases orby_soc_case_observations orby_soc_case_decisions; do
+  if mariadb orbymon -NBe "SHOW TABLES LIKE '$table'" | grep -qx "$table"; then
+    SOC_BACKUP_TABLES="$SOC_BACKUP_TABLES $table"
+  fi
+done
+if [[ -n "$SOC_BACKUP_TABLES" ]]; then
+  mariadb-dump --single-transaction orbymon $SOC_BACKUP_TABLES > "$ARCHIVE/orby_soc_cases.sql"
+fi
 echo "Backup: $ARCHIVE"
 
 echo "=== ATUALIZAR MAIN SEM REBASE OU RESET ==="
@@ -165,14 +176,31 @@ if command -v runuser >/dev/null && systemctl cat orbymon-admin.service >/dev/nu
 fi
 
 echo "=== MIGRACOES IDPOTENTES ==="
-for sql in saved_filters.sql analysis_views.sql scan_watch.sql udp_watch.sql investigation_cases.sql security_operations.sql; do
+for sql in saved_filters.sql analysis_views.sql scan_watch.sql udp_watch.sql investigation_cases.sql security_operations.sql soc_cases.sql; do
   mariadb orbymon < "$BASE/sql/$sql"
 done
+# O proprio coletor/simulador usa o usuario de /etc/orbymon/pipeline.env.
+# Restringir os grants a estas tabelas, sem acesso a NAT ou Telegram.
+SOC_DB_USER=$(sed -n 's/^ORBYMON_DB_USER=//p' /etc/orbymon/pipeline.env | tr -d "\\"' " | head -n 1)
+[[ "$SOC_DB_USER" =~ ^[A-Za-z0-9_]+$ ]] || {
+  echo "Usuario SOC do pipeline invalido." >&2; exit 1;
+}
+SOC_DB_HOSTS=$(mariadb -NBe "SELECT Host FROM mysql.user WHERE User='$SOC_DB_USER'")
+[[ -n "$SOC_DB_HOSTS" ]] || { echo "Usuario do pipeline ausente no MariaDB." >&2; exit 1; }
+while IFS= read -r host; do
+  [[ "$host" =~ ^[A-Za-z0-9_.:%-]+$ ]] || { echo "Host MariaDB invalido" >&2; exit 1; }
+  for table in orby_soc_cases orby_soc_case_observations orby_soc_case_decisions; do
+    mariadb -e "GRANT SELECT,INSERT,UPDATE ON orbymon.$table TO '$SOC_DB_USER'@'$host'"
+  done
+done <<< "$SOC_DB_HOSTS"
 if [[ "$(mariadb -NBe "SELECT COUNT(*) FROM mysql.user WHERE User='orbymon_admin' AND Host='127.0.0.1'")" == 1 ]]; then
   mariadb -e "GRANT SELECT, INSERT, UPDATE, DELETE ON orbymon.orby_analysis_views TO 'orbymon_admin'@'127.0.0.1'"
   mariadb -e "GRANT SELECT, INSERT, UPDATE, DELETE ON orbymon.orby_analysis_recent TO 'orbymon_admin'@'127.0.0.1'"
   mariadb -e "GRANT SELECT, INSERT ON orbymon.orby_investigation_notes TO 'orbymon_admin'@'127.0.0.1'"
   mariadb -e "GRANT SELECT, INSERT ON orbymon.orby_udp_investigation_notes TO 'orbymon_admin'@'127.0.0.1'"
+  mariadb -e "GRANT SELECT, INSERT, UPDATE ON orbymon.orby_soc_cases TO 'orbymon_admin'@'127.0.0.1'"
+  mariadb -e "GRANT SELECT, INSERT ON orbymon.orby_soc_case_observations TO 'orbymon_admin'@'127.0.0.1'"
+  mariadb -e "GRANT SELECT, INSERT ON orbymon.orby_soc_case_decisions TO 'orbymon_admin'@'127.0.0.1'"
 fi
 
 if [[ "$DASHBOARDS" -eq 1 ]]; then
