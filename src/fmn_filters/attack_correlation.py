@@ -135,6 +135,46 @@ def correlate(cur, key, attack):
                           min(len(rows), 10)
             })
 
+    # Achados horários do detector comportamental: o mesmo NetStream pode
+    # alimentar F4/scan/comportamento; nao tratar isto como evidencia independente.
+    # A observacao comportamental registra IPs publicos nos fluxos de borda.
+    # Um subscriber_ip privado nao pode ser inferido deste IP publico sem NAT.
+    behavior = False
+    if not subscriber:
+        # Cada achado agrega a hora (bucket_end - 1h, bucket_end]. Selecionar
+        # apenas horas que se sobrepoem a janela UTC do incidente, nao todo o dia.
+        hour_after = end + timedelta(hours=1)
+        coverage = query("Cobertura comportamental",
+                         "SELECT COUNT(*) FROM orby_behavior_windows "
+                         "WHERE bucket_end>%s AND bucket_end<%s",
+                         (start, hour_after))
+        if not coverage or not coverage[0][0]:
+            missing.append("Cobertura comportamental: sem janelas horarias processadas")
+        sql = ("SELECT bucket_end,protocol,kind,port,peers,slices,records "
+               "FROM orby_behavior_findings WHERE bucket_end>%s AND bucket_end<%s "
+               "AND direction=%s AND ip=%s")
+        args = (start, hour_after, direction, ip)
+        if key["protocol"] in ("tcp", "udp"):
+            sql += " AND protocol=%s"
+            args += (key["protocol"],)
+        sql += " ORDER BY bucket_end DESC,records DESC LIMIT 11"
+        rows = query("Achados comportamentais", sql, args)
+        if len(rows) > 10:
+            missing.append("Achados comportamentais: resultado limitado")
+        for at, proto, kind, port, peers, slices, records in rows[:10]:
+            sig = ("behavior", at, str(proto), str(kind), int(port))
+            if sig in seen:
+                continue
+            seen.add(sig)
+            behavior = True
+            signals.append({
+                "family": "behavior", "title": "Padrao comportamental horario (%s)" %
+                ("persistente" if kind == "persistent" else "distribuido" if kind == "distributed" else str(kind)),
+                "detail": ("%s/%s · %s pares remotos · %s fatias de 10min · %s registros amostrados · "
+                           "hora ate %s UTC; mesma origem NetStream, nao confirma ataque" %
+                           (proto, port, peers, slices, records, at))
+            })
+
     # Estado das fontes de IOC: um feed desatualizado nao equivale a
     # ausencia de contatos maliciosos.
     feed_rows = query("Saude das fontes C2",
@@ -161,7 +201,7 @@ def correlate(cur, key, attack):
         assessment = "Sinais concordantes F4/filtro + DDoS BGP — priorizar revisão"
     elif flow_signal and severity in ("critical", "high"):
         assessment = "Regra de tráfego de severidade alta — revisar evidências"
-    elif scanning or bgp:
+    elif scanning or bgp or behavior:
         assessment = "Padrão adicional observado — revisar evidências"
     else:
         assessment = "Sem corroboração adicional comprovada"
@@ -181,6 +221,10 @@ def correlate(cur, key, attack):
         )
     if botnet:
         limitations.append("Correspondências C2 usam primeiro/último registro agregado; não provam coincidência exata do minuto.")
+    if subscriber:
+        limitations.append("Achados comportamentais por IP publico nao foram atribuidos a este assinante privado sem correspondencia NAT verificavel.")
+    if behavior:
+        limitations.append("Comportamento horario e F4/varreduras podem usar o mesmo NetStream; observacoes nao confirmam ataque nem sucesso de login.")
     return dict(assessment=assessment, signals=signals[:30],
                 missing=sorted(set(missing)), limitations=limitations,
                 direction=direction, corroborated=bool(flow_signal and (scan_attributable or bgp)),
