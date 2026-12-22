@@ -2346,9 +2346,22 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             x["link"] = url_for("attack_detail", tz=tzname, **at.key_params(x))
         if a.get("export") == "csv" and not error:
             return attacks_csv(attacks, tz, tzname, fmt_ts, at)
+        # Consulta opt-in na pagina JA existente. Sem novas rotas, eventos,
+        # agendamentos ou Telegram. Nao executa em cada carregamento normal.
+        soc_end, soc_items, soc_error = None, [], None
+        soc_requested = a.get("soc_preview") == "1"
+        if soc_requested and not error:
+            try:
+                from ..soc_notification_preview import preview as soc_preview
+                soc_end, soc_items = store.with_connection(lambda db: soc_preview(db.cursor()))
+            except Exception:
+                app.logger.exception("Falha ao simular a revisao SOC em modo leitura")
+                soc_error = "Simulacao SOC indisponivel: verificar cobertura 6h ou consultas MariaDB."
         return render_template("attacks.html", form=form, attacks=attacks, total=total, error=error, note=note,
                                customers=customers, rules=rules, tz=tz, tz_choices=TZ_CHOICES, ts=fmt_ts,
-                               human=at.human, mbps=at.mbps, scope_pt=at.SCOPE_PT, backend=backend)
+                               human=at.human, mbps=at.mbps, scope_pt=at.SCOPE_PT, backend=backend,
+                               soc_requested=soc_requested, soc_end=soc_end, soc_items=soc_items,
+                               soc_error=soc_error)
 
     @app.route("/ataques/detalhe")
     def attack_detail():
