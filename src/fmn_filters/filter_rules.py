@@ -301,7 +301,7 @@ def usual_days(definition):
 
 
 def simulate(flow_dir, expr, definition, table, now, minutes=30, budget=40.0, usual_fn=None, direction="any",
-             cfg=None):
+             cfg=None, available_minutes=None):
     """Mede o filtro nos ultimos `minutes` e mostra em quais minutos a regra dispararia (sem gravar nada).
     usual_fn(minuto, dias): amostras gravadas do mesmo horario (sem ela, o 'habitual' nao dispara)."""
     days = usual_days(definition)
@@ -309,7 +309,12 @@ def simulate(flow_dir, expr, definition, table, now, minutes=30, budget=40.0, us
     per, metric = definition.get("per", "total"), definition["conditions"][0]["metric"]
     t0 = time.monotonic()
     points, hist, streak = [], [], 0
-    for minute, files in minute_files(flow_dir, now - timedelta(minutes=minutes), now).items():
+    observed = available_minutes if available_minutes is not None else minute_files(
+        flow_dir, now - timedelta(minutes=minutes), now)
+    start = now - timedelta(minutes=minutes)
+    for minute, files in observed.items():
+        if minute < start:
+            continue
         if time.monotonic() - t0 > budget:
             break
         sample = measure(flow_dir, files, expanded, per=per, metric=metric)
@@ -415,7 +420,8 @@ def save_sample(cur, rule_id, minute, sample, matched, limit):
     cur.execute(SAMPLE_SQL_OLD, row)
 
 
-def evaluate_rule(db, rule, flow_dir, table, now, scopes=None, source="huawei", log=print, cfg=None):
+def evaluate_rule(db, rule, flow_dir, table, now, scopes=None, source="huawei", log=print, cfg=None,
+                  available_minutes=None):
     """Processa os minutos pendentes de uma regra. Retorna lista de acoes (aberto/encerrado)."""
     cur = db.cursor()
     d = rule["definition"]
@@ -424,7 +430,10 @@ def evaluate_rule(db, rule, flow_dir, table, now, scopes=None, source="huawei", 
     since = max(since, now - CATCH_UP)
     expanded = edge_filter(fq.expand(rule["expr"], table), rule.get("direction", "any"), cfg)
     per, metric = d.get("per", "total"), d["conditions"][0]["metric"]
-    minutes = minute_files(flow_dir, since, now)
+    # Mesmo conjunto de arquivos fechados para todas as regras desta rodada.
+    # O recorte por regra respeita o last_bucket/catch-up individual.
+    observed = available_minutes if available_minutes is not None else minute_files(flow_dir, since, now)
+    minutes = {minute: files for minute, files in observed.items() if minute >= since}
     windows = [c["window"] for c in d["conditions"] if c["op"] in AVG_OPS] + [0]
     days = usual_days(d)
     actions = []
@@ -596,12 +605,16 @@ def run(db, cfg, profile, flow_root, now=None, telegram=None, formatter=None, re
     rules = load_rules(cur)
     started = time.monotonic()
     actions = []
+    # Uma leitura de metadados do diretorio por rodada em vez de uma por regra.
+    # Nao altera filtros, resultados de nfdump, estados ou gravacoes.
+    available_minutes = minute_files(flow_dir, now - CATCH_UP, now) if rules else {}
     for rule in rules:
         if time.monotonic() - started > budget:
             log("tempo esgotado: regras restantes ficam para o proximo minuto")
             break
         try:
-            actions += evaluate_rule(db, rule, flow_dir, table, now, scopes, cfg["source"], log, cfg)
+            actions += evaluate_rule(db, rule, flow_dir, table, now, scopes, cfg["source"], log, cfg,
+                                     available_minutes=available_minutes)
         except (fq.QueryError, ValueError) as exc:
             db.rollback()
             set_error(db, rule["id"], str(exc))
@@ -620,12 +633,14 @@ def test_all(db, cfg, profile, flow_root, minutes=60, now=None, budget=40.0, log
     table = fq.macros(cfg, profile)
     flow_dir = Path(flow_root) / cfg["source"]
     out = []
+    # A simulacao tambem reutiliza a mesma lista de minutos/arquivos entre filtros.
+    available_minutes = minute_files(flow_dir, now - timedelta(minutes=minutes), now)
     for rule in load_rules(db.cursor(), only_enabled=False):
         d = rule["definition"]
         rule_started = time.monotonic()
         try:
             pts = simulate(flow_dir, rule["expr"], d, table, now, minutes, budget, direction=rule["direction"],
-                           cfg=cfg)
+                           cfg=cfg, available_minutes=available_minutes)
         except (fq.QueryError, ValueError) as exc:
             out.append({"nome": rule["name"], "ligado": bool(rule["enabled"]), "erro": str(exc)[:160],
                         "duracao_s": round(time.monotonic() - rule_started, 3)})
