@@ -1522,6 +1522,33 @@ class PanelTests(unittest.TestCase):
         self.assertIn("originado", body[1])
         self.assertIn("01/11/2026", body[1])
 
+    def test_soc_preview_opt_in_na_pagina_existente_sem_disparar_telegram(self):
+        from fmn_filters import soc_notification_preview as soc
+        self.login()
+        item = dict(ip="187.87.201.139", direction="in", protocol="tcp", port=3389,
+                    peers=51, slices=36, qualified_hours=6,
+                    status="REVISAO_MANUAL_PRIORITARIA",
+                    reason="Persistencia forte sem F4; revisar firewall e logs.",
+                    network="Rede propria", kind="distributed", records=732)
+        with mock.patch.object(soc, "preview", return_value=(
+                datetime(2026, 12, 22, 14), [item])) as run:
+            ordinary = self.c.get("/ataques?tz=UTC")
+            self.assertEqual(ordinary.status_code, 200)
+            self.assertEqual(run.call_count, 0)
+            self.assertIn("Consultar última janela 6h".encode(), ordinary.data)
+            page = self.c.get("/ataques?tz=UTC&soc_preview=1")
+            self.assertEqual(page.status_code, 200, page.data[:300])
+            self.assertEqual(run.call_count, 1)
+            self.assertIn(b"187.87.201.139", page.data)
+            self.assertIn(b"3389", page.data)
+            self.assertIn("Revisão manual prioritária".encode(), page.data)
+            self.assertIn("Análise Avançada".encode(), page.data)
+            self.assertIn(b"0 avisos enviados", page.data)
+            csv = self.c.get("/ataques?tz=UTC&soc_preview=1&export=csv")
+            self.assertEqual(csv.status_code, 200)
+            self.assertEqual(run.call_count, 1)  # exportacao nao consulta SOC
+        self.assertEqual(self.sent, [])
+
     def test_attacks_page_and_detail(self):
         from fmn_filters import attacks as at
         self.login()
