@@ -35,10 +35,11 @@ Preparar relatório de IP público/porta na Análise Avançada</a>
 
 {% if d.correlation %}
 <section class="card">
-  <h2>Correlação de detecções — entrada / saída / C2</h2>
+  <h2>Correlação de detecções — entrada / saída / comportamento / C2</h2>
   <p><strong>{{ d.correlation.assessment }}</strong></p>
   <p class="muted">A avaliação cruza evidências na janela UTC do incidente. Concordância entre filtros
-  do mesmo NetStream não equivale a sensores independentes e não produz um veredito automático.</p>
+  do mesmo NetStream não equivale a sensores independentes e não produz um veredito automático.
+  Os achados comportamentais cobrem horas completas; o IP público de CGNAT não identifica assinantes.</p>
   {% for s in d.correlation.signals %}
   <p><b>{{ s.title }}</b> — {{ s.detail }}</p>
   {% else %}
