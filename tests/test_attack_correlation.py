@@ -187,6 +187,37 @@ class Tests(unittest.TestCase):
         self.assertEqual(result["long_history"], [])
         self.assertFalse(any("orby_behavior_long_" in sql for sql, _ in c.calls))
 
+    def test_inbound_service_port_is_matched_in_hour_and_long_history(self):
+        at = datetime(2026, 12, 21, 12)
+        k = {**self.key, "entity": "187.87.201.139", "direction": "in",
+             "local_port": 3389, "remote_port": 0}
+        c = LongCursor(
+            states={6: [(at, "complete", 6, "")]},
+            findings={6: [("tcp", "distributed", 3389, 47, 36, 705,
+                           '{"active_hours":6,"hourly_qualified":6,"low_volume":false}')]})
+        correlate(c, k, self.attack)
+        hourly = [(sql, args) for sql, args in c.calls if "FROM orby_behavior_findings" in sql]
+        long = [(sql, args) for sql, args in c.calls if "FROM orby_behavior_long_findings" in sql]
+        self.assertIn("AND protocol=%s AND port=%s", hourly[0][0])
+        self.assertEqual(hourly[0][1][-2:], ("tcp", 3389))
+        self.assertIn("AND protocol=%s AND port=%s", long[0][0])
+        self.assertEqual(long[0][1][-2:], ("tcp", 3389))
+
+    def test_outbound_port_uses_remote_service_not_source_nat_port(self):
+        at = datetime(2026, 12, 21, 12)
+        k = {**self.key, "entity": "45.238.171.6", "direction": "out",
+             "local_port": 50321, "remote_port": 22}
+        c = LongCursor(states={6: [(at, "complete", 6, "")]})
+        correlate(c, k, self.attack)
+        hourly = next((sql, args) for sql, args in c.calls
+                      if "FROM orby_behavior_findings" in sql)
+        long = next((sql, args) for sql, args in c.calls
+                    if "FROM orby_behavior_long_findings" in sql)
+        self.assertEqual(hourly[1][-1], 22)
+        self.assertEqual(long[1][-1], 22)
+        self.assertNotIn(50321, hourly[1])
+        self.assertNotIn(50321, long[1])
+
     def test_long_warming_or_policy_does_not_read_findings(self):
         at = datetime(2026, 12, 21, 12)
         c = LongCursor(
