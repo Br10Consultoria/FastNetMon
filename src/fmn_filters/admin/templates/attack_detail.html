@@ -30,6 +30,12 @@ Preparar relatório de IP público/porta na Análise Avançada</a>
   <p>{{ d.triage.reason }}</p>
   {% for note in d.triage.notes %}<p class="muted">{{ note }}</p>{% endfor %}
   <p class="muted">A severidade historica da regra e mantida. Esta triagem nao altera alertas, NAT ou mitigacao.</p>
+  {% if d.priority %}
+  <h3>Prioridade operacional — classificacao visual</h3>
+  <p><strong>{{ d.priority.label }}</strong> — {{ d.priority.reason }}</p>
+  {% for note in d.priority.notes %}<p class="muted">{{ note }}</p>{% endfor %}
+  <p class="muted">Nao gera Telegram, nao confirma ataque e nao altera a classificacao historica da regra.</p>
+  {% endif %}
 </section>
 {% endif %}
 
