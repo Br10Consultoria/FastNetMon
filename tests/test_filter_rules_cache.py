@@ -9,7 +9,7 @@ from fmn_filters import filter_rules as fr
 class CacheFilesTests(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2026, 12, 22, 3, 20)
-        self.rule = {"id": 1, "name": "Teste", "expr": "any", "direction": "in",
+        self.rule = {"id": 1, "name": "Teste", "enabled": 1, "expr": "any", "direction": "in",
                      "severity": "warning", "definition": {
                          "logic": "and", "conditions": [{"metric": "mbps", "op": "gt", "value": 1}],
                          "per": "total", "consecutive": 2, "resolve_after": 5,
