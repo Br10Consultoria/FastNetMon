@@ -85,21 +85,34 @@ def classify(item, now, f4_times=(), earlier=(), f4_complete=True, prior_complet
         result["status"] = "DADOS_INCOMPLETOS"
         result["reason"] = "Consulta de ocorrencias F4 excedeu limite; nao inferir ausencia."
         return result
-    if not _has_f4(f4_times, now):
-        result["status"] = "SEM_F4_CORRESPONDENTE"
-        result["reason"] = ("Persistencia forte, mas nenhuma ocorrencia F4 exata de entrada "
-                            "com mesma porta/IP/protocolo na janela 6h.")
-        return result
     if not prior_complete:
         result["status"] = "DADOS_INCOMPLETOS"
         result["reason"] = "Historico anterior excedeu limite; deduplicacao inconclusiva."
         return result
+
+    # O F4 antigo permanece desligado por seguranca. Persistencia forte
+    # sem F4 nao e silencio operacional: aparece para investigacao HUMANA,
+    # mas NUNCA como proposta de Telegram. Dedup tambem nessa modalidade.
+    has_f4 = _has_f4(f4_times, now)
     for at, prior in earlier:
-        if _strong(prior) and _has_f4(f4_times, at):
+        if not _strong(prior):
+            continue
+        if has_f4 and _has_f4(f4_times, at):
             result["status"] = "REPETIDO_NA_SIMULACAO"
             result["reason"] = ("Mesma identidade de alvo/porta com F4 e persistencia 6h "
                                 "ja qualificados no historico observado; suprimir repeticao.")
             return result
+        if not has_f4:
+            result["status"] = "REVISAO_MANUAL_REPETIDA"
+            result["reason"] = ("Persistencia forte ja observada no historico de 24h "
+                                "para o mesmo alvo/servico; sem F4 correspondente. "
+                                "Nenhum Telegram proposto.")
+            return result
+    if not has_f4:
+        result["status"] = "REVISAO_MANUAL_PRIORITARIA"
+        result["reason"] = ("Persistencia distribuida forte 6h, mas sem evento F4 exato. "
+                            "Revisar firewall e logs do destino; nao enviar Telegram.")
+        return result
     result["status"] = "NOVO_NA_SIMULACAO"
     result["reason"] = ("Persistencia distribuida forte 6h e ocorrencia F4 exata. "
                         "Somente proposta de revisao humana; nao comprova ataque.")
@@ -199,8 +212,8 @@ def main():
                               proposals=results), ensure_ascii=False))
     else:
         print("SOC SIMULACAO SOMENTE LEITURA | UTC fim=%s | avisos_enviados=0" % end)
-        print("NOVO = primeira qualificacao no historico consultado; NAO e primeira "
-              "atividade real, nem ataque confirmado.")
+        print("NOVO = proposta F4 na simulacao; REVISAO_MANUAL = comportamento "
+              "forte sem F4 (nenhum aviso proposto). Historico nao comprova ataque.")
         for r in results:
             print("%-23s %-3s/%-5s %-23s origens=%-4s horas=%s "
                   "motivo=%s" % (r["ip"], r["protocol"], r["port"], r["status"],
