@@ -80,6 +80,54 @@ class Tests(unittest.TestCase):
         self.assertIn("cpe_ip=%s", c2[0])
         self.assertNotIn("public_ip=%s", c2[0])
 
+    def test_inbound_behavior_matches_target_and_hour_without_confirming(self):
+        k = {**self.key, "entity": "187.87.201.139", "direction": "in"}
+        bucket = datetime(2026, 12, 21, 12, 0)
+        c = Cursor({
+            "orby_behavior_windows": [(1,)],
+            "orby_behavior_findings": [(bucket, "tcp", "distributed", 3389, 20, 6, 94)],
+        })
+        result = correlate(c, k, self.attack)
+        signals = [s for s in result["signals"] if s["family"] == "behavior"]
+        self.assertEqual(len(signals), 1)
+        self.assertIn("3389", signals[0]["detail"])
+        self.assertIn("20 pares", signals[0]["detail"])
+        self.assertFalse(result["corroborated"])
+        self.assertEqual(result["verdict"], "investigacao_humana")
+        sql, args = next((sql, args) for sql, args in c.calls if "FROM orby_behavior_findings" in sql)
+        self.assertIn("direction=%s AND ip=%s AND protocol=%s", sql)
+        self.assertEqual(args[2:], ("in", "187.87.201.139", "tcp"))
+        self.assertIn("LIMIT 11", sql)
+
+    def test_partner_public_behavior_never_attributed_to_subscriber(self):
+        k = {**self.key, "entity": "45.238.171.6", "direction": "out"}
+        c = Cursor({
+            "orby_behavior_windows": [(1,)],
+            "orby_behavior_findings": [(datetime(2026, 12, 21, 12), "tcp", "persistent", 22, 30, 3, 44)],
+        })
+        result = correlate(c, k, self.attack)
+        self.assertTrue(any(s["family"] == "behavior" for s in result["signals"]))
+        self.assertFalse(result["corroborated"])
+        self.assertTrue(any("mapeamento NAT" in s for s in result["limitations"]))
+
+    def test_private_subscriber_skips_public_behavior_without_nat_mapping(self):
+        k = {**self.key, "entity": "100.80.6.13", "entity_col": "subscriber_ip"}
+        c = Cursor({
+            "orby_behavior_windows": [(1,)],
+            "orby_behavior_findings": [(datetime(2026, 12, 21, 12), "tcp", "persistent", 22, 30, 3, 44)],
+        })
+        result = correlate(c, k, self.attack)
+        self.assertFalse(any("orby_behavior_findings" in sql for sql, _ in c.calls))
+        self.assertFalse(any(s["family"] == "behavior" for s in result["signals"]))
+        self.assertTrue(any("sem correspondencia NAT" in s for s in result["limitations"]))
+
+    def test_behavior_unavailable_is_unknown_not_clean(self):
+        c = Cursor(broken=("orby_behavior_findings",))
+        result = correlate(c, self.key, self.attack)
+        self.assertIn("Achados comportamentais", result["missing"])
+        self.assertIn("Cobertura comportamental: sem janelas horarias processadas", result["missing"])
+        self.assertIn("fontes incompletas", result["assessment"])
+
     def test_source_failure_is_incomplete_not_clean(self):
         r = correlate(Cursor(broken=("orby_scan_findings",)), self.key, self.attack)
         self.assertIn("fontes incompletas", r["assessment"])
