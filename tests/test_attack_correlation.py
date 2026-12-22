@@ -22,6 +22,23 @@ class Cursor:
         return self.result
 
 
+class LongCursor(Cursor):
+    """Falso banco que diferencia estados e achados para 6/24 horas."""
+    def __init__(self, states=None, findings=None):
+        super().__init__()
+        self.states = states or {}
+        self.findings = findings or {}
+
+    def execute(self, sql, args):
+        self.calls.append((sql, args))
+        if "FROM orby_behavior_long_windows" in sql:
+            self.result = self.states.get(args[0], [])
+        elif "FROM orby_behavior_long_findings" in sql:
+            self.result = self.findings.get(args[0], [])
+        else:
+            self.result = []
+
+
 class Tests(unittest.TestCase):
     def setUp(self):
         end = datetime(2026, 12, 21, 12, 10)
@@ -127,6 +144,80 @@ class Tests(unittest.TestCase):
         self.assertIn("Achados comportamentais", result["missing"])
         self.assertIn("Cobertura comportamental: sem janelas horarias processadas", result["missing"])
         self.assertIn("fontes incompletas", result["assessment"])
+
+    def test_long_6h_complete_and_24h_warming_are_observation_only(self):
+        at = datetime(2026, 12, 21, 12)
+        c = LongCursor(
+            states={6: [(at, "complete", 6, "")],
+                    24: [(at, "warming", 14, "Cobertura incompleta: 14/24 horas")]},
+            findings={6: [("tcp", "distributed", 3389, 47, 36, 705,
+                           '{"active_hours":6,"hourly_qualified":6,"low_volume":false}')]})
+        key = {**self.key, "entity": "187.87.201.139", "direction": "in"}
+        result = correlate(c, key, {"detection": "c2", "severity": "critical"})
+        self.assertFalse(result["corroborated"])
+        self.assertEqual(result["verdict"], "investigacao_humana")
+        self.assertEqual([h["state"] for h in result["long_history"]], ["complete", "warming"])
+        self.assertEqual(len(result["long_history"][0]["findings"]), 1)
+        self.assertEqual(result["long_history"][0]["findings"][0]["qualified_hours"], 6)
+        self.assertEqual(result["long_history"][0]["findings"][0]["peers"], 47)
+        self.assertEqual(result["long_history"][1]["findings"], [])
+        self.assertTrue(any("6/24h" in x for x in result["limitations"]))
+        sql, args = next((sql, args) for sql, args in c.calls
+                         if "FROM orby_behavior_long_findings" in sql)
+        self.assertIn("bucket_end=%s AND direction=%s AND ip=%s AND protocol=%s", sql)
+        self.assertEqual(args, (6, at, "in", "187.87.201.139", "tcp"))
+        self.assertEqual(len([1 for sql, _ in c.calls
+                              if "FROM orby_behavior_long_findings" in sql]), 1)
+
+    def test_long_24h_complete_succeeds_when_6h_window_absent(self):
+        at = datetime(2026, 12, 21, 12)
+        c = LongCursor(
+            states={24: [(at, "complete", 24, "")]},
+            findings={24: [("tcp", "persistent", 22, 83, 16, 94,
+                            '{"active_hours":10,"hourly_qualified":2,"low_volume":false}')]})
+        result = correlate(c, self.key, self.attack)
+        self.assertEqual([h["state"] for h in result["long_history"]], ["absent", "complete"])
+        self.assertEqual(result["long_history"][1]["findings"][0]["active_hours"], 10)
+        self.assertFalse(result["corroborated"])
+
+    def test_long_history_does_not_lookup_private_subscriber(self):
+        k = {**self.key, "entity": "100.80.6.13", "entity_col": "subscriber_ip"}
+        c = LongCursor(states={6: [(self.key["end"], "complete", 6, "")]})
+        result = correlate(c, k, self.attack)
+        self.assertEqual(result["long_history"], [])
+        self.assertFalse(any("orby_behavior_long_" in sql for sql, _ in c.calls))
+
+    def test_long_warming_or_policy_does_not_read_findings(self):
+        at = datetime(2026, 12, 21, 12)
+        c = LongCursor(
+            states={6: [(at, "policy", 6, "Politica alterada")],
+                    24: [(at, "warming", 14, "Faltam horas")]},
+            findings={6: [("tcp", "persistent", 22, 83, 16, 94,
+                           '{"active_hours":6,"hourly_qualified":6,"low_volume":false}')]})
+        result = correlate(c, self.key, self.attack)
+        self.assertEqual([h["findings"] for h in result["long_history"]], [[], []])
+        self.assertFalse(any("FROM orby_behavior_long_findings" in sql for sql, _ in c.calls))
+
+    def test_long_malformed_detail_is_incomplete_not_high_confidence(self):
+        at = datetime(2026, 12, 21, 12)
+        c = LongCursor(
+            states={6: [(at, "complete", 6, "")]},
+            findings={6: [("tcp", "persistent", 22, 83, 16, 94, "not valid json")]})
+        result = correlate(c, self.key, self.attack)
+        self.assertFalse(result["corroborated"])
+        self.assertEqual(result["long_history"][0]["findings"], [])
+        self.assertIn("Historico comportamental 6h: detalhe de achado invalido", result["missing"])
+
+    def test_long_queries_are_time_bounded_and_do_not_look_days_ahead(self):
+        c = LongCursor()
+        correlate(c, self.key, self.attack)
+        coverage = [(sql, args) for sql, args in c.calls
+                    if "FROM orby_behavior_long_windows" in sql]
+        self.assertEqual(len(coverage), 2)
+        for sql, args in coverage:
+            self.assertIn("ORDER BY bucket_end DESC LIMIT 1", sql)
+            self.assertEqual(args[1], self.key["start"]-timedelta(minutes=10))
+            self.assertEqual(args[2], self.key["end"]+timedelta(minutes=70))
 
     def test_source_failure_is_incomplete_not_clean(self):
         r = correlate(Cursor(broken=("orby_scan_findings",)), self.key, self.attack)
