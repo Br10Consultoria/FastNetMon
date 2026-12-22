@@ -2297,8 +2297,18 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 tzpost = "America/Sao_Paulo"
             try:
                 if action == "sync":
+                    from datetime import datetime as soc_datetime
+                    raw_end = request.form.get("bucket_end", "")
+                    try:
+                        requested_end = soc_datetime.strptime(raw_end, "%Y-%m-%dT%H:%M:%S")
+                    except ValueError:
+                        raise ValueError("Fim da janela UTC invalido; consulte novamente a janela")
+                    if requested_end.minute or requested_end.second:
+                        raise ValueError("Fim da janela deve ser uma hora cheia UTC")
                     def register(db):
-                        end, items = soc_preview(db.cursor())
+                        # Registrar exatamente a janela exibida no momento do clique;
+                        # nao trocar silenciosamente de janela ao virar a hora.
+                        end, items = soc_preview(db.cursor(), requested_end)
                         return end, sc.sync(db, end, items)
                     end, saved = store.with_connection(register)
                     audit("soc_cases_sync", "%s UTC: %s casos, %s observacoes novas" %
