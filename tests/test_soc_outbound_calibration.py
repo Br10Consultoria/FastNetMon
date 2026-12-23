@@ -19,6 +19,11 @@ class Cur:
         self.end = end
         self.rows = []
         self.sql = []
+        self.scan_windows = [(datetime(2026, 12, 23, 4),),
+                             (datetime(2026, 12, 23, 4, 10),)]
+        self.scan_findings = [
+            (datetime(2026, 12, 23, 4), "45.238.171.121", "horizontal", "22")
+        ]
 
     def execute(self, sql, args=()):
         self.sql.append((sql, args))
@@ -28,6 +33,10 @@ class Cur:
             self.rows = list(self.windows)
         elif "orby_behavior_long_findings" in sql:
             self.rows = list(self.candidates)
+        elif "orby_scan_windows" in sql:
+            self.rows = list(self.scan_windows)
+        elif "orby_scan_findings" in sql:
+            self.rows = list(self.scan_findings)
         else:
             raise AssertionError("SELECT inesperado: " + sql)
 
@@ -103,6 +112,9 @@ class TestOutboundCalibration(unittest.TestCase):
         self.assertEqual(report["signature_count"], 3)
         self.assertEqual(report["source_count"], 2)
         self.assertEqual(report["snapshot_rows_checked"], 9)
+        self.assertEqual(report["scan_windows_observed"], 2)
+        self.assertEqual(report["scan_windows_expected"], 144)
+        self.assertEqual(report["scan_findings_observed"], 1)
         ip121 = next(r for r in report["sources"] if r["ip"].endswith(".121"))
         self.assertEqual(ip121["scope"], "pool CGNAT configurado")
         self.assertEqual(ip121["candidate_blocks"], 2)
@@ -113,11 +125,17 @@ class TestOutboundCalibration(unittest.TestCase):
         self.assertEqual(ip121["same_target_multiport_slices"], 1)
         self.assertEqual(ip121["different_destinations"], 4)
         self.assertEqual(ip121["max_qualified_hours"], 2)
+        self.assertEqual(ip121["scan_tcp_findings"], 1)
+        self.assertEqual(ip121["scan_tcp_kinds"], ["horizontal"])
+        self.assertEqual(ip121["scan_tcp_window_count"], 1)
         ip120 = next(r for r in report["sources"] if r["ip"].endswith(".120"))
         self.assertEqual(ip120["observed_slices"], 2)
         self.assertEqual(ip120["multiport_slices"], 0)
         self.assertEqual(ip120["same_target_multiport_slices"], 0)
         self.assertEqual(ip120["scope"], "protegido sem papel confirmado")
+        self.assertEqual(ip120["scan_tcp_findings"], 0)
+        self.assertTrue(any("nao sao provas independentes" in w
+                            for w in report["warnings"]))
         self.assertEqual(report["alerts_sent"], 0)
         for sql, _ in cur.sql:
             self.assertTrue(sql.startswith("SET STATEMENT max_statement_time=3 FOR SELECT"), sql)
