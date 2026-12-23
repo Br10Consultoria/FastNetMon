@@ -65,6 +65,78 @@ selecione um modelo salvo e informe somente IP e período.</p>
     {% endif %}
   {% endif %}
 </section>
+<section class="card" id="soc-outbound">
+  <h2>Calibração experimental de saída — sem notificações</h2>
+  <p class="muted">Quatro blocos de 6h <b>sem sobreposição</b>, com snapshots horários já salvos.
+  Analisa fontes públicas pré-selecionadas e simultaneidade de portas/destinos por fatia de 10 minutos.
+  Somente consulta; não altera F4, limiares, CGNAT, casos, Telegram ou mitigação.</p>
+  <form method="get" action="{{ url_for('analysis') }}" class="inline">
+    <input type="hidden" name="soc_outbound" value="1">
+    <label>IP público opcional
+      <input name="soc_outbound_ip" value="{{ soc_outbound_ip }}" placeholder="45.238.171.121">
+    </label>
+    <label>Fim UTC (opcional)
+      <input name="soc_outbound_end" value="{{ soc_outbound_end }}" placeholder="2026-12-23T11:00:00">
+    </label>
+    <button type="submit" class="secondary">Auditar saída (24h)</button>
+  </form>
+  <p class="muted">Se o fim estiver vazio, utiliza a última janela 6h completa.
+  Use o horário UTC exato no formato YYYY-MM-DDTHH:00:00; snapshots têm retenção limitada.</p>
+  {% if soc_outbound_requested %}
+    {% if soc_outbound_error %}
+      <p class="warn">Calibração indisponível: {{ soc_outbound_error }}. Não interpretar como ausência de sinais.</p>
+    {% elif soc_outbound %}
+      <p><strong>Período UTC:</strong> {{ soc_outbound.start_utc }} a {{ soc_outbound.end_utc }}
+      · <strong>Cobertura:</strong> {{ soc_outbound.blocks_complete }}/{{ soc_outbound.blocks_expected }} blocos
+      · <strong>Observações de saída pré-selecionadas:</strong> {{ soc_outbound.preselected_matching_filter }}
+      · <strong>Assinaturas:</strong> {{ soc_outbound.signature_count }}
+      · <strong>Fontes:</strong> {{ soc_outbound.source_count }}.</p>
+      <p class="muted">Pares/fatias inspecionados: {{ soc_outbound.snapshot_rows_checked }}.
+        Cobertura scan TCP: {{ soc_outbound.scan_windows_observed }}/{{ soc_outbound.scan_windows_expected }} janelas de 10min;
+        achados de scan: {{ soc_outbound.scan_findings_observed }}.
+        Metadados incompletos: {{ soc_outbound.metadata_incomplete }}.
+        A identificação de IP não implica identificação de assinante.</p>
+      {% if soc_outbound.sources %}
+        <div class="scroll"><table>
+          <tr>
+            <th>Origem observada</th><th>Recorrência</th><th>Portas</th>
+            <th>Fatia de 10 min</th><th>Mesmo destino / fatia</th>
+            <th>Scan TCP (mesmo NetStream)</th><th>Padrão descritivo</th>
+          </tr>
+          {% for x in soc_outbound.sources %}
+          <tr>
+            <td><code>{{ x.ip }}</code> · {{ x.protocol|upper }}
+              <br><small class="muted">{{ x.network }} · {{ x.scope }}</small>
+              <br><a href="{{ url_for('analysis',report_ip=x.ip,report_direction='out',report_protocol=x.protocol) }}">Consultar fluxos</a></td>
+            <td>{{ x.candidate_blocks }}/4 blocos com candidatos
+              <br><small class="muted">{{ x.candidate_observations }} observação(ões);
+              {{ x.max_qualified_hours }}/6h qualificadas no máximo</small></td>
+            <td><small>Candidatas: {{ x.candidate_ports|join(', ') }}
+              <br>Snapshot: {{ x.snapshot_ports|join(', ') }}</small></td>
+            <td>{{ x.multiport_slices }}/{{ x.observed_slices }}
+              · {{ x.multiport_pct }}%</td>
+            <td>{{ x.same_target_multiport_slices }} ocorrência(s) de destino + fatia,
+              não destinos únicos.</td>
+            <td>{{ x.scan_tcp_findings }} achado(s) em {{ x.scan_tcp_window_count }} janela(s)
+              <br><small class="muted">{{ x.scan_tcp_kinds|join(', ') if x.scan_tcp_kinds else 'Sem achados; conferir cobertura' }}</small></td>
+            <td>{{ x.pattern }}<br>
+              <small class="muted">{{ x.different_destinations }} destinos distintos nos snapshots</small></td>
+          </tr>
+          {% endfor %}
+        </table></div>
+      {% else %}
+        <p class="muted">Nenhum candidato de saída pré-selecionado para este filtro/período.
+        Isso não comprova ausência de atividade.</p>
+      {% endif %}
+      {% if soc_outbound.sources_truncated %}
+        <p class="warn">Exibidas apenas as 30 primeiras fontes. Refine pelo IP para avaliação completa.</p>
+      {% endif %}
+      {% for warning in soc_outbound.warnings %}
+        <p class="muted">Limitação: {{ warning }}</p>
+      {% endfor %}
+    {% endif %}
+  {% endif %}
+</section>
 <div class="split">
 <div>
 <form method="post" class="card" autocomplete="off">

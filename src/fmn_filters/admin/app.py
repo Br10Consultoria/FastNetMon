@@ -1615,6 +1615,38 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             except Exception:
                 app.logger.exception("Relatório IP/porta Huawei indisponível")
                 report_error = "Relatório indisponível; reduza a janela ou confira os arquivos NetStream."
+        # Auditoria experimental opt-in: 4 blocos de 6h sem sobreposicao.
+        # GET explicito no painel ja existente, somente snapshots MariaDB.
+        soc_outbound_requested = (request.method == "GET"
+                                  and request.args.get("soc_outbound") == "1")
+        soc_outbound, soc_outbound_error = None, None
+        soc_outbound_ip = str(request.args.get("soc_outbound_ip", ""))[:45]
+        soc_outbound_end = str(request.args.get("soc_outbound_end", ""))[:32]
+        if soc_outbound_requested:
+            try:
+                from .. import soc_outbound_calibration as soc_out
+                scope_map = None
+                scope_warning = False
+                try:
+                    cfg_soc = config.bidir()
+                    scope_map = build_scopes(cfg_soc, config.profile(cfg_soc))
+                except (ValueError, OSError, KeyError):
+                    scope_warning = True
+                requested_end = (soc_out._parse_end(soc_outbound_end)
+                                 if soc_outbound_end.strip() else None)
+                soc_outbound = store.with_connection(
+                    lambda db: soc_out.audit(db.cursor(), end=requested_end,
+                                             ip_filter=soc_outbound_ip,
+                                             classifier=scope_map))
+                if scope_warning:
+                    soc_outbound["warnings"].insert(
+                        0, "Perfil de enderecamento indisponivel: nao atribuir IP a cliente.")
+            except (ValueError, RuntimeError) as exc:
+                soc_outbound_error = str(exc)
+            except Exception:
+                app.logger.exception("Auditoria experimental de saida indisponivel")
+                soc_outbound_error = (
+                    "Auditoria indisponivel: verificar snapshots e permissoes MariaDB.")
         saved = store.saved_filters()
         asn_options = getattr(store, "asn_groups", lambda: [])() or []
         views = getattr(store, "analysis_views", lambda username: [])(g.user["username"])
@@ -1786,7 +1818,12 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                                views=views, snapshot_at=snapshot_at,
                                snapshot_note=snapshot_note,
                                report_form=report_form, report_result=report_result,
-                               report_error=report_error)
+                               report_error=report_error,
+                               soc_outbound_requested=soc_outbound_requested,
+                               soc_outbound=soc_outbound,
+                               soc_outbound_error=soc_outbound_error,
+                               soc_outbound_ip=soc_outbound_ip,
+                               soc_outbound_end=soc_outbound_end)
 
     # ---------------------------------------------------------------- alarmes por filtro
     @app.route("/alarmes")

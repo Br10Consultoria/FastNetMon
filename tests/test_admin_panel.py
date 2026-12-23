@@ -1176,6 +1176,63 @@ class PanelTests(unittest.TestCase):
         # Snapshot de outro usuário nunca é devolvido pelo store.
         self.assertIsNone(self.db.analysis_view_snapshot("outro",1))
 
+    def test_outbound_calibration_not_run_implicitly_or_on_post(self):
+        from fmn_filters import soc_outbound_calibration as oc
+        self.login()
+        with mock.patch.object(oc, "audit") as audit:
+            page = self.c.get("/analise")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("Calibração experimental de saída".encode(), page.data)
+            self.assertIn(b'name="soc_outbound" value="1"', page.data)
+            audit.assert_not_called()
+            p = self.post("/analise", expr="", action="montar")
+            self.assertEqual(p.status_code, 200)
+            audit.assert_not_called()
+
+    def test_outbound_calibration_read_only_in_existing_analysis(self):
+        from fmn_filters import soc_outbound_calibration as oc
+        self.login()
+        end = datetime(2026, 12, 23, 11)
+        report = dict(
+            start_utc=end - timedelta(hours=24), end_utc=end,
+            blocks_complete=4, blocks_expected=4,
+            preselected_matching_filter=3, signature_count=2, source_count=1,
+            snapshot_rows_checked=100, metadata_incomplete=0,
+            scan_windows_observed=144, scan_windows_expected=144,
+            scan_findings_observed=2,
+            sources=[dict(
+                ip="45.238.171.121", protocol="tcp", network="Rede propria",
+                scope="pool CGNAT configurado", candidate_blocks=2,
+                candidate_observations=3, max_qualified_hours=2,
+                candidate_ports=[21, 22], snapshot_ports=[21, 22, 993],
+                observed_slices=10, multiport_slices=8, multiport_pct=80.0,
+                same_target_multiport_slices=1,
+                different_destinations=20, scan_tcp_findings=2,
+                scan_tcp_window_count=2, scan_tcp_kinds=["horizontal"],
+                pattern="multiporta distribuido")],
+            sources_truncated=False, warnings=["Sem atribuicao individual"],
+        )
+        url = ("/analise?soc_outbound=1&soc_outbound_ip=45.238.171.121"
+               "&soc_outbound_end=2026-12-23T11:00:00")
+        with mock.patch.object(oc, "audit", return_value=report) as aud:
+            page = self.c.get(url)
+            self.assertEqual(page.status_code, 200, page.data[:300])
+            self.assertIn(b"45.238.171.121", page.data)
+            self.assertIn(b"80.0%", page.data)
+            self.assertIn(b"pool CGNAT configurado", page.data)
+            self.assertIn(b"144/144", page.data)
+            self.assertIn(b"horizontal", page.data)
+            self.assertIn(b"Sem atribuicao individual", page.data)
+            self.assertEqual(aud.call_count, 1)
+            self.assertEqual(aud.call_args.kwargs["end"], end)
+            self.assertEqual(aud.call_args.kwargs["ip_filter"], "45.238.171.121")
+            self.assertEqual(aud.call_args.args[0].__class__.__name__, "Cur")
+        with mock.patch.object(oc, "audit") as aud:
+            error = self.c.get("/analise?soc_outbound=1&soc_outbound_end=invalid")
+            self.assertEqual(error.status_code, 200)
+            self.assertIn("Fim UTC invalido".encode(), error.data)
+            aud.assert_not_called()
+
     @unittest.skipUnless(os.path.exists("/usr/bin/nfdump"), "nfdump ausente")
     def test_analysis_page(self):
         self.login()
