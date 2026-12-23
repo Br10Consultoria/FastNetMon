@@ -92,13 +92,16 @@ selecione um modelo salvo e informe somente IP e período.</p>
       · <strong>Assinaturas:</strong> {{ soc_outbound.signature_count }}
       · <strong>Fontes:</strong> {{ soc_outbound.source_count }}.</p>
       <p class="muted">Pares/fatias inspecionados: {{ soc_outbound.snapshot_rows_checked }}.
+        Cobertura scan TCP: {{ soc_outbound.scan_windows_observed }}/{{ soc_outbound.scan_windows_expected }} janelas de 10min;
+        achados de scan: {{ soc_outbound.scan_findings_observed }}.
         Metadados incompletos: {{ soc_outbound.metadata_incomplete }}.
         A identificação de IP não implica identificação de assinante.</p>
       {% if soc_outbound.sources %}
         <div class="scroll"><table>
           <tr>
             <th>Origem observada</th><th>Recorrência</th><th>Portas</th>
-            <th>Fatia de 10 min</th><th>Mesmo destino / fatia</th><th>Padrão descritivo</th>
+            <th>Fatia de 10 min</th><th>Mesmo destino / fatia</th>
+            <th>Scan TCP (mesmo NetStream)</th><th>Padrão descritivo</th>
           </tr>
           {% for x in soc_outbound.sources %}
           <tr>
@@ -114,6 +117,8 @@ selecione um modelo salvo e informe somente IP e período.</p>
               · {{ x.multiport_pct }}%</td>
             <td>{{ x.same_target_multiport_slices }} ocorrência(s) de destino + fatia,
               não destinos únicos.</td>
+            <td>{{ x.scan_tcp_findings }} achado(s) em {{ x.scan_tcp_window_count }} janela(s)
+              <br><small class="muted">{{ x.scan_tcp_kinds|join(', ') if x.scan_tcp_kinds else 'Sem achados; conferir cobertura' }}</small></td>
             <td>{{ x.pattern }}<br>
               <small class="muted">{{ x.different_destinations }} destinos distintos nos snapshots</small></td>
           </tr>
