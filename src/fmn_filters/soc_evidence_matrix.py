@@ -99,8 +99,11 @@ def _scan_rows(cur, table, start, end, coverage, ip_filter=None):
            "FROM " + table + " WHERE bucket_end>%s AND bucket_end<=%s "
            "AND kind IN ('horizontal','vertical')")
     args = (start, end)
-    # Filtragem de entrada distribuida nao pode usar src_ip (origem remota).
-    # Por isso a consulta geral continua limitada e inclui a evidencia de alvo.
+    # Entrada: src_ip representa origem remota, nunca o alvo local.
+    # Saida: podemos restringir src_ip sem perder essa distincao.
+    if ip_filter:
+        sql += " AND (direction='in' OR (direction='out' AND src_ip=%s))"
+        args += (ip_filter,)
     sql += " ORDER BY bucket_end DESC LIMIT %s"
     try:
         rows = _select(cur, sql, args + (MAX_SCAN_FINDINGS + 1,))
@@ -268,6 +271,18 @@ def audit(cur, end=None, ip_filter=None, classifier=None):
     if len(source_keys) > MAX_SOURCES:
         raise RuntimeError("Mais de %s fontes; use --ip" % MAX_SOURCES)
 
+    # Nao comparar recorrencia entre horas registradas sob politicas
+    # diferentes, mesmo que os dois limiares numericos sejam iguais.
+    meta = _select(
+        cur, "SELECT bucket_end,policy_hash FROM orby_behavior_snapshots "
+             "WHERE bucket_end>%s AND bucket_end<=%s "
+             "ORDER BY bucket_end LIMIT 25", (start, end))
+    expected_hours = {start + timedelta(hours=i) for i in range(1, 25)}
+    if (len(meta) != 24 or {at for at, _ in meta} != expected_hours
+            or len({hash_ for _, hash_ in meta}) != 1):
+        raise RuntimeError(
+            "Historico horario 24h ausente ou politica de coleta mudou; "
+            "nao comparar blocos com metodologia diferente")
     summary = {key: _snapshot_accumulator() for key in source_keys}
     policy = None
     rows_checked = 0
@@ -281,7 +296,7 @@ def audit(cur, end=None, ip_filter=None, classifier=None):
         policy = thresholds
         rows_checked += len(rows)
         if rows_checked > MAX_SNAPSHOT_ROWS:
-            raise RuntimeError("Limite de snapshots excedido; use --ip ou periodo menor")
+            raise RuntimeError("Limite de snapshots excedido; reduza volume/retenha amostra controlada antes de reavaliar")
         for proto, direction, network, src, dst, port, slice_id, records in rows:
             for kind, observed_ip, peer in (
                     ("persistent", src, dst), ("distributed", dst, src)):
