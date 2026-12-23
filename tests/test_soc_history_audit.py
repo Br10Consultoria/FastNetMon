@@ -48,7 +48,9 @@ class GapTests(unittest.TestCase):
         self.assertEqual(r["missing_6h"], 1)
         self.assertEqual(r["possible_repair_6h"], 1)
         self.assertEqual(load.call_count, 1)
-        self.assertEqual(r["problems"][0]["repair_6h"], "dry_run_possible")
+        row = next(d for d in r["problems"] if
+                   d["bucket_end"] == END-timedelta(hours=1))
+        self.assertEqual(row["repair_6h"], "dry_run_possible")
         self.assertEqual(r["backfill_performed"], 0)
         for sql, _ in cur.queries:
             self.assertTrue(sql.startswith("SET STATEMENT max_statement_time=3 FOR SELECT"),sql)
@@ -60,7 +62,9 @@ class GapTests(unittest.TestCase):
         with mock.patch.object(gap.history, "load") as load:
             r = gap.audit(cur, END, 3)
         self.assertEqual(r["possible_repair_6h"], 0)
-        self.assertEqual(r["problems"][0]["repair_6h"], "snapshots_missing_or_expired")
+        row = next(d for d in r["problems"] if
+                   d["bucket_end"] == END-timedelta(hours=1))
+        self.assertEqual(row["repair_6h"], "snapshots_missing_or_expired")
         load.assert_not_called()
 
     def test_politica_mudou_impede_reparo(self):
@@ -70,7 +74,9 @@ class GapTests(unittest.TestCase):
         with mock.patch.object(gap.history, "load") as load:
             r = gap.audit(cur, END, 3)
         self.assertEqual(r["possible_repair_6h"], 0)
-        self.assertEqual(r["problems"][0]["repair_6h"], "policy_changed")
+        row = next(d for d in r["problems"] if
+                   d["bucket_end"] == END-timedelta(hours=1))
+        self.assertEqual(row["repair_6h"], "policy_changed")
         load.assert_not_called()
 
     def test_limitacao_sem_criar_falso_verde(self):
