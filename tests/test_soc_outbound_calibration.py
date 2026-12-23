@@ -32,11 +32,13 @@ class Cur:
         elif "orby_behavior_long_windows" in sql:
             self.rows = list(self.windows)
         elif "orby_behavior_long_findings" in sql:
-            self.rows = list(self.candidates)
+            self.rows = ([r for r in self.candidates if r[5] == args[-2]]
+                         if " AND ip=%s" in sql else list(self.candidates))
         elif "orby_scan_windows" in sql:
             self.rows = list(self.scan_windows)
         elif "orby_scan_findings" in sql:
-            self.rows = list(self.scan_findings)
+            self.rows = ([r for r in self.scan_findings if r[1] == args[-2]]
+                         if " AND src_ip=%s" in sql else list(self.scan_findings))
         else:
             raise AssertionError("SELECT inesperado: " + sql)
 
@@ -149,8 +151,12 @@ class TestOutboundCalibration(unittest.TestCase):
         report, cur = self.run_report(ip="45.238.171.121")
         self.assertEqual(report["source_count"], 1)
         self.assertEqual(report["preselected_matching_filter"], 3)
-        self.assertEqual(report["preselected_outbound"], 4)
+        self.assertEqual(report["preselected_outbound"], 3)
         self.assertEqual(report["sources"][0]["candidate_blocks"], 2)
+        self.assertTrue(any(" AND ip=%s" in sql and
+                            "45.238.171.121" in args for sql, args in cur.sql))
+        self.assertTrue(any(" AND src_ip=%s" in sql and
+                            "45.238.171.121" in args for sql, args in cur.sql))
         filtered, _ = self.run_report(ip="198.51.100.50")
         self.assertEqual(filtered["source_count"], 0)
         self.assertIn("pre-selecao", filtered["warnings"][0])
