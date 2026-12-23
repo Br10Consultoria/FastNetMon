@@ -42,7 +42,8 @@ origem, destino, portas, IP privado do assinante e os IPs remotos.</p>
   não envia avisos e não identifica assinantes de IPs CGNAT públicos.</p>
   <p><a href="{{ url_for('attacks_page', soc_preview='1', tz=form.tz) }}">Consultar última janela 6h (somente leitura)</a>
   · <a href="{{ url_for('attacks_page', soc_cases='1', tz=form.tz) }}">Casos SOC registrados</a>
-  · <a href="{{ url_for('attacks_page', soc_calibration='1', tz=form.tz) }}">Auditar calibração (24h)</a></p>
+  · <a href="{{ url_for('attacks_page', soc_calibration='1', tz=form.tz) }}">Auditar calibração (24h)</a>
+  · <a href="{{ url_for('analysis', soc_outbound='1') }}">Calibrar saída por blocos 6h (somente leitura)</a></p>
   {% if soc_requested %}
     {% if soc_error %}
       <p class="warn">{{ soc_error }} Ausência de resultado não prova normalidade.</p>
