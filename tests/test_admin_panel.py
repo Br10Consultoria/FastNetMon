@@ -1176,7 +1176,6 @@ class PanelTests(unittest.TestCase):
         # Snapshot de outro usuário nunca é devolvido pelo store.
         self.assertIsNone(self.db.analysis_view_snapshot("outro",1))
 
-    @unittest.skipUnless(os.path.exists("/usr/bin/nfdump"), "nfdump ausente")
     def test_outbound_calibration_not_run_implicitly_or_on_post(self):
         from fmn_filters import soc_outbound_calibration as oc
         self.login()
@@ -1234,6 +1233,7 @@ class PanelTests(unittest.TestCase):
             self.assertIn("Fim UTC invalido".encode(), error.data)
             aud.assert_not_called()
 
+    @unittest.skipUnless(os.path.exists("/usr/bin/nfdump"), "nfdump ausente")
     def test_analysis_page(self):
         self.login()
         page = self.c.get("/analise")
