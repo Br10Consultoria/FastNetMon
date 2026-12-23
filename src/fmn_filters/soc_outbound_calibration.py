@@ -105,13 +105,19 @@ def audit(cur, end=None, ip_filter=None, classifier=None):
                 "Corrija a cobertura antes de comparar; nenhum resultado parcial." %
                 (t, state, available))
 
+    candidate_sql = (
+        "SELECT bucket_end,protocol,direction,kind,network,ip,port,"
+        "peers,slices,records,detail FROM orby_behavior_long_findings "
+        "WHERE horizon=6 AND direction='out' AND kind='persistent' "
+        "AND bucket_end IN (" + placeholders + ")")
+    candidate_args = tuple(ends)
+    if ip_filter:
+        candidate_sql += " AND ip=%s"
+        candidate_args += (ip_filter,)
     candidates = _select(
-        cur, "SELECT bucket_end,protocol,direction,kind,network,ip,port,"
-             "peers,slices,records,detail FROM orby_behavior_long_findings "
-             "WHERE horizon=6 AND direction='out' AND kind='persistent' "
-             "AND bucket_end IN (" + placeholders + ") "
-             "ORDER BY bucket_end,network,ip,protocol,port LIMIT %s",
-        tuple(ends) + (MAX_CANDIDATES + 1,))
+        cur, candidate_sql +
+        " ORDER BY bucket_end,network,ip,protocol,port LIMIT %s",
+        candidate_args + (MAX_CANDIDATES + 1,))
     if len(candidates) > MAX_CANDIDATES:
         raise RuntimeError("Limite de candidatos excedido; nao retornar parcial")
     source_signatures = defaultdict(dict)
@@ -177,12 +183,17 @@ def audit(cur, end=None, ip_filter=None, classifier=None):
     if len(scan_windows) > SCAN_SLICES_PER_DAY or len(set(scan_windows)) != len(scan_windows):
         raise RuntimeError("Cobertura de scan invalida; nao apresentar parcial")
     scan_window_times = {row[0] for row in scan_windows}
+    scan_sql = (
+        "SELECT bucket_end,src_ip,kind,target_key "
+        "FROM orby_scan_findings WHERE direction='out' "
+        "AND bucket_end>%s AND bucket_end<=%s")
+    scan_args = (end - timedelta(hours=24), end)
+    if ip_filter:
+        scan_sql += " AND src_ip=%s"
+        scan_args += (ip_filter,)
     scan_hits = _select(
-        cur, "SELECT bucket_end,src_ip,kind,target_key "
-             "FROM orby_scan_findings WHERE direction='out' "
-             "AND bucket_end>%s AND bucket_end<=%s "
-             "ORDER BY bucket_end DESC LIMIT %s",
-        (end - timedelta(hours=24), end, MAX_SCAN_FINDINGS + 1))
+        cur, scan_sql + " ORDER BY bucket_end DESC LIMIT %s",
+        scan_args + (MAX_SCAN_FINDINGS + 1,))
     if len(scan_hits) > MAX_SCAN_FINDINGS:
         raise RuntimeError("Limite de achados scan excedido; nao apresentar parcial")
     scan_by_ip = defaultdict(list)
