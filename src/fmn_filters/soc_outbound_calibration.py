@@ -21,6 +21,8 @@ MAX_CANDIDATES = 1000
 MAX_ROWS = 120000
 MAX_SOURCES = 100
 MAX_RESULT = 30
+MAX_SCAN_FINDINGS = 5000
+SCAN_SLICES_PER_DAY = 144
 
 # A etiqueta de origem nao identifica assinantes nem confirma titularidade.
 SCOPE_LABELS = {
@@ -165,6 +167,30 @@ def audit(cur, end=None, ip_filter=None, classifier=None):
             data["ports"].add(port)
             data["blocks"].add(bucket)
 
+    # Correlacao read-only com scan TCP existente. Falta de janelas de scan
+    # nao pode ser interpretada como ausencia de sinais de varredura.
+    scan_windows = _select(
+        cur, "SELECT bucket_end FROM orby_scan_windows WHERE "
+             "bucket_end>%s AND bucket_end<=%s "
+             "ORDER BY bucket_end LIMIT %s",
+        (end - timedelta(hours=24), end, SCAN_SLICES_PER_DAY + 1))
+    if len(scan_windows) > SCAN_SLICES_PER_DAY or len(set(scan_windows)) != len(scan_windows):
+        raise RuntimeError("Cobertura de scan invalida; nao apresentar parcial")
+    scan_window_times = {row[0] for row in scan_windows}
+    scan_hits = _select(
+        cur, "SELECT bucket_end,src_ip,kind,target_key "
+             "FROM orby_scan_findings WHERE direction='out' "
+             "AND bucket_end>%s AND bucket_end<=%s "
+             "ORDER BY bucket_end DESC LIMIT %s",
+        (end - timedelta(hours=24), end, MAX_SCAN_FINDINGS + 1))
+    if len(scan_hits) > MAX_SCAN_FINDINGS:
+        raise RuntimeError("Limite de achados scan excedido; nao apresentar parcial")
+    scan_by_ip = defaultdict(list)
+    for stamp, src, kind, target in scan_hits:
+        if stamp not in scan_window_times:
+            raise RuntimeError("Achado scan sem janela registrada (%s): nao apresentar parcial" % stamp)
+        scan_by_ip[src].append((stamp, kind, target))
+
     sources = []
     for network, ip, proto in source_signatures:
         key = (network, ip, proto)
@@ -204,6 +230,11 @@ def audit(cur, end=None, ip_filter=None, classifier=None):
             "same_target_multiport_slices": same_target,
             "different_destinations": len(data["destinations"]),
             "records": data["records"],
+            "scan_tcp_findings": len(scan_by_ip[ip]) if proto == "tcp" else 0,
+            "scan_tcp_kinds": sorted({hit[1] for hit in scan_by_ip[ip]})
+                              if proto == "tcp" else [],
+            "scan_tcp_window_count": len({hit[0] for hit in scan_by_ip[ip]})
+                                     if proto == "tcp" else 0,
             "pattern": pattern,
         })
     sources.sort(key=lambda x: (
@@ -222,6 +253,9 @@ def audit(cur, end=None, ip_filter=None, classifier=None):
         "signature_count": len(sigs),
         "snapshot_rows_checked": total_rows,
         "metadata_incomplete": incomplete_metadata,
+        "scan_windows_observed": len(scan_windows),
+        "scan_windows_expected": SCAN_SLICES_PER_DAY,
+        "scan_findings_observed": len(scan_hits),
         "filtered_ip": ip_filter,
         "sources": sources[:MAX_RESULT],
         "sources_truncated": len(sources) > MAX_RESULT,
@@ -233,6 +267,12 @@ def audit(cur, end=None, ip_filter=None, classifier=None):
             "falsos negativos, ataques confirmados ou recall.",
             "Multiporta em IP CGNAT publico pode agregar assinantes diferentes. "
             "Sem porta publica de origem e log NAT, nao ha atribuicao de cliente.",
+            ("Cobertura do detector TCP scan %s/%s janelas; "
+             "scan ausente nao equivale a trafego normal." %
+             (len(scan_windows), SCAN_SLICES_PER_DAY)
+             if len(scan_windows) < SCAN_SLICES_PER_DAY else None),
+            "Correlacao de scan e comportamento compartilha o NetStream: "
+            "nao sao provas independentes nem validam ataque.",
             "Mesmo destino em multiplas portas na mesma fatia nao comprova "
             "sucesso de conexao nem varredura maliciosa.",
             "Os blocos 6h sao independentes entre si; ocorrencias dentro "
@@ -282,16 +322,21 @@ def main():
            report["blocks_expected"], report["preselected_matching_filter"],
            report["signature_count"], report["source_count"],
            report["metadata_incomplete"]))
+    print("SCAN TCP | janelas=%d/%d achados=%d (mesma fonte NetStream)" %
+          (report["scan_windows_observed"], report["scan_windows_expected"],
+           report["scan_findings_observed"]))
     for row in report["sources"]:
         print("IP=%s %s escopo=%s blocos=%d portas_candidatas=%s "
               "portas_snapshot=%s fatias=%d multiporta=%d (%.1f%%) "
-              "mesmo_destino_fatia=%d destinos=%d horas_max=%d padrao=%s" %
+              "mesmo_destino_fatia=%d destinos=%d horas_max=%d "
+              "scan_tcp=%d/%d_janelas padrao=%s" %
               (row["ip"], row["protocol"], row["scope"],
                row["candidate_blocks"], row["candidate_ports"],
                row["snapshot_ports"], row["observed_slices"],
                row["multiport_slices"], row["multiport_pct"],
                row["same_target_multiport_slices"],
                row["different_destinations"], row["max_qualified_hours"],
+               row["scan_tcp_findings"], row["scan_tcp_window_count"],
                row["pattern"]))
     if report["sources_truncated"]:
         print("LIMITE: Apenas os %d primeiros exibidos; use --ip." % MAX_RESULT)
