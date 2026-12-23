@@ -155,6 +155,30 @@ class TestOutboundCalibration(unittest.TestCase):
         self.assertEqual(filtered["source_count"], 0)
         self.assertIn("pre-selecao", filtered["warnings"][0])
 
+    def test_scan_sem_cobertura_nao_pode_ser_lido_como_zero(self):
+        candidates, snapshots = data()
+        cur = Cur(candidates)
+        cur.scan_windows = []
+        cur.scan_findings = []
+        with mock.patch.object(soc.history, "load",
+                               side_effect=[("complete", 6, rows, None, "")
+                                            for rows in snapshots]):
+            r = soc.audit(cur, END)
+        self.assertEqual(r["scan_windows_observed"], 0)
+        self.assertTrue(any("0/144" in x for x in r["warnings"]))
+        self.assertTrue(all(source["scan_tcp_findings"] == 0
+                            for source in r["sources"]))
+
+    def test_scan_findings_sem_janela_gera_falha(self):
+        candidates, snapshots = data()
+        cur = Cur(candidates)
+        cur.scan_windows = []
+        with mock.patch.object(soc.history, "load",
+                               side_effect=[("complete", 6, rows, None, "")
+                                            for rows in snapshots]):
+            with self.assertRaisesRegex(RuntimeError, "scan sem janela"):
+                soc.audit(cur, END)
+
     def test_falha_fechada_se_bloco_historico_ausente(self):
         cur = Cur(windows=[(t, "complete", 6) for t in BUCKETS[1:]])
         with mock.patch.object(soc.history, "load") as load:
