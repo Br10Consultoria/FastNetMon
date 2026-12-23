@@ -1199,6 +1199,8 @@ class PanelTests(unittest.TestCase):
             blocks_complete=4, blocks_expected=4,
             preselected_matching_filter=3, signature_count=2, source_count=1,
             snapshot_rows_checked=100, metadata_incomplete=0,
+            scan_windows_observed=144, scan_windows_expected=144,
+            scan_findings_observed=2,
             sources=[dict(
                 ip="45.238.171.121", protocol="tcp", network="Rede propria",
                 scope="pool CGNAT configurado", candidate_blocks=2,
@@ -1206,7 +1208,9 @@ class PanelTests(unittest.TestCase):
                 candidate_ports=[21, 22], snapshot_ports=[21, 22, 993],
                 observed_slices=10, multiport_slices=8, multiport_pct=80.0,
                 same_target_multiport_slices=1,
-                different_destinations=20, pattern="multiporta distribuido")],
+                different_destinations=20, scan_tcp_findings=2,
+                scan_tcp_window_count=2, scan_tcp_kinds=["horizontal"],
+                pattern="multiporta distribuido")],
             sources_truncated=False, warnings=["Sem atribuicao individual"],
         )
         url = ("/analise?soc_outbound=1&soc_outbound_ip=45.238.171.121"
@@ -1217,6 +1221,8 @@ class PanelTests(unittest.TestCase):
             self.assertIn(b"45.238.171.121", page.data)
             self.assertIn(b"80.0%", page.data)
             self.assertIn(b"pool CGNAT configurado", page.data)
+            self.assertIn(b"144/144", page.data)
+            self.assertIn(b"horizontal", page.data)
             self.assertIn(b"Sem atribuicao individual", page.data)
             self.assertEqual(aud.call_count, 1)
             self.assertEqual(aud.call_args.kwargs["end"], end)
