@@ -112,8 +112,8 @@ class TestHourlyTimeoutRetry(unittest.TestCase):
     def test_resgate_so_para_hora_alinhada(self):
         cur=QueryCursor(full_timeout=True)
         with self.assertRaises(Timeout):
-            bw.read_rows(cur,CFG,NETS,START+timedelta(minutes=5),END,
-                         "in","tcp",PORTS)
+            bw.read_rows(cur,CFG,NETS,START+timedelta(minutes=5),
+                         END+timedelta(minutes=5),"in","tcp",PORTS)
         self.assertEqual(len(cur.calls),1)
 
     def test_preservar_atomicidade_da_execucao_quando_fatia_falha(self):
