@@ -31,7 +31,10 @@ CREATE TABLE IF NOT EXISTS orby_ip_pairs_minute (
  INDEX ix_pairs_bucket_dst(bucket_utc,dst_ip),
  INDEX ix_pairs_src_prefix(src_prefix,bucket_utc),
  INDEX ix_pairs_dst_prefix(dst_prefix,bucket_utc),
- INDEX ix_pairs_interface(input_if,output_if,bucket_utc)
+ INDEX ix_pairs_interface(input_if,output_if,bucket_utc),
+ -- Para consultas SOC por direcao, protocolo, portas monitoradas e hora.
+ -- Instalacoes existentes devem aplicar explicitamente scripts/soc-pairs-index.py.
+ INDEX ix_pairs_soc_proto_port_time(source,netflow_direction,protocol,dst_port,bucket_utc)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS orby_ip_ingested_files (
