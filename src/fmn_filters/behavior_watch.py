@@ -2,7 +2,7 @@
 Bounded raw query: only selected service ports, 6 closed slices, one observation face.
 Never extrapolates distinct endpoints, never claims coordination or attack.
 """
-import argparse,json
+import argparse,json,time
 from collections import defaultdict
 from datetime import datetime,timedelta,timezone
 from . import scan_watch as sw,scan_policy as sp,udp_policy as up,behavior_history as bh
@@ -13,6 +13,12 @@ TCP_MIN=12
 UDP_MIN=20
 DISTRIBUTED_MIN=12
 MIN_SLICES=3
+# Resgate de leitura somente quando a query horaria expira no MariaDB.
+# O service tem TimeoutStartSec=150: 25s de consulta original + ate ~105s
+# de consulta segmentada, sem alterar a configuracao global do banco.
+TIMEOUT_CODE=1969
+CHUNK_MINUTES=10
+RESCUE_BUDGET_SECONDS=80
 
 def end_hour(now=None):
     now=(now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(tzinfo=None)-timedelta(minutes=8)
@@ -28,6 +34,60 @@ def query(cfg,nets,begin,end,direction,proto,ports):
     sql=sql.replace("SUM(flow_records),MIN(bucket_utc),MAX(bucket_utc)","SUM(flow_records),MIN(bucket_utc),MAX(bucket_utc),"+slice_sql)
     sql=sql.replace("GROUP BY src_ip,dst_ip,dst_port,input_if,output_if LIMIT","GROUP BY src_ip,dst_ip,dst_port,input_if,output_if,"+slice_sql+" LIMIT")
     return sql,tuple(args[:-2])+tuple(ports)+(MAX_ROWS+1,)
+
+def _statement_timed_out(exc):
+    """MariaDB 1969 = max_statement_time excedido; outros erros nao sao retry."""
+    return (bool(getattr(exc, "args", ()))
+            and exc.args[0] == TIMEOUT_CODE)
+
+
+def read_rows(cur,cfg,nets,begin,end,direction,proto,ports):
+    """Query original 1h; em 1969, reexecutar 6 subconsultas 10min.
+
+    O GROUP BY da query inclui a fatia exata de 10min. Assim, consultas
+    em limites de fatia produzem os mesmos grupos da query de 1 hora.
+    Nenhum subconjunto eh gravado se qualquer parte falhar ou exceder limite.
+    """
+    sql,args=query(cfg,nets,begin,end,direction,proto,ports)
+    try:
+        cur.execute(sql,args)
+        raw=cur.fetchall()
+    except Exception as exc:
+        if not _statement_timed_out(exc):
+            raise
+        if (end-begin!=timedelta(hours=1) or
+                begin.minute!=0 or begin.second or begin.microsecond or
+                end.minute!=0 or end.second or end.microsecond):
+            raise
+        print("Comportamento: consulta 1h excedeu max_statement_time "
+              "(proto=%s sentido=%s fim=%s UTC); reexecutando 6 fatias "
+              "de 10min, sem dados parciais." % (proto,direction,end),flush=True)
+        started=time.monotonic()
+        raw=[]
+        at=begin
+        while at<end:
+            if time.monotonic()-started>RESCUE_BUDGET_SECONDS:
+                raise RuntimeError(
+                    "Limite de tempo da recuperação da hora %s UTC excedido; "
+                    "nenhum snapshot parcial." % end)
+            next_at=min(end,at+timedelta(minutes=CHUNK_MINUTES))
+            sub_sql,sub_args=query(cfg,nets,at,next_at,direction,proto,ports)
+            cur.execute(sub_sql,sub_args)
+            part=cur.fetchall()
+            if len(part)>MAX_ROWS or len(raw)+len(part)>MAX_ROWS:
+                raise RuntimeError(
+                    "Limite total de %d pares/fatias excedido na recuperação; "
+                    "nenhum snapshot parcial." % MAX_ROWS)
+            raw.extend(part)
+            at=next_at
+        print("Comportamento: consulta 1h recomposta de 6 fatias, "
+              "pares/fatias=%d (proto=%s sentido=%s)." %
+              (len(raw),proto,direction),flush=True)
+    if len(raw)>MAX_ROWS:
+        raise RuntimeError(
+            "Limite de grupos excedido; nenhuma janela parcial sera registrada")
+    return raw
+
 
 def analyze(rows,proto,direction,horizontal_min=None):
     horizontal_min=horizontal_min or (5 if proto=='tcp' else 12)
@@ -67,9 +127,7 @@ def run(db,cfg,profile,end=None,dry_run=False,tcp_policy=None,udp_policy=None):
         with db.cursor() as cur:
             for proto in ("tcp","udp"):
                 for direction in ("in","out"):
-                    sql,args=query(cfg,nets,begin,end,direction,proto,ports[proto])
-                    cur.execute(sql,args);raw=cur.fetchall()
-                    if len(raw)>MAX_ROWS: raise RuntimeError("Limite de grupos excedido; nenhuma janela parcial será registrada")
+                    raw=read_rows(cur,cfg,nets,begin,end,direction,proto,ports[proto])
                     counts[proto+":"+direction]=len(raw)
                     rows=list(sw.annotate((dict(zip(sw.FIELDS+("slice",),r)) for r in raw),nets,direction))
                     if not dry_run:
