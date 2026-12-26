@@ -401,7 +401,8 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                               ORBYMON_NOTIFY_SCAN_AUDIT="1" if f.get("scan_audit")=="1" else "0",
                               ORBYMON_NOTIFY_SCAN_REMINDER_MIN=str(scan_reminder),
                               ORBYMON_NOTIFY_C2_NETMAP="1" if f.get("c2_netmap")=="1" else "0",
-                               ORBYMON_NOTIFY_C2_EVENTS="1" if f.get("c2_events")=="1" else "0")
+                               ORBYMON_NOTIFY_C2_EVENTS="1" if f.get("c2_events")=="1" else "0",
+                               ORBYMON_NOTIFY_NAT_PORTS="1" if f.get("nat_ports")=="1" else "0")
                 # Opcional: atividade OBSERVADA na faixa de portas, nunca
                 # percentual de traducoes simultaneas no CGNAT.
                 pct=int(f.get("port_diversity_pct","80"))
