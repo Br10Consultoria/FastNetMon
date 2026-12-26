@@ -181,6 +181,9 @@ def aggregate(records, source, scopes, cfg, resolve=None):
         item = groups.setdefault(key, [pool, 0.0, 0.0, 0.0, 0.0, 0])
         item[1] += event.packets * mult
         item[2] += event.bytes * mult
+        # METRICA LEGADA: conta TODOS os pacotes estimados de fluxos cujas
+        # flags agregadas sao apenas S. NAO mede quantidade de pacotes SYN.
+        # Preservar a coluna syn_packets por compatibilidade (F4/ClickHouse).
         if event.protocol == "tcp" and event.tcp_flags == "S":
             item[3] += event.packets * mult
         if event.protocol in ("tcp", "udp") and (event.src_port == 0 or event.dst_port == 0):
