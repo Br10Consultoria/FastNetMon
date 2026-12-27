@@ -312,6 +312,9 @@ else
   step "13/14 ClickHouse: pulado (--sem-clickhouse)"
 fi
 
+# Schema idempotente para filas F2/F4; nao ativa provedores nem detectores.
+run setup-flow-integrity.sh
+
 # Configura topologia antes de processar F4, evitando registrar fluxos sem escopo.
 # O detector so e ligado com prefixos reais e ifIndex de observacao informados.
 if (( WIZARD_RAN )); then
