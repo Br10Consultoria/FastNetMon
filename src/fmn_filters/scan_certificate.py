@@ -8,7 +8,6 @@ import tempfile
 
 from pathlib import Path
 from datetime import timedelta, timezone
-from zoneinfo import ZoneInfo
 
 from . import scan_watch as sw
 from .scan_backend import read_click
@@ -82,7 +81,6 @@ def minute_totals(cur, begin, end):
 
 def coverage(cur, begin, end):
 
-    zone = ZoneInfo("America/Bahia")
 
     # Margens conservadoras para os arquivos
     # anteriores e posteriores a janela.
@@ -95,7 +93,7 @@ def coverage(cur, begin, end):
 
         local = start.replace(
             tzinfo=timezone.utc
-        ).astimezone(zone)
+        ).astimezone()
 
         expected.append(
             local.strftime("nfcapd.%Y%m%d%H%M%S")

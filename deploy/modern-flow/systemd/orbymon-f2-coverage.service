@@ -1,0 +1,20 @@
+[Unit]
+Description=OrbyFlow - Integridade e cobertura da ingestao F2
+After=mariadb.service clickhouse-server.service
+
+[Service]
+Type=oneshot
+User=orbymon
+Group=orbymon
+WorkingDirectory=/opt/orbymon
+EnvironmentFile=/etc/orbymon/pipeline.env
+EnvironmentFile=/etc/orbymon/clickhouse-reader.env
+Environment=PYTHONPATH=/opt/orbymon/src
+ExecStart=/opt/orbymon/.venv/bin/python -m fmn_filters.f2_coverage
+Nice=15
+TimeoutStartSec=90
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

@@ -9,7 +9,6 @@ import re
 from pathlib import Path
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 from time import perf_counter
 
 from . import batch_manifest as bm
@@ -124,7 +123,6 @@ def expected_window(cur, cfg, begin, end):
 
             combine(expected[minute],values)
 
-    zone = ZoneInfo("America/Bahia")
 
     at = begin-timedelta(minutes=5)
     files = 0
@@ -133,7 +131,7 @@ def expected_window(cur, cfg, begin, end):
 
         name = at.replace(
             tzinfo=timezone.utc
-        ).astimezone(zone).strftime(
+        ).astimezone().strftime(
             "nfcapd.%Y%m%d%H%M%S"
         )
 

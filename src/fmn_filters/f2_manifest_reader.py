@@ -4,7 +4,6 @@ import json
 import re
 
 from datetime import datetime,timedelta,timezone
-from zoneinfo import ZoneInfo
 
 from . import batch_manifest as bm
 from .scan_certificate import coverage
@@ -100,7 +99,6 @@ def expected_window(cur,begin,end):
             expected[key] = v
             minutes.add(minute)
 
-    zone = ZoneInfo("America/Bahia")
 
     at = begin-timedelta(minutes=5)
 
@@ -108,7 +106,7 @@ def expected_window(cur,begin,end):
 
         name = at.replace(
             tzinfo=timezone.utc
-        ).astimezone(zone).strftime(
+        ).astimezone().strftime(
             "nfcapd.%Y%m%d%H%M%S"
         )
 

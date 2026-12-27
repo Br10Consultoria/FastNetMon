@@ -1,0 +1,11 @@
+[Unit]
+Description=OrbyFlow - Validacao comportamental a cada hora
+
+[Timer]
+OnCalendar=*-*-* *:12:00 UTC
+AccuracySec=1s
+Persistent=false
+Unit=orbymon-behavior-shadow.service
+
+[Install]
+WantedBy=timers.target
