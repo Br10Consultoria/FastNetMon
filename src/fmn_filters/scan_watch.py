@@ -160,9 +160,29 @@ def run(db, cfg, profile, end=None, dry_run=False, audit_rules=(), policy=None):
     observed, signals = 0, []
     try:
         with db.cursor() as cur:
+            import os
+            certified = None
+            if os.getenv("ORBYMON_SCAN_BACKEND") == "certified":
+                from .scan_certificate import certified_window
+                certified = certified_window(
+                    cur, cfg, nets, begin, end,
+                    audit_rules, policy
+                )
+
             for direction in ("in", "out"):
                 ports = [r["port"] for r in audit_rules if r["enabled"] and r["direction"] in (direction, "both")]
-                rows = read_rows(cur, cfg, nets, begin, end, direction, audit_ports=ports, policy=policy)
+                rows = (
+                    certified[direction]
+                    if certified is not None
+                    else read_rows(cur, cfg, nets, begin, end, direction, audit_ports=ports, policy=policy)
+                )
+                import os
+                if os.environ.get("ORBYMON_SCAN_BACKEND") == "guarded":
+                    from .scan_backend import guarded_rows
+                    rows = guarded_rows(
+                        rows, cfg, nets, begin, end,
+                        direction, ports, policy
+                    )
                 observed += len(rows)
                 signals.extend(findings(annotate(rows, nets, direction), direction, audit_rules, policy, end))
             if not dry_run:

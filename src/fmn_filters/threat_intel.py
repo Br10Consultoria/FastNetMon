@@ -378,7 +378,7 @@ class MariaSource:
 
     def inbound_remotes(self, start, end):
         cur = self.db.cursor()
-        cur.execute("SELECT DISTINCT remote_ip FROM orby_flow_minute WHERE bucket_utc>=%s AND bucket_utc<%s "
+        cur.execute("SELECT DISTINCT remote_ip FROM orby_flow_minute FORCE INDEX (PRIMARY) WHERE bucket_utc>=%s AND bucket_utc<%s "
                     "AND direction='in' AND source=%s", (start, end, self.source))
         return [r[0] for r in cur.fetchall()]
 
@@ -386,7 +386,7 @@ class MariaSource:
         cur = self.db.cursor()
         ph = ",".join(["%s"] * len(ips))
         cur.execute("SELECT local_ip,subscriber_ip,scope,pool,remote_ip,protocol,remote_port,SUM(packets),SUM(bytes),"
-                    "SUM(flows),MIN(bucket_utc),MAX(bucket_utc) FROM orby_flow_minute WHERE bucket_utc>=%s AND "
+                    "SUM(flows),MIN(bucket_utc),MAX(bucket_utc) FROM orby_flow_minute FORCE INDEX (PRIMARY) WHERE bucket_utc>=%s AND "
                     "bucket_utc<%s AND direction='in' AND source=%s AND remote_ip IN (" + ph + ") GROUP BY local_ip,"
                     "subscriber_ip,scope,pool,remote_ip,protocol,remote_port", [start, end, self.source] + list(ips))
         return [tuple(r) for r in cur.fetchall()]

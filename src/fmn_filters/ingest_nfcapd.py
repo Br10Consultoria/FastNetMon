@@ -11,6 +11,7 @@ import time
 
 from .mysql_sink import connection_from_env, process
 from .parsers import parse_record
+from .shared_decode import read_records
 
 ROOT = Path("/var/lib/orbymon/flows")
 
@@ -36,15 +37,17 @@ def decode_file(path, now, max_file_bytes=32 * 1024 * 1024, *, max_flow_age_hour
         raise ValueError("Arquivo maior que limite configurado: " + path.name)
     # nfdump imprime timestamps sem offset; forcar UTC antes de usar assume_utc.
     env = dict(os.environ, TZ="UTC")
-    cp = subprocess.run(["nfdump", "-r", str(path), "-o", "json"],
-                        capture_output=True, text=True, check=True, timeout=90, env=env)
+    def fetch():
+        return subprocess.run(
+            ["nfdump", "-r", str(path), "-o", "json"],
+            capture_output=True, text=True, check=True,
+            timeout=90, env=env
+        ).stdout.strip()
+
+    records = read_records(path, before, env, fetch)
     after = path.stat()
     if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
         raise ValueError("Arquivo foi alterado durante leitura: " + path.name)
-    output = cp.stdout.strip()
-    records = [] if "No matching flows" in output and output.startswith("[") else json.loads(output)
-    if not isinstance(records, list):
-        raise ValueError("Saida nfdump nao e uma lista JSON")
     count = 0
     for raw in records:
         event = parse_record(raw, assume_utc=True)
@@ -54,6 +57,89 @@ def decode_file(path, now, max_file_bytes=32 * 1024 * 1024, *, max_flow_age_hour
             raise ValueError("Horario do fluxo fora da janela segura: " + path.name)
         count += 1
     return before, records, count
+
+
+
+def process_file(records, cur):
+    """Agrega um arquivo fechado em memoria, preservando a transacao."""
+    from collections import defaultdict
+    from .mysql_sink import FLOW_SQL
+
+    def original():
+        return process(
+            io.StringIO(json.dumps(records)),
+            cur, "flows", fmt="json",
+            commit=lambda: None
+        )
+
+    if len(records) > 25000:
+        return original()
+
+    groups = defaultdict(lambda: [0, 0, 0])
+    packets = total_bytes = 0
+
+    for raw in records:
+
+        event = parse_record(raw, assume_utc=True)
+
+        if event is None or event.kind != "flow":
+            continue
+
+        # Preserva semantica antiga para metadados variaveis
+        # ou contadores que nao sejam inteiros exatos.
+
+        if event.src_asn_name:
+            return original()
+
+        if not (
+            float(event.packets).is_integer()
+            and float(event.bytes).is_integer()
+        ):
+            return original()
+
+        packets += int(event.packets)
+        total_bytes += int(event.bytes)
+
+        if max(packets, total_bytes) > 2**53:
+            return original()
+
+        bucket = datetime.fromtimestamp(
+            event.end, timezone.utc
+        ).replace(
+            second=0,
+            microsecond=0,
+            tzinfo=None
+        )
+
+        key = (
+            bucket,
+            event.src_asn,
+            "",
+            event.src_country,
+            event.dst_asn,
+            event.dst_country,
+            event.protocol[:20],
+            event.dst_port
+        )
+
+        values = groups[key]
+
+        values[0] += int(event.packets)
+        values[1] += int(event.bytes)
+        values[2] += 1
+
+    payload = [
+        key + tuple(values)
+        for key, values in sorted(groups.items())
+    ]
+
+    for n in range(0, len(payload), 500):
+        cur.executemany(
+            FLOW_SQL,
+            payload[n:n+500]
+        )
+
+    return len(records)
 
 
 def save_file(db, source, path, stat, records, count):
@@ -72,8 +158,7 @@ def save_file(db, source, path, stat, records, count):
             db.rollback()
             return False
         # O sink existente agrega na mesma transacao. Evitar seus commits em lote.
-        process(io.StringIO(json.dumps(records)), cur, "flows", fmt="json",
-                commit=lambda: None)
+        process_file(records, cur)
     db.commit()
     return True
 

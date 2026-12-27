@@ -160,9 +160,32 @@ def _run(args, timeout):
     geodb = os.environ.get("ORBYMON_NFDUMP_GEODB") or os.environ.get("NFGEODB")
     if geodb and Path(geodb).is_file():
         env["NFGEODB"] = geodb
+    cache_key = None
+
+    if os.environ.get("ORBYMON_QUERY_CACHE_DIR"):
+        from . import query_result_cache as qcache
+
+        cache_key = qcache.key(args, NFDUMP, env)
+
+        if cache_key is not None:
+            cached = qcache.read(cache_key)
+
+            if cached is not None:
+                return cached
+
+    from . import query_slots
+
     try:
-        cp = subprocess.run(["nice", "-n", "10", NFDUMP] + args, capture_output=True, text=True,
-                            timeout=max(1.0, timeout), env=env)
+        with query_slots.acquire(max(1.0, timeout)) as remaining:
+            cp = subprocess.run(
+                ["nice", "-n", "10", NFDUMP] + args,
+                capture_output=True,
+                text=True,
+                timeout=remaining,
+                env=env
+            )
+    except query_slots.SlotUnavailable as exc:
+        raise QueryError(str(exc)) from exc
     except subprocess.TimeoutExpired:
         raise QueryError("consulta passou do tempo limite: reduza o período ou deixe o filtro mais específico")
     except FileNotFoundError:
@@ -170,6 +193,10 @@ def _run(args, timeout):
     if cp.returncode != 0:
         msg = (cp.stderr or cp.stdout).strip().splitlines()
         raise QueryError("nfdump: " + (msg[0] if msg else "erro %d" % cp.returncode)[:300])
+    if cache_key is not None and not cp.stderr:
+        if qcache.key(args, NFDUMP, env) == cache_key:
+            qcache.store(cache_key, cp.stdout)
+
     return cp.stdout
 
 

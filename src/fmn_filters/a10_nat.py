@@ -180,6 +180,13 @@ def _proto_index(protocol: str) -> int:
     return 0 if protocol == "tcp" else 1 if protocol == "udp" else 2
 
 
+from functools import lru_cache
+
+@lru_cache(maxsize=65536)
+def _canonical_nat_text(value):
+    return value
+
+
 class NatTable:
     """Mapeamentos ativos e historico fechado por (IP publico, porta publica, protocolo)."""
 
@@ -207,29 +214,32 @@ class NatTable:
         self.paired = os.environ.get("ORBYMON_NAT_PAIRED", "1") != "0"
 
     def apply(self, ev: NatEvent):
-        key = (ev.public_ip, ev.public_port, ev.protocol)
+        public_ip = _canonical_nat_text(ev.public_ip)
+        inside_ip = _canonical_nat_text(ev.inside_ip)
+        protocol = _canonical_nat_text(ev.protocol)
+        key = (public_ip, ev.public_port, protocol)
         if ev.kind == "allocated":
             old = self.active.get(key)
             if old is not None:
                 self.missed_frees += 1       # liberacao perdida: fecha o anterior agora
                 self._close(key, old, ev.ts)
-            mine = self.by_user.get(ev.inside_ip)
-            if self.paired and mine and (len(mine) > 1 or ev.public_ip not in mine):
-                for pub in [p for p in mine if p != ev.public_ip]:
+            mine = self.by_user.get(inside_ip)
+            if self.paired and mine and (len(mine) > 1 or public_ip not in mine):
+                for pub in [p for p in mine if p != public_ip]:
                     for k in list(mine.get(pub, ())):
                         self.moved_frees += 1
                         self._close(k, self.active.pop(k), ev.ts)
-            self.active[key] = (ev.inside_ip, ev.inside_port, ev.ts)
-            self.users[ev.inside_ip] += 1
-            self.by_user.setdefault(ev.inside_ip, {}).setdefault(ev.public_ip, set()).add(key)
-            counts = self.pub_ports.get(ev.public_ip)
+            self.active[key] = (inside_ip, ev.inside_port, ev.ts)
+            self.users[inside_ip] += 1
+            self.by_user.setdefault(inside_ip, {}).setdefault(public_ip, set()).add(key)
+            counts = self.pub_ports.get(public_ip)
             if counts is None:
-                counts = self.pub_ports[ev.public_ip] = [0, 0, 0]
-            counts[_proto_index(ev.protocol)] += 1
-            subs = self.pub_subs.get(ev.public_ip)
+                counts = self.pub_ports[public_ip] = [0, 0, 0]
+            counts[_proto_index(protocol)] += 1
+            subs = self.pub_subs.get(public_ip)
             if subs is None:
-                subs = self.pub_subs[ev.public_ip] = Counter()
-            subs[ev.inside_ip] += 1
+                subs = self.pub_subs[public_ip] = Counter()
+            subs[inside_ip] += 1
         else:
             old = self.active.pop(key, None)
             if old is None:

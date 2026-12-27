@@ -14,6 +14,35 @@ def _run(cur, sql, args):
     return cur.fetchall()
 
 
+def scan_matches_incident(row, key, service_port):
+    """Corroboracao por janela e servico; nao confirma autoria."""
+
+    at, kind, target = row[:3]
+
+    if kind not in ("horizontal", "vertical"):
+        return False
+
+    # A janela de scan representa os dez minutos
+    # anteriores ao seu encerramento.
+    if not (
+        at > key["start"]
+        and at - timedelta(minutes=10) < key["end"]
+    ):
+        return False
+
+    if service_port:
+
+        # Um scan vertical agregado identifica o alvo,
+        # mas nao prova a porta especifica do incidente.
+        if kind != "horizontal":
+            return False
+
+        if str(target) != str(service_port):
+            return False
+
+    return True
+
+
 def correlate(cur, key, attack):
     """Reúne evidência na direção correta, sem identificar assinante por IP público.
 
@@ -33,6 +62,7 @@ def correlate(cur, key, attack):
                     else key.get("remote_port")) or 0
     signals, missing = [], []
     scanning = False
+    scan_service_match = False
     botnet = False
     bgp = False
     seen = set()
@@ -72,13 +102,23 @@ def correlate(cur, key, attack):
         for r in rows[:20]:
             if r[1] not in ("horizontal", "vertical"):
                 continue
-            sig = ("scan", proto, r[1], r[0])
+            sig = ("scan", proto, r[1], r[2], r[0])
             if sig in seen:
                 continue
             seen.add(sig)
             scanning = True
+
+            matched = scan_matches_incident(
+                r, key, service_port
+            )
+
+            scan_service_match |= matched
+
             signals.append({
-                "family": "scan", "title": "Padrão de varredura " + proto,
+                "family": "scan",
+                "title": "Padrão de varredura " + proto
+                         + (" — contexto compatível"
+                            if matched else " — contexto adicional"),
                 "detail": ("%s · alvo/porta %s · %s destinos · %s portas · janela %s UTC"
                            % (r[1], r[2], r[3], r[4], r[0]))
             })
@@ -267,7 +307,10 @@ def correlate(cur, key, attack):
     flow_signal = detection in ("flow", "filter")
     # Mesmo IP público de saída pode conter dezenas de assinantes distintos.
     # Não cruzar dois padrões públicos como se fossem o mesmo originador.
-    scan_attributable = scanning and (direction == "in" or subscriber)
+    scan_attributable = (
+        scan_service_match
+        and (direction == "in" or subscriber)
+    )
     if flow_signal and scan_attributable:
         assessment = "Sinais concordantes F4/filtro + varredura — priorizar revisão"
     elif flow_signal and bgp:
@@ -291,6 +334,12 @@ def correlate(cur, key, attack):
         limitations.append(
             "IP público pode ser compartilhado por CGNAT de parceiro: sem porta pública, "
             "protocolo, horário e mapeamento NAT não é possível atribuir um assinante."
+        )
+    if scanning and not scan_service_match:
+        limitations.append(
+            "Varredura em outra porta ou janela, ou sem "
+            "porta especifica demonstrada: contexto apenas, "
+            "nao constitui corroboracao do incidente."
         )
     if botnet:
         limitations.append("Correspondências C2 usam primeiro/último registro agregado; não provam coincidência exata do minuto.")

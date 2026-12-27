@@ -111,7 +111,7 @@ def analyze(rows,proto,direction,horizontal_min=None):
             low_volume=kind=="persistent" and peak<horizontal_min
             # Distributed means shared destination/port, not proof of coordinated behavior.
             # Repeated same peer across slices counts once.
-            ordered=sorted(group,key=lambda r:(-int(r["records"]),r["src_ip"],r["dst_ip"],r["slice"]))
+            ordered=sorted(group,key=lambda r:(-int(r["records"]),r["src_ip"],r["dst_ip"],r["slice"],r["input_if"],r["output_if"]))
             out.append(dict(protocol=proto,direction=direction,kind=kind,network=network,ip=ip,port=int(port),peers=len(peers),slices=len(slices),records=sum(int(r["records"]) for r in group),minimum=minimum,peak_slice_peers=peak,horizontal_min=horizontal_min,low_volume=low_volume,evidence=[sw.evidence(r) for r in ordered[:MAX_EVIDENCE]],truncated=len(ordered)>MAX_EVIDENCE))
     if len(out)>MAX_SIGNALS: raise RuntimeError("Limite de candidatos excedido; janela não registrada parcialmente")
     return sorted(out,key=lambda x:(x["network"],x["kind"],x["ip"],x["port"]))
@@ -125,9 +125,25 @@ def run(db,cfg,profile,end=None,dry_run=False,tcp_policy=None,udp_policy=None):
     counts={};signals=[];snapshot=[];snapshot_count=0
     try:
         with db.cursor() as cur:
+            import os
+            certified = None
+
+            if os.getenv("ORBYMON_BEHAVIOR_BACKEND") == "certified":
+                from .behavior_certificate import certified_window
+                certified = certified_window(
+                    cur,cfg,nets,begin,end,
+                    ports,tcp_policy,udp_policy
+                )
+
             for proto in ("tcp","udp"):
                 for direction in ("in","out"):
-                    raw=read_rows(cur,cfg,nets,begin,end,direction,proto,ports[proto])
+                    if certified is not None:
+                        raw = [
+                            tuple(r[k] for k in sw.FIELDS+("slice",))
+                            for r in certified[proto+":"+direction]
+                        ]
+                    else:
+                        raw=read_rows(cur,cfg,nets,begin,end,direction,proto,ports[proto])
                     counts[proto+":"+direction]=len(raw)
                     rows=list(sw.annotate((dict(zip(sw.FIELDS+("slice",),r)) for r in raw),nets,direction))
                     if not dry_run:

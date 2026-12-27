@@ -84,6 +84,8 @@ def reverse_query(cfg,o,pairs):
     return ("SET STATEMENT max_statement_time=10 FOR SELECT dst_ip,src_ip,"+PROTO+" AS proto,SUM(flow_records),SUM(total_bytes) FROM orby_ip_pairs_minute WHERE "+BASE+" AND "+predicate+" AND ("+" OR ".join(terms)+") GROUP BY dst_ip,src_ip,proto",tuple(a))
 
 def report(q,cfg,profile,o):
+    from .f2_investigation_guard import guarded
+    q=guarded(q,o["start"],o["end"])
     nets=networks(cfg,profile)
     sql,a=build_query(cfg,nets,o)
     raw=q(sql,a)

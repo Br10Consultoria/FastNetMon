@@ -23,6 +23,7 @@ from .bidir_config import DEFAULT_CONFIG, build_scopes, keep_port_set, read_conf
 from .ingest_nfcapd import ROOT, candidates, decode_file
 from .mysql_sink import connection_from_env, is_connection_lost, reconnect as reconnect_db
 from .parsers import parse_record
+from . import f4_outbox
 from .scopes import SCOPE_POOL
 
 INSERT_SQL = """INSERT INTO orby_flow_minute (source,bucket_utc,direction,scope,pool,local_ip,
@@ -249,8 +250,17 @@ VALUES (%s,%s,%s,%s,%s,%s,%s)""", (source, path.name, st.st_size, st.st_mtime_ns
         if not cur.rowcount:
             db.rollback()
             return False
-        for n in range(0, len(rows), 500):
-            cur.executemany(INSERT_SQL, rows[n:n + 500])
+        # Chave primaria F4 nao inclui pool.
+        # Preserva a ordem original dos agregados.
+        ordered_rows = sorted(
+            rows,
+            key=lambda r: r[:4] + r[5:13]
+        )
+        for n in range(0, len(ordered_rows), 500):
+            cur.executemany(
+                INSERT_SQL,
+                ordered_rows[n:n + 500]
+            )
         if AGGREGATES["enabled"]:
             try:
                 for name, items in aggregates(rows).items():
@@ -262,6 +272,8 @@ VALUES (%s,%s,%s,%s,%s,%s,%s)""", (source, path.name, st.st_size, st.st_mtime_ns
                 AGGREGATES["enabled"] = False
                 print("AVISO: agregados dos dashboards desligados (rode scripts/setup-performance.sh)",
                       file=sys.stderr, flush=True)
+        if f4_outbox.enabled(source):
+            f4_outbox.stage(cur,source,path,st,rows)
     db.commit()
     return True
 
@@ -383,7 +395,7 @@ def run(cfg, *, max_files=40, max_age_hours=2, min_age=45, dry_run=False, folder
     resolve = resolve or make_resolver(cfg)
     directory = folder if folder is not None else ROOT / source
     eligible = candidates(directory, time.time(), min_age, max_age_hours * 3600)
-    db = None if dry_run or not eligible else connection_from_env()
+    db = None if dry_run or (not eligible and not f4_outbox.enabled(source)) else connection_from_env()
     imported = failed = 0
     sink = None if db is None else clickhouse_sink()
     if sink is not None:
@@ -391,6 +403,8 @@ def run(cfg, *, max_files=40, max_age_hours=2, min_age=45, dry_run=False, folder
         if sent:
             print("ClickHouse: %d lote(s) do spool reenviado(s)" % sent, flush=True)
     try:
+        if db is not None and f4_outbox.enabled(source):
+            f4_outbox.drain(db,source)
         pending = eligible if db is None else pending_files(db, source, eligible)
         paths = pending[:max_files] if dry_run else recent_batch(pending,max_files,time.time())
         started=time.monotonic()
@@ -412,7 +426,7 @@ def run(cfg, *, max_files=40, max_age_hours=2, min_age=45, dry_run=False, folder
                     else:
                         ok = save_file(db, source, path, st, rows, stats)
                         imported += int(ok)
-                        if ok and sink is not None:      # depois do commit no MariaDB; falha vai para o spool
+                        if ok and sink is not None and not f4_outbox.enabled(source):      # depois do commit no MariaDB; falha vai para o spool
                             sink.write(sink.token(source, path.name, st.st_size, st.st_mtime_ns), rows)
                         print("%s %s %s" % ("IMPORTADO" if ok else "JA_IMPORTADO", path.name, stats),
                               flush=True)
@@ -434,6 +448,8 @@ def run(cfg, *, max_files=40, max_age_hours=2, min_age=45, dry_run=False, folder
                     failed += 1
                     print("ERRO %s: %s" % (path.name, exc), file=sys.stderr, flush=True)
                     break
+        if db is not None and f4_outbox.enabled(source):
+            f4_outbox.drain(db,source)
         if db and not dry_run and os.environ.get("ORBYMON_EXTERNAL_RETENTION") != "1":
             prune(db, cfg["retention_days"])
     finally:

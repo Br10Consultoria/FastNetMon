@@ -51,10 +51,25 @@ def run(db,cfg,profile,end=None,dry_run=False,policy=None):
     counts={};signals=[]
     try:
         with db.cursor() as cur:
+            import os
+            certified = None
+
+            if os.getenv("ORBYMON_UDP_BACKEND") == "certified":
+                from .udp_certificate import certified_window
+                certified = certified_window(
+                    cur, cfg, nets, begin, end, policy
+                )
+
             for direction in ("in","out"):
-                sql,args=query(cfg,nets,begin,end,direction,policy)
-                cur.execute(sql,args)
-                raw=cur.fetchall()
+                if certified is not None:
+                    raw = [
+                        tuple(r[k] for k in sw.FIELDS)
+                        for r in certified[direction]
+                    ]
+                else:
+                    sql,args=query(cfg,nets,begin,end,direction,policy)
+                    cur.execute(sql,args)
+                    raw=cur.fetchall()
                 if len(raw)>MAX_ROWS: raise RuntimeError("Limite UDP excedido; janela não analisada parcialmente")
                 counts[direction]=len(raw)
                 signals.extend(findings(sw.annotate((dict(zip(sw.FIELDS,r)) for r in raw),nets,direction),direction,policy))
