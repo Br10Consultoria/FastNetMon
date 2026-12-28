@@ -219,6 +219,9 @@ if ! systemd-run --wait --pipe --collect \
   exit 1
 fi
 
+echo "=== PROVISIONAR NOTIFICADOR PASSIVO SEM ATIVAR ==="
+bash "$BASE/scripts/setup-scan-notify.sh" --prepare
+
 if [[ "$DASHBOARDS" -eq 1 ]]; then
   echo "=== PUBLICAR TODOS OS DASHBOARDS DA INSTALACAO ==="
   # Uma unica rotina oficial para servidores existentes e instalacoes novas:

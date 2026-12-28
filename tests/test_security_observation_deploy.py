@@ -27,6 +27,18 @@ class ObservationDeployTests(unittest.TestCase):
         self.assertIn("orby_scan_findings", sh)
         self.assertIn("orby_udp_findings", sh)
 
+    def test_scan_notifier_prepared_by_install_and_update_without_activation(self):
+        sh = (ROOT / "scripts/setup-scan-notify.sh").read_text()
+        self.assertIn("CURRENT_USER()", sh)
+        self.assertIn("orby_scan_notify_state", sh)
+        self.assertIn("not-found)", sh)
+        self.assertIn("loaded|masked)", sh)
+        for cmd in ("systemctl enable", "systemctl start", "systemctl restart", "systemctl disable"):
+            self.assertNotIn(cmd, sh)
+        for path in ("scripts/install.sh", "scripts/update-fleet-safe.sh"):
+            self.assertIn("setup-scan-notify.sh", (ROOT / path).read_text())
+            self.assertIn("--prepare", (ROOT / path).read_text())
+
     def test_setup_installs_both_sources_without_mitigation(self):
         setup = (ROOT / "scripts/setup-port-investigation.sh").read_text()
         self.assertIn("sql/scan_watch.sql", setup)

@@ -237,7 +237,7 @@ FROM orby_attack_events ORDER BY event_time DESC LIMIT %s""", (limit,))
         for row in rows:
             detection = row[8]
             details = {}
-            if detection == "nat":
+            if detection in ("nat", "c2"):
                 try:
                     raw = row[9]
                     details = json.loads(raw) if isinstance(raw, (str, bytes)) else (raw or {})
@@ -249,6 +249,9 @@ FROM orby_attack_events ORDER BY event_time DESC LIMIT %s""", (limit,))
                 "pps": row[6], "mbps": row[7], "detection": detection,
                 "allocs_per_min": self._nat_count(details, "allocs_per_min") if detection == "nat" else None,
                 "active_ports": self._nat_count(details, "active_ports") if detection == "nat" else None,
+                "c2_flows": self._nat_count(details, "fluxos") if detection == "c2" else None,
+                "c2_bytes": self._nat_count({"bytes": str(int(details["bytes"]))}, "bytes") if detection == "c2" and isinstance(details, dict) and isinstance(details.get("bytes"), (int, float)) and not isinstance(details["bytes"], bool) and 0 <= details["bytes"] < 2**64 else None,
+                "c2_remote": str(details.get("remote_ip") or "") if detection == "c2" and isinstance(details, dict) else "",
             })
         return events
 
