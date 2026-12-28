@@ -3,7 +3,7 @@
 O NAT e o bloco estático de portas estão NO MIKROTIK DO PARCEIRO.
 Aqui só há evidência pós-NAT amostrada: não tentar atribuir IP privado.
 Consulta limitada por IP público exato, sentido, protocolo, janela UTC e
-orçamento de 45s, usando -t para limitar o tempo dos fluxos.
+orçamento de 45s, com filtro temporal compatível com a versão do nfdump.
 """
 from __future__ import annotations
 
@@ -127,6 +127,21 @@ def _time_arg(o):
     return stamp(o["start"]) + "-" + stamp(o["end"])
 
 
+def time_filter(o, version):
+    """Preserva o recorte estrito do -t legado (início > start e fim < end).
+
+    No nfdump 1.8, -t seleciona arquivos pela data do nome, não fluxos.
+    A seleção de arquivos do OrbyFlow continua independente, por mtime UTC.
+    O processo nfdump executa com TZ=UTC em flow_query._run.
+    """
+    expr = expression(o)
+    if version < (1, 8, 0):
+        return ["-t", _time_arg(o)], expr
+    first = o["start"].strftime("%Y-%m-%dT%H:%M:%S")
+    last = o["end"].strftime("%Y-%m-%dT%H:%M:%S")
+    return [], f"({expr}) and first seen > {first} and last seen < {last}"
+
+
 def _int(row, key):
     raw = str(row.get(key, "0") or "0").strip()
     try:
@@ -167,8 +182,9 @@ def report(o, flow_dir, lock_path=None):
             raise fq.QueryError("outra análise nfdump está em andamento") from exc
     start = time.monotonic()
     try:
-        rng = ["-R", "%s/%s:%s" % (flow_dir, files[0], files[-1]),
-               "-t", _time_arg(o)]
+        temporal, expr = time_filter(o, fq.nfdump_version(fq.NFDUMP))
+        rng = ["-R", "%s/%s:%s" % (flow_dir, files[0], files[-1])] + temporal
+        outcome["expr"] = expr
         if o["mode"] == "ports":
             side = "srcport" if o["direction"] == "out" else "dstport"
             args = rng + ["-o", "csv", "-s", side + "/bytes",
