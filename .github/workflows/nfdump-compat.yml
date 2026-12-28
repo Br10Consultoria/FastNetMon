@@ -89,17 +89,22 @@ jobs:
           python-version: '3.12'
       - name: Compilar em diretório isolado
         env:
+          CC: gcc
           VERSION: ${{ matrix.version }}
           COMMIT: ${{ matrix.commit }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y build-essential autoconf automake libtool pkg-config flex bison libbz2-dev liblz4-dev libzstd-dev
+          sudo apt-get install -y build-essential autoconf automake libtool pkg-config flex bison libbz2-dev liblz4-dev libzstd-dev libpcre2-dev
           git clone --depth 1 --branch "v$VERSION" https://github.com/phaag/nfdump.git "$RUNNER_TEMP/source"
           cd "$RUNNER_TEMP/source"
           test "$(git rev-parse HEAD)" = "$COMMIT"
           ./autogen.sh
           ./configure --disable-shared --prefix="$RUNNER_TEMP/reader"
-          make -j2
+          if ! make -j2 > "$RUNNER_TEMP/build.log" 2>&1; then
+            tail -n 60 "$RUNNER_TEMP/build.log"
+            grep -m 5 -E 'error:|undefined reference|No rule to make target' "$RUNNER_TEMP/build.log" | sed 's/^/::error::/' || true
+            exit 1
+          fi
           make install
           "$RUNNER_TEMP/reader/bin/nfdump" -V | grep -F "Version: $VERSION"
           echo "ORBYMON_NFDUMP=$RUNNER_TEMP/reader/bin/nfdump" >> "$GITHUB_ENV"
