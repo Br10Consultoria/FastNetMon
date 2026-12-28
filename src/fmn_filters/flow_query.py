@@ -213,13 +213,17 @@ _RECORD_ALIASES = {
 
 
 @lru_cache(maxsize=8)
-def _modern_csv(binary):
+def nfdump_version(binary):
     # Cache por binario: nao executar -V a cada regra/minuto.
     version = _run(["-V"], 5)
     m = re.search(r"Version:\s*(\d+)\.(\d+)\.(\d+)", version)
     if not m:
         raise QueryError("não foi possível identificar a versão do nfdump")
-    return tuple(map(int, m.groups())) >= (1, 7, 5)
+    return tuple(map(int, m.groups()))
+
+
+def _modern_csv(binary):
+    return nfdump_version(binary) >= (1, 7, 5)
 
 
 def record_output():

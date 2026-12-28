@@ -75,9 +75,27 @@ class PartnerPortEvidenceTests(TestCase):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 pe.parse(form(**fields),now=NOW)
 
+    def test_nfdump_18_uses_flow_filter_not_filename_time_window(self):
+        for mode in ("ports", "flows"):
+            with self.subTest(mode=mode):
+                opts = pe.parse(form(mode=mode), now=NOW)
+                flags, expr = pe.time_filter(opts, (1, 8, 1))
+                self.assertEqual(flags, [])
+                self.assertEqual(expr, "(src ip 45.238.171.3 and proto tcp) "
+                                 "and first seen > 2026-12-21T16:30:00 "
+                                 "and last seen < 2026-12-21T16:45:00")
+                with patch.object(pe.fq, "select_files", return_value=["nfcapd.202612211645"]), \
+                     patch.object(pe.fq, "nfdump_version", return_value=(1, 8, 1)), \
+                     patch.object(pe.fq, "record_output", return_value="csv:%ts"), \
+                     patch.object(pe.fq, "_run", return_value="No matching flows") as run:
+                    pe.report(opts, Path("/tmp/fake-flows"))
+                self.assertNotIn("-t", run.call_args.args[0])
+                self.assertEqual(run.call_args.args[0][-1], expr)
+
     def test_ranking_passes_exact_utc_window_and_produces_public_port(self):
         sample="val,fl,pkt,byt,pps,bps\n22345,17,6000,123456789012345678,7,80\n"
         with patch.object(pe.fq,"select_files",return_value=["nfcapd.202612211630","nfcapd.202612211645"]),\
+             patch.object(pe.fq,"nfdump_version",return_value=(1,7,11)),\
              patch.object(pe.fq,"_run",return_value=sample) as run:
             result=pe.report(pe.parse(form(),now=NOW),Path("/tmp/fake-flows"))
         args=run.call_args.args[0]
@@ -99,6 +117,7 @@ class PartnerPortEvidenceTests(TestCase):
                 "45.238.171.3,8.8.8.8,22345,443,6,SAP,0,1400,800000,16,334,268341,15169\n")
         with patch.object(pe.fq,"select_files",return_value=["nfcapd.202612211645"]),\
              patch.object(pe.fq,"record_output",return_value="csv:%ts"),\
+             patch.object(pe.fq,"nfdump_version",return_value=(1,7,11)),\
              patch.object(pe.fq,"_run",return_value=csvdata) as run:
             result=pe.report(pe.parse(form(mode="flows",public_port="22345"),
                                          now=NOW),Path("/tmp/fake-flows"))
@@ -117,6 +136,7 @@ class PartnerPortEvidenceTests(TestCase):
                  "8.8.8.8,45.238.171.3,52321,35000,17,,0,900,100000,16,334,15169,268341\n")
         with patch.object(pe.fq,"select_files",return_value=["nfcapd.202612211645"]),\
              patch.object(pe.fq,"record_output",return_value="csv:%ts"),\
+             patch.object(pe.fq,"nfdump_version",return_value=(1,7,11)),\
              patch.object(pe.fq,"_run",return_value=csvdata):
             result=pe.report(pe.parse(form(mode="flows",direction="in",protocol="udp"),
                                          now=NOW),Path("/tmp/fake-flows"))
