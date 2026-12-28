@@ -700,6 +700,7 @@ class PanelTests(unittest.TestCase):
             opts = pe.parse({k.removeprefix("report_"):v for k,v in args.items()},now=end+timedelta(minutes=3))
             report.return_value = dict(
                 query=opts, files=2, expr=pe.expression(opts),
+                note="Evidência NetStream amostrada; relatório não exaustivo.", limited=True,
                 rows=[{
                     "Protocolo":"TCP", "IP público":"45.238.171.3",
                     "Porta pública":22345, "IP remoto":"8.8.8.8",
