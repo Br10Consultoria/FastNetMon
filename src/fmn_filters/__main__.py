@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     cli.add_argument('--assume-utc', action='store_true', help='aceitar timestamps sem timezone como UTC')
     cli.add_argument('--watch-dir', help='diretorio com arquivos rotacionados nfcapd.*')
     cli.add_argument('--state-db', default='state/processed.db', help='SQLite para arquivos processados')
-    cli.add_argument('--nfdump-bin', default='nfdump')
+    cli.add_argument('--nfdump-bin')
     cli.add_argument('--poll-seconds', type=int, default=5)
     cli.add_argument('--max-age-minutes', type=int, default=15)
     cli.add_argument('--once', action='store_true', help='escanear apenas uma vez')

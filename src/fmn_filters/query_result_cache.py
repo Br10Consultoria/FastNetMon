@@ -7,6 +7,8 @@ import fcntl
 import tempfile
 from pathlib import Path
 
+from .nfdump_compat import reader_identity
+
 SOURCE = "/var/lib/orbymon/flows/huawei/"
 TTL = 300
 MAX_BYTES = 128 * 1024 * 1024
@@ -116,11 +118,10 @@ def key(args, binary, env):
             return None
 
         identity = [
-            "orbyflow-l2-v1",
+            "orbyflow-l2-v2",
             list(args),
             binary,
-            signature(binary),
-            signature("/usr/local/bin/nfdump"),
+            reader_identity(binary),
             sorted(env.items()),
             files
         ]

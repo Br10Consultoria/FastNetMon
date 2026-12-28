@@ -16,10 +16,8 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-import csv
 from datetime import datetime, timedelta, timezone
 from html import escape as e
-import io
 from ipaddress import ip_address, ip_network
 import json
 import os
@@ -28,7 +26,7 @@ import subprocess
 import sys
 import time
 
-from .flow_query import resolve_nfdump  # noqa: E402  (mesma escolha de binario)
+from .flow_query import _csv_blocks, record_output, resolve_nfdump  # noqa: E402  (mesma escolha de binario)
 
 NFDUMP = resolve_nfdump()
 MAX_WINDOW_MIN = 5
@@ -52,6 +50,8 @@ def nfdump(files, flow_dir, expr, extra=(), timeout=TIMEOUT):
         return ""
     rng = ["-R", "%s/%s:%s" % (flow_dir, files[0], files[-1])] if len(files) > 1 else ["-r", str(Path(flow_dir) / files[0])]
     env = {"TZ": "UTC", "PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+    if "-c" in extra and list(extra[:2]) == ["-o", "csv"]:
+        extra = ["-o", record_output(), *extra[2:]]
     cp = subprocess.run(["nice", "-n", "10", NFDUMP] + rng + list(extra) + [expr], capture_output=True, text=True,
                         timeout=timeout, env=env)
     if cp.returncode != 0:
@@ -60,10 +60,7 @@ def nfdump(files, flow_dir, expr, extra=(), timeout=TIMEOUT):
 
 
 def csv_rows(text):
-    lines = [l for l in text.splitlines() if l.strip() and l.strip() != "No matching flows"]
-    if "Summary" in lines:
-        lines = lines[:lines.index("Summary")]
-    return list(csv.DictReader(io.StringIO("\n".join(lines)))) if lines else []
+    return _csv_blocks(text)[0]
 
 
 def _f(row, k):

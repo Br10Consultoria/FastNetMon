@@ -123,6 +123,7 @@ apt-get install -y -q python3 python3-venv python3-pip git nfdump tcpdump mariad
 # Ubuntu 24.04 distribui nfdump 1.7.3: JSON in_bytes contem in_packets.
 # Antes de importar flows, garantir um binario corrigido para novos dados.
 run setup-nfdump-fixed.sh
+bash "$BASE/scripts/check-nfdump-reader.sh"
 systemctl enable --now mariadb >/dev/null
 
 # ------------------------------------------------------------------ 2. usuario, diretorios e coletores

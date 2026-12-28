@@ -3,6 +3,7 @@ import argparse,json,os,subprocess,time
 from collections import Counter
 from ipaddress import ip_address,ip_network
 from pathlib import Path
+from .nfdump_compat import resolve_nfdump
 
 PRIVATE=tuple(ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","100.64.0.0/10"))
 def inside(value):
@@ -44,7 +45,7 @@ def run(folder,limit=1000,files=3):
     for _,p,size in paths[:files]:
         print("Arquivo:",p.name,"MiB:",round(size/1048576,2))
         before=p.stat()
-        cp=subprocess.run(["nfdump","-r",str(p),"-c",str(limit),"-o","json"],capture_output=True,text=True,check=True,timeout=30,env=dict(os.environ,TZ="UTC"))
+        cp=subprocess.run([resolve_nfdump(),"-r",str(p),"-c",str(limit),"-o","json"],capture_output=True,text=True,check=True,timeout=30,env=dict(os.environ,TZ="UTC"))
         after=p.stat()
         if (before.st_mtime_ns,before.st_size)!=(after.st_mtime_ns,after.st_size): raise RuntimeError("Arquivo mudou durante leitura")
         raw=json.loads(cp.stdout)

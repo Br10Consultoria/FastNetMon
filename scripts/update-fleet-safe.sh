@@ -108,6 +108,9 @@ trap cleanup EXIT
 git worktree add --detach "$REVIEW" "$TARGET" >/dev/null
 (
   cd "$REVIEW"
+  # O preflight nunca pode executar integrações que gravam no banco do servidor.
+  export ORBYMON_TEST_DB=0
+  bash scripts/check-nfdump-reader.sh
   for f in scripts/*.sh; do bash -n "$f"; done
   PYTHONPATH="$REVIEW/src" "$BASE/.venv/bin/python" -m unittest discover -s tests -q
 )

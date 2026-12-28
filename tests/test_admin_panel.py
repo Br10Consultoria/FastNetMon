@@ -18,6 +18,7 @@ except ImportError:
     HAVE_FLASK = False
 
 from fmn_filters.admin import security
+from fmn_filters.nfdump_compat import resolve_nfdump
 from fmn_filters.admin.config_store import ConfigStore, Paths, read_env, render_env
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1244,7 +1245,7 @@ class PanelTests(unittest.TestCase):
             self.assertIn("Fim UTC invalido".encode(), error.data)
             aud.assert_not_called()
 
-    @unittest.skipUnless(os.path.exists("/usr/bin/nfdump"), "nfdump ausente")
+    @unittest.skipUnless(os.path.isfile(resolve_nfdump()), "nfdump ausente")
     def test_analysis_page(self):
         self.login()
         page = self.c.get("/analise")

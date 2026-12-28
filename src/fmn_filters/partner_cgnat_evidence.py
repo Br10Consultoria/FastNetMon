@@ -15,6 +15,7 @@ from ipaddress import ip_address
 import re
 
 from . import flow_query as fq
+from .nfdump_compat import flow_window
 
 MAX_SPAN = timedelta(hours=1)
 MAX_AGE = timedelta(days=15)
@@ -121,12 +122,6 @@ def expression(o):
     return " and ".join(clauses)
 
 
-def _time_arg(o):
-    def stamp(x):
-        return x.strftime("%Y/%m/%d.%H:%M:%S")
-    return stamp(o["start"]) + "-" + stamp(o["end"])
-
-
 def _int(row, key):
     raw = str(row.get(key, "0") or "0").strip()
     try:
@@ -167,12 +162,12 @@ def report(o, flow_dir, lock_path=None):
             raise fq.QueryError("outra análise nfdump está em andamento") from exc
     start = time.monotonic()
     try:
-        rng = ["-R", "%s/%s:%s" % (flow_dir, files[0], files[-1]),
-               "-t", _time_arg(o)]
+        window, expr = flow_window(fq.NFDUMP, o["start"], o["end"], outcome["expr"])
+        rng = ["-R", "%s/%s:%s" % (flow_dir, files[0], files[-1])] + window
         if o["mode"] == "ports":
             side = "srcport" if o["direction"] == "out" else "dstport"
             args = rng + ["-o", "csv", "-s", side + "/bytes",
-                          "-n", str(MAX_ROWS), outcome["expr"]]
+                          "-n", str(MAX_ROWS), expr]
             data = fq._run(args, MAX_BUDGET)
             rows, _ = fq._csv_blocks(data)
             outcome["columns"] = ("Porta pública", "Protocolo", "Registros de fluxo",
@@ -192,7 +187,7 @@ def report(o, flow_dir, lock_path=None):
                 })
         else:
             args = rng + ["-o", fq.record_output(), "-s", "record/bytes",
-                          "-n", str(MAX_ROWS), outcome["expr"]]
+                          "-n", str(MAX_ROWS), expr]
             data = fq._run(args, MAX_BUDGET - min(time.monotonic()-start, MAX_BUDGET-1))
             rows, _ = fq._csv_blocks(data)
             outcome["columns"] = COLUMNS

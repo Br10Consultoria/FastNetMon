@@ -7,6 +7,7 @@ from functools import lru_cache
 from datetime import datetime,timezone
 from ipaddress import ip_address
 from pathlib import Path
+from .nfdump_compat import resolve_nfdump
 from .mikrotik_probe import inside
 from .models import timestamp
 from .clickhouse import Client,NAME
@@ -142,7 +143,7 @@ def import_file(path,client=None,dry_run=True):
         if batch and not dry_run: client.insert(TABLE,COLS,batch)
         batch.clear()
     with tempfile.TemporaryFile() as err:
-        proc=subprocess.Popen(["nfdump","-r",str(path),"-o","json"],stdout=subprocess.PIPE,stderr=err,text=True,encoding="utf-8",env=dict(os.environ,TZ="UTC"))
+        proc=subprocess.Popen([resolve_nfdump(),"-r",str(path),"-o","json"],stdout=subprocess.PIPE,stderr=err,text=True,encoding="utf-8",env=dict(os.environ,TZ="UTC"))
         try:
             with proc.stdout as stream:
                 for idx,raw in enumerate(stream_json(stream),1):

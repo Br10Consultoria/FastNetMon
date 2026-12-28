@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+from .nfdump_compat import resolve_nfdump
 import subprocess
 import sys
 import time
@@ -37,14 +38,16 @@ def decode_file(path, now, max_file_bytes=32 * 1024 * 1024, *, max_flow_age_hour
         raise ValueError("Arquivo maior que limite configurado: " + path.name)
     # nfdump imprime timestamps sem offset; forcar UTC antes de usar assume_utc.
     env = dict(os.environ, TZ="UTC")
+    binary = resolve_nfdump()
+
     def fetch():
         return subprocess.run(
-            ["nfdump", "-r", str(path), "-o", "json"],
+            [binary, "-r", str(path), "-o", "json"],
             capture_output=True, text=True, check=True,
             timeout=90, env=env
         ).stdout.strip()
 
-    records = read_records(path, before, env, fetch)
+    records = read_records(path, before, env, fetch, binary)
     after = path.stat()
     if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
         raise ValueError("Arquivo foi alterado durante leitura: " + path.name)

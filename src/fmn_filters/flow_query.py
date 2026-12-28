@@ -16,7 +16,6 @@ import csv
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import fcntl
-from functools import lru_cache
 import io
 from ipaddress import ip_address, ip_network
 from html import escape as html_escape
@@ -26,18 +25,8 @@ import re
 import subprocess
 import time
 
+from .nfdump_compat import QueryError, resolve_nfdump, version
 from .protocols import proto_name
-
-def resolve_nfdump(configured=None):
-    """ORBYMON_NFDUMP explicito; sem ele, o build local corrigido (/usr/local/bin) antes do pacote da distro.
-    Alarmes, analise automatica e ingestao (PATH do systemd) passam a ler os arquivos com o mesmo binario."""
-    configured = os.environ.get("ORBYMON_NFDUMP") if configured is None else configured
-    if configured:
-        return configured
-    for candidate in ("/usr/local/bin/nfdump", "/usr/bin/nfdump"):
-        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
-    return "/usr/bin/nfdump"
 
 
 NFDUMP = resolve_nfdump()
@@ -76,10 +65,6 @@ SERVICES = {20: "ftp-data", 21: "ftp", 22: "ssh", 23: "telnet", 25: "smtp", 53: 
             3702: "ws-discovery", 4500: "ipsec-nat", 5060: "sip", 5353: "mdns", 5900: "vnc", 6379: "redis",
             8080: "http-alt", 8291: "winbox", 8443: "https-alt", 10001: "ubiquiti", 11211: "memcached",
             19: "chargen", 27017: "mongodb"}
-
-
-class QueryError(ValueError):
-    pass
 
 
 # ------------------------------------------------------------------ atalhos do provedor
@@ -212,18 +197,8 @@ _RECORD_ALIASES = {
 }
 
 
-@lru_cache(maxsize=8)
-def _modern_csv(binary):
-    # Cache por binario: nao executar -V a cada regra/minuto.
-    version = _run(["-V"], 5)
-    m = re.search(r"Version:\s*(\d+)\.(\d+)\.(\d+)", version)
-    if not m:
-        raise QueryError("não foi possível identificar a versão do nfdump")
-    return tuple(map(int, m.groups())) >= (1, 7, 5)
-
-
 def record_output():
-    return _RECORD_CSV if _modern_csv(NFDUMP) else "csv"
+    return _RECORD_CSV if version(NFDUMP) >= (1, 7, 5) else "csv"
 
 
 def _csv_blocks(text):

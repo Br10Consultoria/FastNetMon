@@ -3,6 +3,14 @@ on:
   push:
     paths:
       - 'scripts/setup-nfdump-fixed.sh'
+      - 'scripts/check-nfdump-reader.sh'
+      - 'src/fmn_filters/nfdump_compat.py'
+      - 'src/fmn_filters/attack_analysis.py'
+      - 'src/fmn_filters/ingest_nfcapd.py'
+      - 'src/fmn_filters/query_result_cache.py'
+      - 'src/fmn_filters/partner_cgnat_evidence.py'
+      - 'tests/test_nfdump_compat.py'
+      - 'tests/test_partner_cgnat_evidence.py'
       - 'src/fmn_filters/flow_query.py'
       - 'src/fmn_filters/filter_rules.py'
       - 'tests/test_flow_query.py'
@@ -12,6 +20,14 @@ on:
   pull_request:
     paths:
       - 'scripts/setup-nfdump-fixed.sh'
+      - 'scripts/check-nfdump-reader.sh'
+      - 'src/fmn_filters/nfdump_compat.py'
+      - 'src/fmn_filters/attack_analysis.py'
+      - 'src/fmn_filters/ingest_nfcapd.py'
+      - 'src/fmn_filters/query_result_cache.py'
+      - 'src/fmn_filters/partner_cgnat_evidence.py'
+      - 'tests/test_nfdump_compat.py'
+      - 'tests/test_partner_cgnat_evidence.py'
       - 'src/fmn_filters/flow_query.py'
       - 'src/fmn_filters/filter_rules.py'
       - 'tests/test_flow_query.py'
@@ -57,3 +73,38 @@ jobs:
           for suite in test_flow_query.py test_filter_rules.py test_admin_panel.py; do
             PYTHONPATH=src python -m unittest discover -s tests -p "$suite" -v || exit 1
           done
+  leitores:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - version: '1.7.11'
+            commit: 26c11d8bdae1e245e92eaeecd4060ad3bb3fce4e
+          - version: '1.8.1'
+            commit: 476a4a727a2a74868841c3fa7c02663222246d5c
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compilar em diretório isolado
+        env:
+          VERSION: ${{ matrix.version }}
+          COMMIT: ${{ matrix.commit }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential autoconf automake libtool pkg-config flex bison libbz2-dev liblz4-dev libzstd-dev
+          git clone --depth 1 --branch "v$VERSION" https://github.com/phaag/nfdump.git "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          ./autogen.sh
+          ./configure --disable-shared --prefix="$RUNNER_TEMP/reader"
+          make -j2
+          make install
+          "$RUNNER_TEMP/reader/bin/nfdump" -V | grep -F "Version: $VERSION"
+          echo "ORBYMON_NFDUMP=$RUNNER_TEMP/reader/bin/nfdump" >> "$GITHUB_ENV"
+      - name: Regressão offline com leitor real
+        run: |
+          python -m pip install -e '.[admin]'
+          bash scripts/check-nfdump-reader.sh
+          bash scripts/test-incidents.sh

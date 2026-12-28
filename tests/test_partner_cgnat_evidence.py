@@ -75,6 +75,7 @@ class PartnerPortEvidenceTests(TestCase):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 pe.parse(form(**fields),now=NOW)
 
+    @patch("fmn_filters.nfdump_compat.version", new=lambda _: (1, 7, 11))
     def test_ranking_passes_exact_utc_window_and_produces_public_port(self):
         sample="val,fl,pkt,byt,pps,bps\n22345,17,6000,123456789012345678,7,80\n"
         with patch.object(pe.fq,"select_files",return_value=["nfcapd.202612211630","nfcapd.202612211645"]),\
@@ -93,6 +94,7 @@ class PartnerPortEvidenceTests(TestCase):
         self.assertEqual(result["rows"][0]["PPS média"],round(6000/900,2))
         self.assertTrue(result["limited"])
 
+    @patch("fmn_filters.nfdump_compat.version", new=lambda _: (1, 7, 11))
     def test_raw_flows_show_source_port_destination_and_times(self):
         csvdata=("ts,te,td,sa,da,sp,dp,pr,flg,stos,ipkt,ibyt,in,out,sas,das\n"
                 "2026-12-21 16:34:12.000,2026-12-21 16:34:17.000,5,"
@@ -111,6 +113,7 @@ class PartnerPortEvidenceTests(TestCase):
         self.assertEqual(row["Flags TCP (fluxo)"],"SAP")
         self.assertIn("src port 22345",run.call_args.args[0][-1])
 
+    @patch("fmn_filters.nfdump_compat.version", new=lambda _: (1, 7, 11))
     def test_inbound_raw_flows_use_destination_as_public_port(self):
         csvdata=("ts,te,td,sa,da,sp,dp,pr,flg,stos,ipkt,ibyt,in,out,sas,das\n"
                  "2026-12-21 16:31:00,2026-12-21 16:31:01,1,"

@@ -7,6 +7,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from .nfdump_compat import resolve_nfdump
 import sqlite3
 import subprocess
 import time
@@ -19,12 +20,13 @@ LOG = logging.getLogger(__name__)
 
 
 def scan(directory: Path, db: sqlite3.Connection, detector: Detector,
-         nfdump_binary: str = 'nfdump', max_age_minutes: int = 15,
+         nfdump_binary: str | None = None, max_age_minutes: int = 15,
          min_age_seconds: int = 3, emit: Callable[[dict], None] = print,
          assume_utc: bool = True, enricher=None) -> int:
     db.execute('CREATE TABLE IF NOT EXISTS processed (path TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER)')
     db.commit()
     now = time.time()
+    nfdump_binary = resolve_nfdump(nfdump_binary)
     processed = 0
     files = sorted(directory.glob('nfcapd.[0-9]*'))
     for candidate in files:

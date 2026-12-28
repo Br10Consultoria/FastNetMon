@@ -85,7 +85,7 @@ def prepare_space(required):
     )
 
 
-def read_records(path, before, env, fetch):
+def read_records(path, before, env, fetch, binary):
 
     if env.get("ORBYMON_SHARED_DECODE") != "1":
         return parse(fetch())
@@ -103,8 +103,6 @@ def read_records(path, before, env, fetch):
 
         if not 45 <= age <= TTL:
             return parse(fetch())
-
-        binary = shutil.which("nfdump", path=env.get("PATH"))
 
         if not binary:
             return parse(fetch())
