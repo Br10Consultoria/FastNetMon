@@ -51,7 +51,9 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
                       PERMANENT_SESSION_LIFETIME=timedelta(hours=8), MAX_CONTENT_LENGTH=256 * 1024)
     store = store or Store()
     config = config or ConfigStore(Paths(env))
-    app.jinja_env.globals.update(SCOPE_PT=SCOPE_PT, METRICS=METRICS, SCOPES=SCOPES)
+    from ..partner_cgnat_evidence import evidence_link
+    app.jinja_env.globals.update(SCOPE_PT=SCOPE_PT, METRICS=METRICS, SCOPES=SCOPES,
+                                 public_evidence_link=evidence_link)
 
     def client_ip():
         return request.remote_addr or "?"
@@ -1573,7 +1575,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         }
         if request.method == "GET":
             # O link de um incidente apenas prepara o formulário.
-            for key in ("ip", "direction", "protocol"):
+            for key in ("ip", "direction", "protocol", "start", "end", "public_port", "remote_ip", "remote_port"):
                 raw = request.args.get("report_" + key)
                 if raw is not None:
                     report_form[key] = str(raw)[:80]
@@ -1584,7 +1586,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                     report_form[key] = str(request.form[field])[:90]
         report_result, report_error = None, None
         report_action = f.get("action", "")
-        if request.method == "POST" and report_action in ("public_report", "public_report_csv"):
+        if request.method == "POST" and report_action in ("public_report", "public_report_csv", "public_report_detail_csv"):
             # A consulta usa somente NetStream do Huawei. Os operadores
             # já autenticados na Análise Avançada podem utilizá-la sem
             # pertencer à allowlist reservada às consultas privadas NAT.
@@ -1595,13 +1597,21 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 cfg = config.bidir()
                 if cfg["source"] != "huawei":
                     raise ValueError("relatório disponível para coleta Huawei NetStream")
-                report_result = pe.compact_report(pe.report(
+                raw_report = pe.report(
                     opts, config.p.flow_root / cfg["source"],
-                    lock_path=str(config.p.query_lock)))
+                    lock_path=str(config.p.query_lock))
+                report_result = pe.compact_report(raw_report)
                 audit("consulta_ip_porta_huawei",
                       "sentido=%s proto=%s janela=%s" %
                       (opts["direction"], opts["protocol"],
                        opts["end"] - opts["start"]))
+                if report_action == "public_report_detail_csv":
+                    name = "orbyflow-evidencias-%s-%s.csv" % (opts["protocol"], opts["direction"])
+                    return Response(
+                        pe.export_csv(raw_report),
+                        content_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": "attachment; filename=" + name,
+                                 "Cache-Control": "no-store"})
                 if report_action == "public_report_csv":
                     name = "orbyflow-portas-%s-%s.csv" % (
                         opts["protocol"], opts["direction"])

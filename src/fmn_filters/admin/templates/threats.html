@@ -61,13 +61,15 @@ cai na amostra, então apenas os contatos que caem na amostra aparecem ao longo 
       <td class="nowrap"><code>{{ h.cpe_ip }}</code><br><small class="muted">
         {% if h.public_ip and h.public_ip != h.cpe_ip %}via {{ h.public_ip }}{% if h.pool %} ({{ h.pool }}){% endif %}{% else %}{{ SCOPE_PT.get(h.scope, h.scope) }}{% endif %}</small></td>
       <td class="nowrap"><code>{{ h.remote_ip }}</code></td>
-      <td class="nowrap">{{ h.protocol|upper }}/{{ h.remote_port or h.listed_port or '—' }}{% if h.listed_port and h.remote_port and h.listed_port != h.remote_port %}<br><small class="muted">listado na {{ h.listed_port }}</small>{% endif %}</td>
+      <td class="nowrap">{{ h.protocol|upper }}/{{ h.remote_port or '—' }}{% if h.listed_port %}<br><small class="muted">porta do indicador: {{ h.listed_port }}</small>{% endif %}</td>
       <td><span class="pill {{ 'bad' if h.category=='bot' else 'warn' }}">{{ categories.get(h.category, h.category) }}</span></td>
       <td><small>{{ h.sources }}</small>{% if h.malware %}<br><b>{{ h.malware }}</b>{% endif %}</td>
       <td class="num">{{ h.flows }}</td>
       <td class="num">{{ human_bytes(h.bytes) }}</td>
       <td class="nowrap"><small>{{ h.first_seen }}<br>{{ h.last_seen }}</small></td>
-      <td class="nowrap"><a href="{{ url_for('investigate', ip=h.public_ip or h.cpe_ip) }}">Investigar</a></td>
+      <td class="nowrap"><a href="{{ url_for('investigate', ip=h.public_ip or h.cpe_ip) }}">Investigar</a>
+      {% set link = public_evidence_link(h.public_ip, h.protocol, h.first_seen, h.last_seen, h.remote_ip, h.remote_port, contact=True) %}
+      {% if link %}<br><a href="{{ url_for('analysis', _anchor='public-report', **link) }}">Portas públicas / CSV (até 60 min recentes)</a>{% endif %}</td>
     </tr>
     {% endfor %}
   </table></div>

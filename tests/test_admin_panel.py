@@ -675,7 +675,12 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(self.c.get("/cgnat-portas-investigar").status_code, 403)
         from fmn_filters import partner_cgnat_evidence as pe
         with mock.patch.object(pe, "report") as report:
-            prefill = self.c.get(path + "?report_ip=45.238.171.3&report_direction=out&report_protocol=tcp")
+            prefill = self.c.get(path + "?report_ip=45.238.171.3&report_direction=out&report_protocol=tcp"
+                                 "&report_remote_port=23&report_remote_ip=8.8.8.8"
+                                 "&report_start=2026-12-21T16:30&report_end=2026-12-21T16:40")
+            self.assertIn(b'name="report_remote_port" value="23"', prefill.data)
+            self.assertIn(b'name="report_remote_ip" value="8.8.8.8"', prefill.data)
+            self.assertIn(b'name="report_start" value="2026-12-21T16:30"', prefill.data)
             self.assertEqual(prefill.status_code, 200)
             self.assertIn(b"45.238.171.3", prefill.data)
             self.assertIn(b"report_ip", prefill.data)
@@ -695,6 +700,7 @@ class PanelTests(unittest.TestCase):
             opts = pe.parse({k.removeprefix("report_"):v for k,v in args.items()},now=end+timedelta(minutes=3))
             report.return_value = dict(
                 query=opts, files=2, expr=pe.expression(opts),
+                note="Evidência NetStream amostrada; relatório não exaustivo.", limited=True,
                 rows=[{
                     "Protocolo":"TCP", "IP público":"45.238.171.3",
                     "Porta pública":22345, "IP remoto":"8.8.8.8",
@@ -717,6 +723,11 @@ class PanelTests(unittest.TestCase):
             self.assertIn(b"22345",csv.data)
             self.assertIn(b"attachment",csv.headers["Content-Disposition"].encode())
             self.assertEqual(len(csv.data.decode("utf-8-sig").splitlines()[0].split(";")),4)
+            detailed = self.post(path, action="public_report_detail_csv", **args)
+            self.assertEqual(detailed.status_code, 200)
+            self.assertIn(b"Porta remota", detailed.data)
+            self.assertIn("Início UTC".encode(), detailed.data)
+            self.assertIn(b"orbyflow-evidencias-tcp-out.csv", detailed.headers["Content-Disposition"].encode())
             self.assertTrue(all("45.238.171.3" not in a[2] for a in self.db.audits))
         self.assertNotIn("partner_cgnat_page",self.app.view_functions)
         self.assertEqual(self.c.get("/parceiro-cgnat-portas").status_code,404)
