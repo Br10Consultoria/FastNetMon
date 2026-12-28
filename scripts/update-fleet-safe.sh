@@ -2,21 +2,23 @@
 # Atualizacao padrao de instalacoes existentes do OrbyFlow.
 # --check: somente leitura; --apply: teste isolado, backup, fast-forward, migracoes.
 # --dashboards: opcional; republica catálogo completo e paineis compativeis por fornecedor.
-# Nao altera configuracao de roteadores, pools CGNAT, timers ou mitigacao.
+# Atualiza unidades padrao sem habilitar timers. --restrict-db requer revisao previa do plano.
 set -euo pipefail
 umask 077
 BASE=/opt/orbymon
 MODE=check
 DASHBOARDS=0
+RESTRICT_DB=0
 ADMIN_URL=""
 for arg in "$@"; do
   case "$arg" in
     --check) MODE=check ;;
     --apply) MODE=apply ;;
     --dashboards) DASHBOARDS=1 ;;
+    --restrict-db) RESTRICT_DB=1 ;;
     --admin-url=*) ADMIN_URL=$(printf '%s' "$arg" | cut -d= -f2-) ;;
     --help|-h)
-      echo "Uso: bash update-fleet-safe.sh [--check|--apply] [--dashboards] [--admin-url=https://HOST:8443]"
+      echo "Uso: bash update-fleet-safe.sh [--check|--apply] [--dashboards] [--restrict-db] [--admin-url=https://HOST:8443]"
       exit 0 ;;
     *) echo "Opcao desconhecida: $arg" >&2; exit 2 ;;
   esac
@@ -235,6 +237,13 @@ if [[ "$DASHBOARDS" -eq 1 ]]; then
   else
     bash "$BASE/scripts/deploy-live-dashboards.sh" --cgnat "$VENDOR"
   fi
+fi
+bash "$BASE/scripts/setup-passive-soc.sh" --update "$ARCHIVE"
+if (( RESTRICT_DB )); then
+  python3 "$BASE/scripts/db-access.py" --writer "$SOC_DB_USER" --restrict "$ARCHIVE/restore-db-access.sql"
+  echo "Permissões anteriores: $ARCHIVE/restore-db-access.sql"
+else
+  echo "Permissões gerais preservadas. Revise o plano db-access.py antes de usar --restrict-db."
 fi
 if systemctl is-active --quiet orbymon-admin.service; then
   systemctl restart orbymon-admin.service

@@ -23,7 +23,8 @@ class GrafanaSetupTests(unittest.TestCase):
 
     def test_secure_setup(self):
         setup = (ROOT / "scripts/setup-grafana.sh").read_text(encoding="utf-8")
-        self.assertIn("GRANT SELECT ON orbymon.*", setup)
+        self.assertNotIn("GRANT SELECT ON orbymon.*", setup)
+        self.assertIn('db-access.py" --prepare grafana', setup)
         self.assertNotIn("GRANT ALL", setup)
         self.assertIn("GF_SERVER_PROTOCOL=https", setup)
         self.assertIn("GF_SERVER_HTTP_ADDR=0.0.0.0", setup)

@@ -30,6 +30,7 @@ mariadb orbymon < "$BASE/sql/bidir.sql"
 echo "=== Permissao de limpeza (DELETE) para o usuario do pipeline ==="
 DB_USER=$(sed -n 's/^ORBYMON_DB_USER=//p' /etc/orbymon/pipeline.env | tr -d '"'"'"' ')
 [[ "$DB_USER" =~ ^[A-Za-z0-9_]+$ ]] || { echo "ORBYMON_DB_USER invalido em pipeline.env" >&2; exit 1; }
+python3 "$BASE/scripts/db-access.py" --prepare writer --writer "$DB_USER"
 HOSTS=$(mariadb -NBe "SELECT Host FROM mysql.user WHERE User='$DB_USER'")
 [[ -n "$HOSTS" ]] || { echo "Usuario $DB_USER nao existe no MariaDB" >&2; exit 1; }
 for host in $HOSTS; do

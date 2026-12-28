@@ -289,7 +289,7 @@ def check_nat_drop(cur, now):
                  "alocações %+.0f%% contra os 30 min anteriores" % (-drop), detail)]
 
 
-def check_db(cur, cfg, now, telegram_on=False, a10_on=True, cgnat_vendor=None, mitigation_idle=False):
+def check_db(cur, cfg, now, telegram_on=False, a10_on=True, cgnat_vendor=None, mitigation_idle=False, filters_idle=False):
     src = cfg["source"]
     out = []
     last = _one(cur, "SELECT MAX(bucket_utc) FROM orby_flow_minute WHERE source=%s", (src,))
@@ -340,6 +340,9 @@ def check_db(cur, cfg, now, telegram_on=False, a10_on=True, cgnat_vendor=None, m
         st = WARN if bad or late else OK
         detail = "; ".join(x for x in (("com erro: " + ", ".join(bad[:5])) if bad else "",
                                        ("sem avaliar há 10+ min: " + ", ".join(late[:5])) if late else "") if x)
+        if filters_idle and rules and not bad:
+            st = UNKNOWN
+            detail = "Timer desabilitado. Avaliação pendente. Nenhum envio automático pelos filtros."
         out.append(item("filter_rules", "Alarmes por filtro", st, "%d ligado(s)" % len(rules), detail))
     try:
         cur.execute("SELECT label,status,last_ok,error FROM orby_threat_sources")
@@ -507,15 +510,16 @@ def check_scan_windows(db,now,run=_systemctl):
     for proto,table,end_fn in (("tcp","orby_scan_windows",tcp_end),("udp","orby_udp_windows",udp_end)):
         label="Detector "+proto.upper()+" — janelas"
         unit="orbymon-"+("scan" if proto=="tcp" else "udp")+"-watch.timer"
-        props=parse_show(run(["show",unit,"--property=LoadState,ActiveState"]) or "")
+        props=parse_show(run(["show",unit,"--property=LoadState,ActiveState,DropInPaths"]) or "")
         if props.get("LoadState")=="not-found": continue
         if not props.get("ActiveState"):
             out.append(item("scan:"+proto,label,UNKNOWN,"estado do timer indisponível","Verifique "+unit));continue
         if props.get("ActiveState")!="active":
             out.append(item("scan:"+proto,label,CRIT,"timer não ativo","Verifique "+unit));continue
         try:
-            # Allow 2 min for the service to finish; compare actual closed windows in UTC.
-            end=end_fn((now-timedelta(minutes=2)).replace(tzinfo=timezone.utc))
+            # Perfil certificado: TCP em :07 e UDP em :09:35, mais 2 min de tolerância.
+            grace = 6 if "97-certified.conf" in props.get("DropInPaths", "") else 2
+            end=end_fn((now-timedelta(minutes=grace)).replace(tzinfo=timezone.utc))
             with db.cursor() as cur:
                 cur.execute("SELECT MIN(bucket_end),MAX(bucket_end) FROM "+table)
                 first,last=cur.fetchone()
@@ -537,13 +541,14 @@ def check_scan_windows(db,now,run=_systemctl):
 def check_behavior(db,now,run=_systemctl):
     from .behavior_watch import end_hour
     out=[]
-    for key,unit,delay in (("behavior:1h","orbymon-behavior-watch.timer",3),("behavior:long","orbymon-behavior-long.timer",8)):
+    for key,unit,delay in (("behavior:1h","orbymon-behavior-watch.timer",9),("behavior:long","orbymon-behavior-long.timer",13)):
         props=parse_show(run(["show",unit,"--property=LoadState,ActiveState,UnitFileState"]) or "")
         if props.get("LoadState")=="not-found" or not props: continue
         label="Comportamento "+("1h" if key.endswith("1h") else "6/24h")
         if props.get("ActiveState")!="active":
             disabled=props.get("UnitFileState")=="disabled" and props.get("ActiveState")=="inactive"
             out.append(item(key,label,UNKNOWN if disabled else CRIT,"Não habilitado" if disabled else "Timer não ativo",unit));continue
+        # end_hour desconta 8 min. Cobrar a hora somente em :17 e :21.
         end=end_hour((now-timedelta(minutes=delay)).replace(tzinfo=timezone.utc))
         try:
             with db.cursor() as cur:
@@ -614,8 +619,13 @@ def collect(db, cfg, flow_root, now, telegram_on=False, run=_systemctl, now_ts=N
     vendor=cgnat_vendor or os.environ.get("ORBYMON_HEALTH_CGNAT_VENDOR","unknown")
     a10_on=(vendor=="a10" or (vendor not in ("mikrotik","hillstone","none") and bool(cfg.get("a10_sources") or cfg.get("nat_rules"))))
     def db_checks():
+        timer = parse_show(run(["show", "orbymon-filter-rules.timer",
+                                "--property=LoadState,ActiveState,UnitFileState"]) or "")
+        disabled = (timer.get("LoadState") == "loaded" and timer.get("UnitFileState") == "disabled"
+                    and timer.get("ActiveState") == "inactive")
         with db.cursor() as cur:
-            return check_db(cur,cfg,now,telegram_on,a10_on=a10_on,cgnat_vendor=vendor,mitigation_idle=mitigation_intentionally_idle(run))
+            return check_db(cur, cfg, now, telegram_on, a10_on=a10_on, cgnat_vendor=vendor,
+                            mitigation_idle=mitigation_intentionally_idle(run), filters_idle=disabled)
     items += _guard("db", "Verificações no banco", db_checks)
     items += _guard("disk", "Disco", lambda: check_disks(disks))
     items += _guard("backup", "Backup diário", lambda: check_backup(backup_dir))

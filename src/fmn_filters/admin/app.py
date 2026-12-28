@@ -2426,7 +2426,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                         remote_locals = None
                 analyses = []
                 try:
-                    cur.execute("SELECT direction,rule_name,local_ip,subscriber_ip,event_time,vector FROM "
+                    cur.execute("SELECT direction,rule_name,local_ip,subscriber_ip,event_time,`vector` FROM "
                                 "orby_attack_analysis WHERE event_time>=%s AND event_time<=%s ORDER BY event_time "
                                 "LIMIT 20000", (f["start"], f["end"]))
                     analyses = cur.fetchall()
@@ -2560,7 +2560,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             d["analyses"] = []
             try:                                     # analise automatica (attack_analysis), se instalada
                 col = "subscriber_ip" if k["entity_col"] == "subscriber_ip" else "local_ip"
-                cur.execute("SELECT event_time,vector,summary,details FROM orby_attack_analysis WHERE event_time>=%s "
+                cur.execute("SELECT event_time,`vector`,summary,details FROM orby_attack_analysis WHERE event_time>=%s "
                             "AND event_time<%s AND direction=%s AND rule_name=%s AND " + col + "=%s ORDER BY "
                             "event_time DESC LIMIT 12", (k["start"], k["end"], k["direction"], k["rule"], k["entity"]))
                 for t, vector, summ, det in cur.fetchall():

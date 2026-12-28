@@ -314,10 +314,10 @@ def pending(cur, since, limit, event_id=None):
     return out
 
 
-SAVE_SQL = """INSERT INTO orby_attack_analysis (event_id,event_time,direction,local_ip,subscriber_ip,rule_name,vector,
+SAVE_SQL = """INSERT INTO orby_attack_analysis (event_id,event_time,direction,local_ip,subscriber_ip,rule_name,`vector`,
 main_vector,summary,remote_ips,top_asn,top_asn_name,top_country,bytes_per_packet,fragment_share,block_ips_hit,
 details,analyzed_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-ON DUPLICATE KEY UPDATE vector=VALUES(vector),main_vector=VALUES(main_vector),summary=VALUES(summary),
+ON DUPLICATE KEY UPDATE `vector`=VALUES(`vector`),main_vector=VALUES(main_vector),summary=VALUES(summary),
 remote_ips=VALUES(remote_ips),top_asn=VALUES(top_asn),top_asn_name=VALUES(top_asn_name),top_country=VALUES(top_country),
 bytes_per_packet=VALUES(bytes_per_packet),fragment_share=VALUES(fragment_share),block_ips_hit=VALUES(block_ips_hit),
 details=VALUES(details),analyzed_at=VALUES(analyzed_at)"""
@@ -362,6 +362,8 @@ def telegram_text(ev, a, site=""):
 
 def should_notify(cur, ev, now, quiet_min=60):
     """Uma analise por alvo/regra a cada quiet_min (o ataque longo gera eventos a cada poucos minutos)."""
+    if ev.get("detection") == "filter":
+        return False  # Não enviar indiretamente os incidentes do avaliador passivo.
     cur.execute("SELECT COUNT(*) FROM orby_attack_analysis WHERE local_ip=%s AND direction=%s AND rule_name=%s AND "
                 "notified_at>=%s", (ev["local_ip"], ev["direction"], ev["rule_name"], now - timedelta(minutes=quiet_min)))
     return int(cur.fetchone()[0]) == 0

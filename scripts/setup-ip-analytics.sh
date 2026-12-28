@@ -31,6 +31,7 @@ echo "=== Permissoes minimas para retencao IP ==="
 DB_USER=$(sed -n 's/^ORBYMON_DB_USER=//p' /etc/orbymon/pipeline.env | tr -d "\"' " | head -n 1)
 DB_USER=${DB_USER:-orbymon_writer}
 [[ "$DB_USER" =~ ^[A-Za-z0-9_]+$ ]] || { echo "ORBYMON_DB_USER invalido" >&2; exit 1; }
+python3 "$BASE/scripts/db-access.py" --prepare writer --writer "$DB_USER"
 mariadb <<SQL
 GRANT DELETE ON orbymon.orby_ip_pairs_minute TO '$DB_USER'@'127.0.0.1';
 GRANT DELETE ON orbymon.orby_ip_ingested_files TO '$DB_USER'@'127.0.0.1';

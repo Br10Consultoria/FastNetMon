@@ -28,3 +28,11 @@ class Tests(unittest.TestCase):
         r=h.check_scan_windows(None,datetime(2026,12,4,12,9),run)
         self.assertEqual(len(r),1)
         self.assertEqual(r[0]["status"],h.CRIT)
+
+    def test_certified_grace_then_missing(self):
+        end = datetime(2026, 12, 4, 16, 30)
+        def run(args):
+            return "LoadState=loaded\nActiveState=active\nDropInPaths=/etc/systemd/system/a.timer.d/97-certified.conf\n"
+        for minute, expected in [(48, [h.OK, h.OK]), (49, [h.WARN, h.OK]), (52, [h.WARN, h.WARN])]:
+            items = h.check_scan_windows(DB(end), end.replace(minute=minute), run)
+            self.assertEqual([i["status"] for i in items], expected)

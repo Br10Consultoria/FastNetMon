@@ -9,9 +9,11 @@
 set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "Execute com sudo" >&2; exit 1; }
 BASE="$(cd "$(dirname "$0")/.." && pwd)"
+PREPARE=0
 NEIGHBOR="" PEER_AS="" LOCAL_AS="" ROUTER_ID="" PASSWORD=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --prepare) PREPARE=1; shift ;;
     --neighbor) NEIGHBOR="$2"; shift 2 ;;
     --peer-as) PEER_AS="$2"; shift 2 ;;
     --local-as) LOCAL_AS="$2"; shift 2 ;;
@@ -21,6 +23,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if (( PREPARE )) && [[ -n "$NEIGHBOR" ]]; then echo "--prepare nao configura BGP" >&2; exit 2; fi
 echo "=== Tabelas e permissoes ==="
 mariadb orbymon < "$BASE/sql/mitigation.sql"
 DB_USER=$(sed -n 's/^ORBYMON_DB_USER=//p' /etc/orbymon/pipeline.env | tr -d '"'"'"' ')
@@ -92,6 +95,10 @@ echo "=== Controlador (30 s) ==="
 install -m 0644 "$BASE/deploy/systemd/orbymon-mitigation.service" /etc/systemd/system/
 install -m 0644 "$BASE/deploy/systemd/orbymon-mitigation.timer" /etc/systemd/system/
 systemctl daemon-reload
+if (( PREPARE )); then
+  echo "Controlador preparado. Timer preservado sem ativacao automatica."
+  exit 0
+fi
 systemctl enable --now orbymon-mitigation.timer
 systemctl restart orbymon-admin 2>/dev/null || true
 echo "Pronto em modo SIMULACAO. Siga o roteiro de validacao em docs/MITIGACAO.md antes de mudar o modo."

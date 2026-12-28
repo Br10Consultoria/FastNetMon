@@ -188,6 +188,7 @@ DB_PASS=""
 DB_USER=$([[ -s "$ENV" ]] && sed -n 's/^ORBYMON_DB_USER=//p' "$ENV" | tr -d "\"' " | head -n 1 || true)
 DB_USER=${DB_USER:-orbymon_writer}
 [[ "$DB_USER" =~ ^[A-Za-z0-9_]+$ ]] || { echo "ORBYMON_DB_USER invalido em $ENV" >&2; exit 1; }
+case "$DB_USER" in root|mysql|orbymon_admin|orbymon_grafana) echo "Exige conta dedicada ao pipeline" >&2; exit 1 ;; esac
 if [[ -z "$DB_PASS" ]]; then
   DB_PASS=$(openssl rand -hex 24)
   tmp=$(mktemp /etc/orbymon/.pipeline.XXXXXX)
@@ -200,8 +201,8 @@ fi
 mariadb <<SQL
 CREATE USER IF NOT EXISTS '$DB_USER'@'127.0.0.1' IDENTIFIED BY '$DB_PASS';
 ALTER USER '$DB_USER'@'127.0.0.1' IDENTIFIED BY '$DB_PASS';
-GRANT SELECT, INSERT, UPDATE ON orbymon.* TO '$DB_USER'@'127.0.0.1';
 SQL
+python3 "$BASE/scripts/db-access.py" --prepare writer --writer "$DB_USER"
 echo "usuario $DB_USER pronto (SELECT/INSERT/UPDATE; DELETE so nas tabelas com retencao, pelas etapas seguintes)"
 
 step "5/14 Ajuste do MariaDB para a RAM (${RAM_MB} MB)"
@@ -295,9 +296,10 @@ run setup-reputation.sh
 run setup-threat-intel.sh
 run setup-attack-analysis.sh
 run setup-filter-rules.sh
+run setup-passive-soc.sh --install
 run setup-customers.sh
 run setup-baseline.sh
-run setup-mitigation.sh
+run setup-mitigation.sh --prepare
 run setup-health.sh
 run setup-disk-watch.sh
 
@@ -349,6 +351,8 @@ if (( GRAFANA )); then
   run deploy-live-dashboards.sh "${DASH_ARGS[@]}"
 fi
 
+python3 "$BASE/scripts/db-access.py" --prepare all --writer "$DB_USER"
+
 # O ClickHouse reinicia o Grafana na etapa 13. O systemd pode marcar
 # "active" antes de a porta 3000 estar pronta, e o processo pode cair depois.
 # Nao anunciar instalacao concluida sem confirmar HTTPS local real e estavel.
@@ -383,8 +387,8 @@ fi
 
 # ------------------------------------------------------------------ 14. verificacao
 step "14/14 Verificacao"
-UNITS="mariadb orbymon-admin orbymon-filter-rules.timer orbymon-health.timer
-orbymon-reputation.timer orbymon-backup.timer orbymon-mitigation.timer orbymon-disk-watch.timer"
+UNITS="mariadb orbymon-admin orbymon-health.timer
+orbymon-reputation.timer orbymon-backup.timer orbymon-disk-watch.timer"
 # A etapa 8 usa setup-bidir.sh --no-start para nao executar o detector
 # nem a calibracao antes de configurar a rede. Por isso, nao tratar
 # orbymon-calibrate.timer como requisito de instalacao neutra.

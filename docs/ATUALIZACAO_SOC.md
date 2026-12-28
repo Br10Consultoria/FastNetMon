@@ -1,0 +1,46 @@
+# Homologação do SOC passivo e das permissões do MariaDB
+
+A branch `feat/nfdump-181-compatibility` está em homologação. Mantenha a versão do coletor, o leitor de produção e os links do piloto até concluir a validação integrada. O atualizador de frota exige um checkout limpo da `main` e deve aguardar a integração.
+
+## Diagnóstico local
+
+Quando o código estiver disponível na instalação, use somente o diagnóstico para obter o estado inicial.
+
+```bash
+cd /opt/orbymon && sudo bash scripts/orbyflow-doctor.sh
+```
+
+O comando lê o MariaDB pelo socket padrão e o ClickHouse local com a conta de leitura. Verifica saúde, regras, filas F2/F4, lotes pendentes, timers, modo de mitigação, versões instaladas, espaço e metadados de backup. Não executa arquivos de configuração, envia alertas, grava resultados no banco ou reinicia serviços.
+
+| Saída | Interpretação |
+|---|---|
+| 0 | Verificações locais sem ressalvas |
+| 1 | Revisar avisos, dependências ausentes ou itens desabilitados |
+| 2 | Há item crítico ou não foi possível verificar um componente essencial |
+
+Confira quais módulos são usados pela instalação. O perfil pode dispensar ClickHouse ou determinados binários. A versão instalada em cada caminho não identifica o processo em execução. Contagens no ClickHouse indicam disponibilidade, sem provar continuidade de ingestão. A presença da chave, de um arquivo com extensão `.enc` e da configuração de arquivamento não comprova cópia externa nem restauração. Teste a recuperação em ambiente isolado.
+
+## Comportamento e alarmes
+
+- O produtor certificado fecha a hora às HH:14 UTC. A correlação de 6h e 24h roda às HH:18 UTC e espera até 30 segundos adicionais pelo registro horário. A saúde verifica a hora às HH:17 e a correlação às HH:21. Lacunas continuam visíveis. O primeiro ciclo completo de 24h exige 24 amostras horárias consecutivas.
+- O perfil com `97-certified.conf` agenda TCP em :07 e UDP em :09:35 a cada dez minutos. A saúde começa a cobrar a janela em :09 e :12, respectivamente. Outros perfis preservam a tolerância anterior.
+- O instalador prepara os timers de filtros, comportamento e mitigação sem habilitá-los. A atualização preserva o estado dos timers e as unidades locais personalizadas, inclusive máscaras e complementos. Confira a agenda efetiva após o recarregamento do systemd.
+- Regras ligadas com timer de filtros explicitamente desabilitado ficam pendentes. Erros de avaliação permanecem visíveis. A avaliação grava resultados locais sem envio. O argumento legado `--telegram-env` isolado não autoriza entrega. Os eventos de filtro ficam fora do envio indireto da análise de ataques e da seleção para mitigação.
+- Apenas uma execução explícita de `fmn_filters.filter_rules` com `--notify-only` e `--telegram-env` faz a entrega dos filtros. Não agende durante a homologação. O envio usa bloqueio no banco, regras habilitadas, atividade ou encerramento nos últimos dez minutos e limite de dez mensagens. Confira a fila e os destinatários antes de autorizar. Uma interrupção entre a aceitação externa e o registro local ainda pode ocasionar repetição. Os demais canais e detectores mantêm suas configurações.
+
+## MariaDB e reversão
+
+Novas instalações concedem privilégios por tabela. Para instalações existentes, revise primeiro o plano com o nome efetivo de `ORBYMON_DB_USER`. O padrão é `orbymon_writer`.
+
+```bash
+cd /opt/orbymon && sudo python3 scripts/db-access.py --writer orbymon_writer
+```
+
+Sem parâmetros de alteração o comando imprime apenas o SQL planejado. A migração cobre as contas locais em `127.0.0.1` do pipeline, do painel e do Grafana. Substitui os direitos gerais de leitura e, no pipeline, de inserção e atualização. Mantém privilégios diretos preexistentes. Revise separadamente contas de outros hosts, papéis, privilégios globais, permissões diretas adicionais e painéis personalizados. A opção `--prepare` destina-se ao provisionamento e pode adicionar acessos.
+
+Após aprovação e integração na `main`, valide primeiro numa cópia do piloto. Use a versão nova de `scripts/update-fleet-safe.sh`. O padrão preserva as permissões gerais. Apenas `--apply --restrict-db` solicita a restrição no atualizador. O processo pode reiniciar o painel ativo. As concessões por tabela precedem as revogações gerais. O SQL inverso é salvo com modo 0600 em `restore-db-access.sql` dentro do diretório de backup da atualização.
+
+1. Guarde o commit anterior, o diretório do backup e um backup recuperável antes da atualização. Valide login e 2FA, Grafana, SOC, CGNAT, ingestão, saúde e permissões das três contas.
+2. Para desfazer uma migração de privilégios concluída, revise o SQL e execute como root `mariadb orbymon < /caminho/do/backup/restore-db-access.sql`. Ele restaura os acessos anteriores, inclusive os amplos. Em caso de erro parcial, compare o plano com os direitos atuais antes de aplicar as instruções inversas. O MariaDB confirma cada alteração de privilégio individualmente.
+3. Para reverter as unidades substituídas, restaure apenas as cópias arquivadas de `orbymon-behavior-long.timer` e `orbymon-filter-rules.service` em `/etc/systemd/system/` e recarregue o systemd. Revise o estado dos filtros antes de retornar ao código anterior, que podia enviar Telegram. A reversão de privilégios não reverte código, unidades ou dados.
+4. Mantenha a replicação suspensa até validar uma instalação limpa, a atualização e a reversão na versão do piloto, os painéis, uma restauração isolada e pelo menos um ciclo completo de 24h. Não rode a suíte com `ORBYMON_TEST_DB=1` em produção. Ela altera dados e recria bancos de teste.

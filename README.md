@@ -8,6 +8,8 @@
 
 > **Pode instalar num Ubuntu 24.04 LTS ou Debian e receber NetFlow/IPFIX do Huawei e MikroTik.** Isso coleta tráfego normal, mesmo sem qualquer ataque. A consulta inicial funciona com `nfdump`; **a ingestao MariaDB e o provisionamento automatico de dashboards Grafana estao disponiveis em piloto, ainda nao homologados para producao.** Mitigação por blackhole (RTBH) disponível, começando em simulação.
 
+[Homologação do SOC passivo, diagnóstico e reversão de permissões](docs/ATUALIZACAO_SOC.md)
+
 ## Instalação automática (recomendada)
 
 Num Ubuntu 22.04/24.04 limpo, um comando instala tudo (MariaDB, coletor, Grafana, detecção, painel, reputação,

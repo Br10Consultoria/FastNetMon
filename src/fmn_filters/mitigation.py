@@ -199,7 +199,7 @@ def _now():
 def candidates(cur, cfg, since):
     t = cfg["trigger"]
     cur.execute("SELECT local_ip,rule_name,severity,MAX(mbps),MAX(pps),MAX(event_time) FROM orby_attack_events "
-                "WHERE event_time>=%s AND direction='in' GROUP BY local_ip,rule_name,severity", (since,))
+                "WHERE event_time>=%s AND direction='in' AND detection<>'filter' GROUP BY local_ip,rule_name,severity", (since,))
     out = {}
     for ip, rule, sev, mbps, pps, last in cur.fetchall():
         if SEVERITY.get(sev, 0) < SEVERITY[t["min_severity"]]:

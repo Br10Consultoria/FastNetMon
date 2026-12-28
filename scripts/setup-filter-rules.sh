@@ -24,10 +24,7 @@ if mariadb -NBe "SELECT 1 FROM mysql.user WHERE User='orbymon_admin'" | grep -q 
 fi
 
 echo "=== Timer ==="
-install -m 0644 "$BASE/deploy/systemd/orbymon-filter-rules.service" /etc/systemd/system/
-install -m 0644 "$BASE/deploy/systemd/orbymon-filter-rules.timer" /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable --now orbymon-filter-rules.timer
-systemctl is-active orbymon-filter-rules.timer
+bash "$BASE/scripts/setup-passive-soc.sh" --filters
+echo "Timer preparado. Estado preservado, sem ativacao automatica ou Telegram."
 mariadb orbymon -e "SELECT id, enabled AS ligado, name AS alarme FROM orby_filter_rules ORDER BY id"
 echo "Pronto. Logs: journalctl -u orbymon-filter-rules -n 30 --no-pager"

@@ -175,6 +175,28 @@ class LifecycleTests(unittest.TestCase):
         actions, sent = self.run_at(self.now)
         self.assertEqual((actions, sent), ([], 0))
 
+    def test_passive_then_manual_delivery_without_replay(self):
+        from unittest.mock import Mock
+        from fmn_filters.notify_telegram import Formatter, Settings
+        rid = self.rule("Entrega", "@dst_rede", {"conditions": [{"metric": "mbps", "op": "gt", "value": 5}],
+                                                 "consecutive": 1, "report": {"agg": "dstip", "top": 2}})
+        self.minute(self.now - timedelta(minutes=3), FIXTURE)
+        actions, sent = fr.run(self.db, CFG, PROFILE, self.tmp, now=self.now)
+        self.assertEqual(([a[0] for a in actions], sent), (["aberto"], 0))
+        telegram = Mock()
+        formatter = Formatter(Settings.from_env({"TELEGRAM_BOT_TOKEN": "1:" + "a" * 35, "TELEGRAM_CHAT_IDS": "1"}))
+        cur = self.db.cursor()
+        rules = {r["id"]: r for r in fr.load_rules(cur)}
+        def deliver(now):
+            return fr.notify(self.db, telegram, formatter, rules, now, recent_only=True)
+        self.assertEqual(deliver(self.now + timedelta(hours=1)), 0)
+        cur.execute("UPDATE orby_filter_rules SET enabled=0 WHERE id=%s", (rid,))
+        self.assertEqual(deliver(self.now), 0)
+        cur.execute("UPDATE orby_filter_rules SET enabled=1 WHERE id=%s", (rid,))
+        self.assertEqual(deliver(self.now), 1)
+        self.assertEqual(deliver(self.now), 0)
+        telegram.send.assert_called_once()
+
     def test_relative_to_average_and_cooling(self):
         rid = self.rule("Pico relativo", "@dst_rede", {
             "conditions": [{"metric": "mbps", "op": "above_avg", "value": 200, "window": 5}],
@@ -217,7 +239,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(actions, [])
         cur = self.db.cursor()
         cur.execute("SELECT last_error FROM orby_filter_rule_state WHERE rule_id=%s", (bad,))
-        self.assertIn("incomplete IP", cur.fetchone()[0])
+        self.assertRegex(cur.fetchone()[0], r"incomplete IP|Can not parse/lookup 1[.]2[.]3 to an IP address")
 
 
 class PerIpAndThresholdTests(unittest.TestCase):

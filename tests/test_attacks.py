@@ -121,7 +121,9 @@ class MariaTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import pymysql
-        cls.db = pymysql.connect(unix_socket="/run/mysqld/mysqld.sock", user="root", autocommit=True,
+        socket = os.environ.get("ORBYMON_TEST_SOCKET", "/run/mysqld/mysqld.sock")
+        user = os.environ.get("ORBYMON_TEST_SOCKET_USER", "root")
+        cls.db = pymysql.connect(unix_socket=socket, user=user, autocommit=True,
                                  init_command="SET time_zone='+00:00'")
         cur = cls.db.cursor()
         cur.execute("DROP DATABASE IF EXISTS orby_attacks_test")
@@ -129,7 +131,8 @@ class MariaTests(unittest.TestCase):
         cur.execute("USE orby_attacks_test")
         import subprocess
         with open(ROOT / "sql" / "bidir.sql", "rb") as fh:
-            subprocess.run(["mariadb", "orby_attacks_test"], stdin=fh, check=True)
+            subprocess.run(["mariadb", "--protocol=socket", "--socket=" + socket, "--user=" + user,
+                            "orby_attacks_test"], stdin=fh, check=True)
         rows = [("e1", T0, "IN UDP volumetrico", "high", "flow", "in", "dedicated", "", "187.87.201.40",
                  "187.87.201.40", "udp", 0, 53, 1000, 10, 300, 0, 0, 0,
                  json.dumps({"minutes": 3, "top_remote_ips": ["203.0.113.5"]})),

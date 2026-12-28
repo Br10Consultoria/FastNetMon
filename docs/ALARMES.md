@@ -12,6 +12,8 @@ sudo bash scripts/setup-filter-rules.sh   # tabelas, 6 modelos (desligados), per
 sudo systemctl restart orbymon-admin
 ```
 
+A preparação preserva o estado do timer. Em instalação nova, a avaliação periódica aguarda habilitação explícita após a validação das regras. Consulte o [roteiro de homologação](ATUALIZACAO_SOC.md).
+
 Depois, no painel, página **Alarmes**: abra um modelo, clique **Testar** (mede os últimos 30–120 min com os
 arquivos reais do nfcapd, sem gravar nada), ajuste os valores até casar só o que interessa e marque **Ligado**.
 
@@ -58,12 +60,12 @@ amostragem) é o sinal mais confiável.
 
 ## Ciclo do incidente
 
-1. **aberto** — atingiu os minutos seguidos. Gera aviso no Telegram e um evento em `orby_attack_events`
+1. **aberto** — atingiu os minutos seguidos. Registra um evento em `orby_attack_events`
    (`detection='filter'`, regra “Filtro: nome”), junto com os demais eventos de ataque.
 2. **resfriando** — parou de casar, mas ainda dentro do tempo de encerramento. Se voltar a casar, segue o mesmo incidente.
-3. **encerrado** — passou o tempo sem casar. Aviso de encerramento com duração e pico.
+3. **encerrado** — passou o tempo sem casar. Registra duração e pico.
 
-Enquanto aberto, um lembrete sai a cada `ORBYMON_NOTIFY_REMINDER_MIN` (telegram.env).
+A avaliação periódica opera sem Telegram. Na entrega explícita com `--notify-only` e `--telegram-env`, o intervalo mínimo entre lembretes é definido por `ORBYMON_NOTIFY_REMINDER_MIN`.
 
 O aviso traz: condição, valores do minuto, top N com escopo/pool e, para IP de pool CGNAT, os assinantes
 (`100.64.x.x`) vistos no log NAT naquele minuto. Esses dados só vão para o chat privado configurado.

@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS orby_attack_analysis (
  local_ip VARCHAR(45) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
  subscriber_ip VARCHAR(45) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
  rule_name VARCHAR(100) NOT NULL,
- vector VARCHAR(160) NOT NULL,
+ `vector` VARCHAR(160) NOT NULL,
  main_vector VARCHAR(80) NOT NULL,
  summary VARCHAR(255) NOT NULL DEFAULT '',
  remote_ips INT UNSIGNED NOT NULL DEFAULT 0,

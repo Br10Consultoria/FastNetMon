@@ -65,6 +65,7 @@ mariadb orbymon < "$BASE/sql/filter_rules.sql"
 mariadb orbymon < "$BASE/sql/baseline.sql"
 mariadb orbymon < "$BASE/sql/customers.sql"
 mariadb orbymon < "$BASE/sql/health.sql"
+mariadb orbymon < "$BASE/sql/soc_cases.sql"
 ADMIN_ENV=/etc/orbymon/admin.env
 DB_PASS=""
 [[ -s "$ADMIN_ENV" ]] && DB_PASS=$(sed -n "s/^ORBYMON_ADMIN_DB_PASSWORD='\(.*\)'$/\1/p" "$ADMIN_ENV")
@@ -72,7 +73,6 @@ DB_PASS=""
 mariadb <<SQL
 CREATE USER IF NOT EXISTS 'orbymon_admin'@'127.0.0.1' IDENTIFIED BY '$DB_PASS';
 ALTER USER 'orbymon_admin'@'127.0.0.1' IDENTIFIED BY '$DB_PASS';
-GRANT SELECT ON orbymon.* TO 'orbymon_admin'@'127.0.0.1';
 GRANT INSERT, UPDATE, DELETE ON orbymon.orby_admin_users TO 'orbymon_admin'@'127.0.0.1';
 GRANT INSERT, DELETE ON orbymon.orby_admin_login_fail TO 'orbymon_admin'@'127.0.0.1';
 GRANT INSERT ON orbymon.orby_admin_audit TO 'orbymon_admin'@'127.0.0.1';
@@ -90,6 +90,7 @@ GRANT INSERT, DELETE ON orbymon.orby_exception_prefixes TO 'orbymon_admin'@'127.
 GRANT INSERT, UPDATE, DELETE ON orbymon.orby_customers TO 'orbymon_admin'@'127.0.0.1';
 GRANT INSERT, UPDATE, DELETE ON orbymon.orby_customer_prefixes TO 'orbymon_admin'@'127.0.0.1';
 SQL
+python3 "$BASE/scripts/db-access.py" --prepare admin
 install -d -o root -g orbymon-admin -m 0750 /etc/orbymon/admin-tls
 SECRET=/etc/orbymon/admin-secret
 [[ -s "$SECRET" ]] || { head -c 48 /dev/urandom > "$SECRET"; }

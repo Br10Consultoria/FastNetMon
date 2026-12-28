@@ -248,10 +248,13 @@ class MariaDbTests(unittest.TestCase):
     def test_real_radacct_and_customer_index(self):
         import pymysql
         env = {"RADIUS_DB_HOST": os.environ.get("ORBYMON_DB_HOST", "127.0.0.1"), "RADIUS_DB_NAME": "radius_test",
+               "RADIUS_DB_PORT": os.environ.get("ORBYMON_DB_PORT", "3306"),
                "RADIUS_DB_USER": os.environ["ORBYMON_DB_USER"], "RADIUS_DB_PASSWORD": os.environ["ORBYMON_DB_PASSWORD"],
                "RADIUS_TZ": "America/Bahia"}
-        root = pymysql.connect(unix_socket="/run/mysqld/mysqld.sock", user="root", database="radius_test") \
-            if os.path.exists("/run/mysqld/mysqld.sock") and os.geteuid() == 0 else None
+        socket = os.environ.get("ORBYMON_TEST_SOCKET", "/run/mysqld/mysqld.sock")
+        user = os.environ.get("ORBYMON_TEST_SOCKET_USER", "root")
+        root = pymysql.connect(unix_socket=socket, user=user, database="radius_test") \
+            if os.path.exists(socket) and (os.geteuid() == 0 or os.environ.get("ORBYMON_TEST_SOCKET")) else None
         if root is None:
             self.skipTest("precisa de root local para preparar radius_test")
         cur = root.cursor()

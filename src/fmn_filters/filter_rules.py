@@ -19,7 +19,7 @@ detector bidirecional, para nao contar o mesmo pacote duas vezes (antes e depois
 
 Cada minuto avaliado vira uma amostra (grafico/media). Incidente: aberto -> resfriando -> resolvido.
 Uso (timer de 1 min): python -m fmn_filters.filter_rules --config /etc/orbymon/bidir.json
-     [--telegram-env /etc/orbymon/telegram.env] [--dry-run]
+     [--testar-todos MIN] (simulação sem escrita)
 """
 from __future__ import annotations
 
@@ -529,13 +529,18 @@ def fmt_item(it, identify=None, when=None):
                                              fq.human(it["pps"], "pps"))
 
 
-def notify(db, telegram, formatter, rules_by_id, now, reminder_min=30, budget=10):
+def notify(db, telegram, formatter, rules_by_id, now, reminder_min=30, budget=10, recent_only=False):
     cur = db.cursor()
     sent = 0
-    cur.execute("""SELECT id,rule_id,rule_name,severity,status,started_at,last_match_at,resolved_at,peak_bps,peak_pps,
+    query = """SELECT id,rule_id,rule_name,severity,status,started_at,last_match_at,resolved_at,peak_bps,peak_pps,
  peak_flows,matches,top,notified_open,notified_reminder,notified_close FROM orby_filter_incidents
- WHERE (notified_open IS NULL) OR (status<>'resolved') OR (status='resolved' AND notified_close IS NULL)
- ORDER BY id""")
+ WHERE (notified_open IS NULL OR status<>'resolved' OR notified_close IS NULL)"""
+    if recent_only:
+        # Evitar retransmitir o histórico acumulado durante a operação passiva.
+        query += " AND COALESCE(resolved_at,last_match_at)>=%s AND rule_id IN (SELECT id FROM orby_filter_rules WHERE enabled=1)"
+        cur.execute(query + " ORDER BY id", (now - timedelta(minutes=10),))
+    else:
+        cur.execute(query + " ORDER BY id")
     keys = ("id", "rule_id", "rule_name", "severity", "status", "started_at", "last_match_at", "resolved_at",
             "peak_bps", "peak_pps", "peak_flows", "matches", "top", "notified_open", "notified_reminder",
             "notified_close")
@@ -568,7 +573,10 @@ def notify(db, telegram, formatter, rules_by_id, now, reminder_min=30, budget=10
             telegram.send("\n".join(lines) + (formatter.link(first, inc["started_at"]) if first else ""))
             cur.execute("UPDATE orby_filter_incidents SET notified_open=%s,notified_reminder=%s WHERE id=%s",
                         (now, now, inc["id"]))
+            db.commit()  # preservar abertura mesmo se o envio de encerramento falhar
             sent += 1
+            if sent >= budget:
+                break
             inc["notified_reminder"] = now
         if inc["status"] == "resolved" and inc["notified_close"] is None:   # pode abrir e fechar na mesma rodada
             dur = inc["last_match_at"] - inc["started_at"] + timedelta(minutes=1)
@@ -676,18 +684,22 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="OrbyFlow: alarmes por filtro (nfdump)")
     ap.add_argument("--config", default="/etc/orbymon/bidir.json")
     ap.add_argument("--flow-root", default="/var/lib/orbymon/flows")
-    ap.add_argument("--telegram-env", help="telegram.env para avisar (lido como dados)")
+    ap.add_argument("--telegram-env", help="Arquivo de envio, usado somente com --notify-only")
+    ap.add_argument("--notify-only", action="store_true", help="Somente entrega explícita, sem avaliar regras")
     ap.add_argument("--radius-env", default="/etc/orbymon/radius.env",
                     help="RADIUS para mostrar o login PPPoE (lido como dados; ignorado se nao existir)")
     ap.add_argument("--testar-todos", type=int, metavar="MIN",
                     help="simula todos os alarmes (inclusive desligados) nos ultimos MIN minutos e sai (5-120)")
     args = ap.parse_args(argv)
+    if args.notify_only and (not args.telegram_env or args.testar_todos is not None):
+        ap.error("--notify-only exige --telegram-env e não aceita --testar-todos")
     try:
         from .admin.config_store import read_env
         from .bidir_config import load_profile, read_config
         from .mysql_sink import connection_from_env
-        cfg = read_config(args.config)
-        profile = load_profile(cfg)
+        if not args.notify_only:
+            cfg = read_config(args.config)
+            profile = load_profile(cfg)
         if args.testar_todos is not None:
             if not 5 <= args.testar_todos <= 120:
                 raise ValueError("--testar-todos entre 5 e 120 minutos")
@@ -699,7 +711,7 @@ def main(argv=None):
             return 0
         telegram = formatter = None
         reminder = 30
-        if args.telegram_env:
+        if args.notify_only:
             from .notify_telegram import Formatter, Settings, Telegram
             env = dict(os.environ)
             env.update(read_env(Path(args.telegram_env)))
@@ -708,13 +720,24 @@ def main(argv=None):
                 from .channels import wrap
                 telegram, formatter, reminder = (wrap(Telegram(s.token, s.chats), os.environ.get("ORBYMON_NOTIFY_ENV", "/etc/orbymon/notify.env"), s.site),
                                                  Formatter(s), s.reminder_min)
+            else:
+                raise ValueError("Telegram não configurado para entrega")
         db = connection_from_env()
-        if formatter is not None:
-            from .customers import build_identifier
-            formatter.identify = build_identifier(db, args.radius_env if os.path.exists(args.radius_env) else None)
         try:
-            actions, sent = run(db, cfg, profile, args.flow_root, telegram=telegram, formatter=formatter,
-                                reminder_min=reminder)
+            if args.notify_only:
+                cur = db.cursor()
+                # A conexão dedicada libera o bloqueio ao fechar, inclusive em erro.
+                cur.execute("SELECT GET_LOCK('orbymon.filter_notify',0)")
+                if cur.fetchone()[0] != 1:
+                    raise RuntimeError("já existe uma entrega de filtros em andamento")
+                from .customers import build_identifier
+                formatter.identify = build_identifier(db, args.radius_env if os.path.exists(args.radius_env) else None)
+                rules = {r["id"]: r for r in load_rules(cur)}
+                sent = notify(db, telegram, formatter, rules, datetime.now(timezone.utc).replace(tzinfo=None),
+                              reminder, recent_only=True)
+                actions = []
+            else:
+                actions, sent = run(db, cfg, profile, args.flow_root)
         finally:
             db.close()
         for kind, name, minute in actions:
@@ -723,7 +746,7 @@ def main(argv=None):
             print("telegram: %d mensagem(ns)" % sent)
         return 0
     except Exception as exc:
-        print("FALHA alarmes: %s" % exc, file=sys.stderr)
+        print("FALHA alarmes: %s" % (type(exc).__name__ if args.notify_only else exc), file=sys.stderr)
         return 1
 
 

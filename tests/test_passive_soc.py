@@ -1,0 +1,184 @@
+"""Regressões do piloto passivo. Sem rede, envio, systemd ou privilégios de root."""
+from contextlib import redirect_stdout
+from datetime import datetime
+import importlib.util
+import io
+from pathlib import Path
+import re
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
+
+from fmn_filters import attack_analysis, behavior_long, filter_rules, health, mitigation
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def script(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+access = script("db-access")
+doctor = script("orbyflow-doctor")
+
+
+class ScheduleTests(unittest.TestCase):
+    def test_new_snapshot_and_timeout(self):
+        end = datetime(2026, 12, 4, 16)
+        for answers in ([(1,)], [None, (1,)], [None] * 4):
+            db, sleep = MagicMock(), MagicMock()
+            db.cursor.return_value.__enter__.return_value.fetchone.side_effect = answers
+            with patch.object(behavior_long, "end_hour", return_value=end), patch.object(behavior_long, "run") as run:
+                behavior_long.run_scheduled(db, sleep=sleep)
+                run.assert_called_once_with(db, end=end)
+            self.assertEqual(db.rollback.call_count, len(answers))
+            self.assertEqual(sleep.call_count, len(answers) - 1)
+
+    def test_hour_is_due_after_producer_and_correlation(self):
+        db = MagicMock()
+        cur = db.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value = (None,)
+        cur.fetchall.return_value = []
+        for minute, h1, h24 in [(16, 15, 15), (17, 16, 15), (21, 16, 16)]:
+            result = health.check_behavior(db, datetime(2026, 12, 4, 16, minute),
+                                           lambda _: "LoadState=loaded\nActiveState=active")
+            for item, hour in zip(result, (h1, h24), strict=True):
+                self.assertIn(f"{hour}:00:00", item["detail"])
+                self.assertEqual(item["status"], health.WARN)
+
+    def test_filter_health_disabled_is_pending_and_errors_remain_visible(self):
+        cur = MagicMock()
+        cur.fetchone.return_value = (None,)
+        for disabled, error, expected in [(True, None, health.UNKNOWN), (True, "erro", health.WARN),
+                                          (False, None, health.WARN)]:
+            cur.fetchall.side_effect = lambda: [("regra", None, error)] if "FROM orby_filter_rules" in cur.execute.call_args.args[0] else []
+            items = health.check_db(cur, {"source": "huawei"}, datetime(2026, 12, 4, 16),
+                                    a10_on=False, filters_idle=disabled)
+            self.assertEqual(next(i["status"] for i in items if i["key"] == "filter_rules"), expected)
+
+
+class PassiveTests(unittest.TestCase):
+    def test_old_timer_argument_does_not_load_telegram_or_send(self):
+        with patch("fmn_filters.bidir_config.read_config"), patch("fmn_filters.bidir_config.load_profile"), \
+             patch("fmn_filters.mysql_sink.connection_from_env") as connect, \
+             patch("fmn_filters.admin.config_store.read_env") as credentials, \
+             patch.object(filter_rules, "run", return_value=([], 0)) as run:
+            self.assertEqual(filter_rules.main(["--telegram-env", "unused"]), 0)
+            credentials.assert_not_called()
+            self.assertFalse(run.call_args.kwargs)
+            connect.return_value.close.assert_called_once()
+
+    def test_no_indirect_notification_or_mitigation(self):
+        cur = MagicMock()
+        self.assertFalse(attack_analysis.should_notify(cur, {"detection": "filter"}, None))
+        cur.execute.assert_not_called()
+        mitigation.candidates(cur, {"trigger": {}}, None)
+        self.assertIn("detection<>'filter'", cur.execute.call_args.args[0])
+
+    def test_units_do_not_activate_timers(self):
+        units = ROOT / "deploy/systemd"
+        self.assertIn("*:18:00 UTC", (units / "orbymon-behavior-long.timer").read_text())
+        self.assertNotIn("--telegram", (units / "orbymon-filter-rules.service").read_text())
+        for path in ("setup-filter-rules.sh", "setup-passive-soc.sh"):
+            self.assertNotRegex((ROOT / "scripts" / path).read_text(), r"systemctl\s+(start|restart|enable)")
+        self.assertIn("cmp -s", (ROOT / "scripts/setup-passive-soc.sh").read_text())
+
+
+class GrantsTests(unittest.TestCase):
+    def test_dashboard_tables_in_read_catalog(self):
+        names = set()
+        for file in (ROOT / "grafana/dashboards").glob("*.json"):
+            names.update(re.findall(r"(?i)\b(?:from|join) (orby_[a-z0-9_]+)", file.read_text()))
+        self.assertIn("orby_attack_analysis", names)
+        self.assertFalse(names - access.GRAFANA)
+
+    def test_new_tables_and_sensitive_data_are_not_inherited(self):
+        present = {"orby_admin_users", "orby_admin_audit", "orby_future", "orby_ip_pairs_minute"}
+        for role in ("writer", "grafana"):
+            changes = list(access.plan(role, "local", present, set(), {}, True))
+            self.assertEqual(len(changes), 1)
+            self.assertIn("orbymon.orby_ip_pairs_minute", changes[0][0])
+            self.assertEqual("INSERT" in changes[0][0], role == "writer")
+
+    def test_migration_preserves_direct_rights_and_does_not_expand_privileges(self):
+        table = "orby_ip_pairs_minute"
+        changes = list(access.plan("writer", "local", {table}, {"SELECT", "UPDATE"}, {table: {"SELECT"}}, False))
+        self.assertEqual(len(changes), 2)
+        self.assertTrue(changes[0][0].startswith("GRANT UPDATE ON orbymon.orby_ip_pairs_minute"))
+        self.assertTrue(changes[0][1].startswith("REVOKE UPDATE ON"))
+        self.assertTrue(changes[1][1].startswith("GRANT SELECT,UPDATE ON orbymon.*"))
+        self.assertEqual(list(access.plan("writer", "local", {table}, set(), {}, False)), [])
+
+    def test_refuse_to_overwrite_rollback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "restore.sql"
+            path.write_text("original")
+            def query(stmt):
+                if "information_schema.TABLES" in stmt:
+                    return [["orby_admin_users"], ["orby_attack_events"], ["orby_health"]]
+                if "mysql.user" in stmt:
+                    return [["orbymon_writer"]]
+                if "SCHEMA_PRIVILEGES" in stmt:
+                    return [["SELECT"]]
+                self.assertIn("TABLE_PRIVILEGES", stmt)
+                return []
+            with patch.object(access, "query", side_effect=query), patch("sys.argv", ["db-access", "--restrict", str(path)]):
+                with self.assertRaises(FileExistsError):
+                    access.main()
+            self.assertEqual(path.read_text(), "original")
+
+
+class DoctorTests(unittest.TestCase):
+    def test_private_errors_are_discarded(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = doctor.report("consulta", MagicMock(side_effect=RuntimeError("segredo")), failure=2)
+        self.assertEqual(result, 2)
+        self.assertNotIn("segredo", output.getvalue())
+
+    def test_sql_checks_read_only(self):
+        with patch.object(doctor, "command", side_effect=["11.4.14-MariaDB", "69", "3 1 0 0 20", "1 0 901"]) as cmd:
+            self.assertEqual(doctor.database()[0], 0)
+            self.assertEqual(doctor.health()[0], 1)
+            self.assertEqual(doctor.queue("f2")[0], 1)
+            for call in cmd.call_args_list:
+                self.assertIn("--protocol=socket", call.args)
+                self.assertTrue(call.args[-2].startswith("SET STATEMENT max_statement_time=5 FOR SELECT "))
+
+    def test_clickhouse_local_reader_and_no_raw_response(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(doctor, "ETC", Path(folder)), \
+             patch.object(doctor, "HTTPConnection") as connect:
+            (Path(folder) / "clickhouse-reader.env").write_text("ORBYMON_CH_PASSWORD=test-only\n")
+            con = connect.return_value
+            response = con.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b"3067256\t3268569\n"
+            self.assertEqual(doctor.clickhouse(), (0, "3067256 fluxos, 3268569 pares"))
+            connect.assert_called_once_with("127.0.0.1", 8123, timeout=5)
+            self.assertTrue(con.request.call_args.kwargs["body"].startswith("SELECT "))
+            self.assertEqual(con.request.call_args.kwargs["headers"]["X-ClickHouse-User"], "orbyflow_reader")
+            con.close.assert_called_once()
+
+    def test_passive_mode_checks_pending_actions_and_bgp(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(doctor, "ETC", Path(folder)), \
+             patch.object(doctor, "command", return_value="ActiveState=inactive\nUnitFileState=disabled"), \
+             patch.object(doctor, "sql", return_value="0") as sql:
+            config = Path(folder) / "mitigation.json"
+            config.write_text('{"mode":"simulate"}')
+            self.assertEqual(doctor.mitigation()[0], 0)
+            sql.return_value = "1"
+            self.assertEqual(doctor.mitigation()[0], 2)
+            sql.return_value = "0"
+            config.write_text('{"mode":"simulate","bgp":{"enabled":true}}')
+            self.assertEqual(doctor.mitigation()[0], 2)
+
+    def test_timer_disabled_and_calendar_overrides(self):
+        with patch.object(doctor, "command") as cmd:
+            cmd.return_value = "LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled"
+            self.assertEqual(doctor.unit("orbymon-filter-rules.timer")[0], 1)
+            for calendar, level in (("*:13:40 UTC", 1), ("*:18:00 UTC", 0)):
+                cmd.return_value = "LoadState=loaded\nActiveState=active\nTimersCalendar={ OnCalendar=*-*-* " + calendar + " }"
+                self.assertEqual(doctor.unit("orbymon-behavior-long.timer")[0], level)
