@@ -28,10 +28,8 @@ CREATE TABLE IF NOT EXISTS orby_ip_pairs_minute (
  INDEX ix_pairs_src_time(src_ip,bucket_utc),
  INDEX ix_pairs_dst_time(dst_ip,bucket_utc),
  INDEX ix_pairs_bucket_src(bucket_utc,src_ip),
- INDEX ix_pairs_bucket_dst(bucket_utc,dst_ip),
  INDEX ix_pairs_src_prefix(src_prefix,bucket_utc),
  INDEX ix_pairs_dst_prefix(dst_prefix,bucket_utc),
- INDEX ix_pairs_interface(input_if,output_if,bucket_utc),
  -- Para consultas SOC por direcao, protocolo, portas monitoradas e hora.
  -- Instalacoes existentes devem aplicar explicitamente scripts/soc-pairs-index.py.
  INDEX ix_pairs_soc_proto_port_time(source,netflow_direction,protocol,dst_port,bucket_utc)

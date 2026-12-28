@@ -316,7 +316,12 @@ def run(config, now=None, dry_run=False):
     signals = written = 0
     try:
         with db.cursor() as cur:
-            rows = _fetch(cur, SQL_ROWS, (config["source"], begin, end), COLUMNS, config["max_query_rows"])
+            import os
+            if os.getenv("ORBYMON_F4_BACKEND") == "verified":
+                from .f4_reader import read_rows
+                rows = read_rows(cur,config,begin,end)
+            else:
+                rows = _fetch(cur, SQL_ROWS, (config["source"], begin, end), COLUMNS, config["max_query_rows"])
             nat_rows = _fetch(cur, SQL_NAT, (begin, end),
                               ("bucket_utc", "inside_ip", "allocs", "frees", "active_ports"),
                               config["max_query_rows"])

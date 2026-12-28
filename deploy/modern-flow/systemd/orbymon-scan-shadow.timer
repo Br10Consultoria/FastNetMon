@@ -1,0 +1,11 @@
+[Unit]
+Description=OrbyFlow - Validacao comparativa TCP a cada 10 minutos
+
+[Timer]
+OnCalendar=*-*-* *:06,16,26,36,46,56:00 UTC
+AccuracySec=1s
+Persistent=false
+Unit=orbymon-scan-shadow.service
+
+[Install]
+WantedBy=timers.target

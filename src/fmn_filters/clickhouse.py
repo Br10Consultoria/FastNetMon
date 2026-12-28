@@ -53,6 +53,21 @@ SPOOL_MAX_BYTES = 2 * 1024 ** 3
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 
 
+def integrity_schema(database=DATABASE):
+    """DDL aditiva: nao muda TTL, nao materializa indices antigos nem limpa dados."""
+    if not NAME.match(database):
+        raise ValueError("nome de banco invalido")
+    statements = []
+    for table, token in ((TABLE, "f4_batch_token"), (PAIRS_TABLE, "f2_batch_token")):
+        qualified = database + "." + table
+        statements.extend((
+            "ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s String DEFAULT ''" % (qualified, token),
+            "ALTER TABLE %s ADD INDEX IF NOT EXISTS ix_%s %s TYPE bloom_filter(0.01) GRANULARITY 2"
+            % (qualified, token, token),
+        ))
+    return statements
+
+
 def schema(ttl_days=7, database=DATABASE):
     if not 1 <= int(ttl_days) <= 3650:
         raise ValueError("ttl_days entre 1 e 3650")
@@ -127,7 +142,7 @@ SETTINGS index_granularity = 8192, non_replicated_deduplication_window = 20000, 
         "CREATE TABLE IF NOT EXISTS %s.orby_sync_state (name String, value String, updated_at DateTime('UTC')) "
         "ENGINE = ReplacingMergeTree(updated_at) ORDER BY name" % database,
     ] + ["CREATE TABLE IF NOT EXISTS %s.%s (%s) ENGINE = MergeTree ORDER BY %s" % (database, name, cols, key)
-         for name, (_, _, cols, key) in DIMENSIONS.items()]
+         for name, (_, _, cols, key) in DIMENSIONS.items()] + integrity_schema(database)
 
 
 class ClickHouseError(RuntimeError):
@@ -377,6 +392,7 @@ def main(argv=None):
     ap.add_argument("--init", action="store_true", help="cria o banco/tabela e ajusta a retencao")
     ap.add_argument("--ttl-days", type=int, default=7)
     ap.add_argument("--status", action="store_true")
+    ap.add_argument("--integrity-schema", action="store_true", help="aplica somente as colunas e indices de entrega")
     a = ap.parse_args(argv)
     try:
         client = Client.from_env(timeout=120)
@@ -389,7 +405,11 @@ def main(argv=None):
                 client.execute(sql, settings={"materialize_ttl_after_modify": 0} if "MODIFY TTL" in sql else None)
             client.database = os.environ.get("ORBYMON_CH_DATABASE", DATABASE)
             print("ClickHouse pronto: %s.%s, retencao %d dia(s)" % (client.database, TABLE, a.ttl_days))
-        if a.status or not a.init:
+        if a.integrity_schema:
+            for sql in integrity_schema(client.database):
+                client.execute(sql)
+            print("ClickHouse: schema de integridade pronto")
+        if a.status or not (a.init or a.integrity_schema):
             print(json.dumps(status(client), ensure_ascii=False, default=str))
         return 0
     except (ClickHouseError, ValueError) as exc:

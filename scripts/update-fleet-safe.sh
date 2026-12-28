@@ -176,6 +176,7 @@ if command -v runuser >/dev/null && systemctl cat orbymon-admin.service >/dev/nu
 fi
 
 echo "=== MIGRACOES IDPOTENTES ==="
+bash "$BASE/scripts/setup-flow-integrity.sh"
 for sql in saved_filters.sql analysis_views.sql scan_watch.sql udp_watch.sql investigation_cases.sql security_operations.sql soc_cases.sql; do
   mariadb orbymon < "$BASE/sql/$sql"
 done

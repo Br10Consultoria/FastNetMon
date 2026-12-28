@@ -1,0 +1,11 @@
+[Unit]
+Description=OrbyFlow - Validacao comparativa UDP
+
+[Timer]
+OnCalendar=*-*-* *:08,18,28,38,48,58:00 UTC
+AccuracySec=1s
+Persistent=false
+Unit=orbymon-udp-shadow.service
+
+[Install]
+WantedBy=timers.target

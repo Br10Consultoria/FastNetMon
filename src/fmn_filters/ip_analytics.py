@@ -17,6 +17,7 @@ from .enrichment import Enricher
 from .ingest_nfcapd import ROOT, candidates, decode_file
 from .mysql_sink import connection_from_env, is_connection_lost, reconnect as reconnect_db
 from .parsers import parse_record
+from . import f2_outbox
 
 INSERT_PAIR = """INSERT INTO orby_ip_pairs_minute (
 source,bucket_utc,src_ip,dst_ip,protocol,dst_port,input_if,output_if,netflow_direction,
@@ -147,8 +148,19 @@ VALUES (%s,%s,%s,%s,%s)""",
                 raise ValueError("Arquivo processado mudou: "+path.name)
             db.rollback()
             return False
-        for n in range(0,len(rows),500):
-            cur.executemany(INSERT_PAIR,rows[n:n+500])
+        # Ordenacao local pela chave primaria InnoDB.
+        # Preserva rows para outbox e ClickHouse.
+        ordered_rows = sorted(
+            rows,
+            key=lambda r: r[:9]
+        )
+        for n in range(0,len(ordered_rows),500):
+            cur.executemany(
+                INSERT_PAIR,
+                ordered_rows[n:n+500]
+            )
+        if f2_outbox.enabled(source):
+            f2_outbox.stage(cur,source,path,st,rows)
     db.commit()
     return True
 
@@ -209,7 +221,7 @@ def run(source="huawei",*,max_files=20,max_age_hours=1,min_age=45,
     eligible=recovery_candidates(eligible,source,recover_from_file,recover_until_file,max_age_hours)
     if recover_from_file is not None and retention_hours!=0:
         raise ValueError("Recuperacao exige --retention-hours 0; use retencao externa")
-    db=None if dry_run or not eligible else connection_from_env()
+    db=None if dry_run or (not eligible and not f2_outbox.enabled(source)) else connection_from_env()
     geo=enricher or Enricher(os.getenv("ORBYMON_ASN_MMDB") or None,
                             os.getenv("ORBYMON_CITY_MMDB") or None)
     imported=0
@@ -220,6 +232,8 @@ def run(source="huawei",*,max_files=20,max_age_hours=1,min_age=45,
             sent=sink.flush_spool()
             if sent:
                 print("ClickHouse: %d lote(s) do spool reenviado(s)" % sent,flush=True)
+        if db is not None and f2_outbox.enabled(source):
+            f2_outbox.drain(db,source)
         pending=eligible if db is None else pending_files(db,source,eligible)
         paths=recovery_batch(pending,max_files,time.time()) if recover_from_file is not None and recover_until_file is None else pending[:max_files]
         if pending:
@@ -245,7 +259,7 @@ def run(source="huawei",*,max_files=20,max_age_hours=1,min_age=45,
                     else:
                         ok=save_file(db,source,path,st,rows,count)
                         imported+=int(ok)
-                        if ok and sink is not None:   # depois do commit no MariaDB; falha vai para o spool
+                        if ok and sink is not None and not f2_outbox.enabled(source):   # depois do commit no MariaDB; falha vai para o spool
                             sink.write_pairs(sink.token(source,path.name,st.st_size,st.st_mtime_ns),rows)
                         print("%s %s fluxos=%d pares=%d" %
                               ("IMPORTADO" if ok else "JA_IMPORTADO",
@@ -268,6 +282,8 @@ def run(source="huawei",*,max_files=20,max_age_hours=1,min_age=45,
                     failed+=1
                     print("ERRO %s: %s" % (path.name,exc),file=sys.stderr,flush=True)
                     break
+        if db is not None and f2_outbox.enabled(source):
+            f2_outbox.drain(db,source)
         if sink is not None and imported:
             try:
                 copied=sync_dimensions(sink.client,db)

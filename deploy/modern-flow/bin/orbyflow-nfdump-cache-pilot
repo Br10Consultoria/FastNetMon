@@ -1,0 +1,120 @@
+#!/usr/bin/python3
+REAL = '/usr/local/bin/nfdump'
+import os
+import sys
+import re
+import stat
+import fcntl
+from pathlib import Path
+
+SOURCE = Path("/var/lib/orbymon/flows/huawei")
+CACHE = Path("/run/orbyflow-cache-pilot")
+PATTERN = re.compile(r"nfcapd\.20\d{12}$")
+
+args = sys.argv[1:]
+lock = None
+backend = "DISCO"
+
+def manifest(directory, first, last):
+    result = {}
+
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            if not first <= entry.name <= last:
+                continue
+
+            if not PATTERN.fullmatch(entry.name):
+                raise ValueError("Arquivo inesperado")
+
+            st = entry.stat(follow_symlinks=False)
+
+            if not stat.S_ISREG(st.st_mode):
+                raise ValueError("Arquivo nao regular")
+
+            result[entry.name] = (
+                st.st_size,
+                st.st_mtime_ns
+            )
+
+    return result
+
+try:
+    if "-R" in args:
+        idx = args.index("-R") + 1
+        value = args[idx]
+        prefix = str(SOURCE) + "/"
+
+        if value.startswith(prefix):
+            first, last = value[len(prefix):].split(":", 1)
+
+            if (
+                PATTERN.fullmatch(first)
+                and PATTERN.fullmatch(last)
+                and first <= last
+            ):
+                lock = open(CACHE / ".sync.lock", "rb")
+
+                fcntl.flock(
+                    lock,
+                    fcntl.LOCK_SH | fcntl.LOCK_NB
+                )
+
+                original = manifest(SOURCE, first, last)
+                cached = manifest(CACHE, first, last)
+
+                if (
+                    original
+                    and first in original
+                    and last in original
+                    and original == cached
+                ):
+                    args[idx] = f"{CACHE}/{first}:{last}"
+                    os.set_inheritable(lock.fileno(), True)
+                    backend = "RAM"
+
+except (OSError, ValueError, IndexError):
+    pass
+
+if backend != "RAM" and lock is not None:
+    lock.close()
+
+if os.environ.get("ORBYFLOW_CACHE_TRACE") == "1":
+    print(
+        f"ORBYFLOW_BACKEND={backend}",
+        file=sys.stderr,
+        flush=True
+    )
+
+# ORBYFLOW_CACHE_FILE_LOG
+if "-R" in args:
+    try:
+        import time
+
+        fd = os.open(
+            "/var/lib/orbymon/admin/cache-backend.log",
+            os.O_WRONLY | os.O_APPEND |
+            os.O_NOFOLLOW | os.O_CLOEXEC
+        )
+
+        try:
+            fcntl.flock(
+                fd, fcntl.LOCK_EX | fcntl.LOCK_NB
+            )
+
+            if os.fstat(fd).st_size < 1048576:
+                line = (
+                    time.strftime("%Y-%m-%d %H:%M:%S UTC",
+                                  time.gmtime())
+                    + f" BACKEND={backend}"
+                    + f" UID={os.getuid()}"
+                    + f" PID={os.getpid()}\n"
+                )
+
+                os.write(fd, line.encode())
+        finally:
+            os.close(fd)
+
+    except OSError:
+        pass
+
+os.execv(REAL, [REAL] + args)

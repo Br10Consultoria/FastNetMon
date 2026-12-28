@@ -1,0 +1,11 @@
+[Unit]
+Description=OrbyFlow - Atualizacao incremental do cache NetFlow
+
+[Timer]
+OnActiveSec=1s
+OnUnitInactiveSec=30s
+AccuracySec=1s
+Unit=orbyflow-cache-pilot.service
+
+[Install]
+WantedBy=timers.target

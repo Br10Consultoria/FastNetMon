@@ -73,8 +73,10 @@ def collect(q,cfg,profile,ip,hours,now=None):
             "SELECT label,last_ok,status FROM orby_threat_sources ORDER BY label LIMIT 101",())
     # Independent budget for flow evidence. Exact IP/time indexes, disjoint
     # branches avoid double counting when the two endpoints are identical.
-    deadline=monotonic()+12
     stop=end-timedelta(minutes=3)
+    from .f2_investigation_guard import guarded
+    q=guarded(q,start,stop)
+    deadline=monotonic()+12
     for direction in ("in","out"):
         title="Tráfego observado — "+("entrada" if direction=="in" else "saída")
         cols=("Protocolo","Porta destino","Registros","Bytes estimados","Pacotes estimados","Primeiro UTC","Último UTC")

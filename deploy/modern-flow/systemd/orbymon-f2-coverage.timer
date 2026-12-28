@@ -1,0 +1,11 @@
+[Unit]
+Description=OrbyFlow - Verificacao periodica de cobertura F2
+
+[Timer]
+OnCalendar=*-*-* *:09,19,29,39,49,59:00 UTC
+AccuracySec=1s
+Persistent=false
+Unit=orbymon-f2-coverage.service
+
+[Install]
+WantedBy=timers.target
