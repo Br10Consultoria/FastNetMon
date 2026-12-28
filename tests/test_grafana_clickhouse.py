@@ -1,7 +1,7 @@
 """Dashboards no ClickHouse: cada consulta convertida roda no motor real (chdb) com dados de exemplo,
 com as macros expandidas como o plugin grafana-clickhouse-datasource faz."""
 import calendar
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
@@ -24,7 +24,8 @@ try:
 except ImportError:
     HAVE_CHDB = False
 
-T0 = datetime(2026, 11, 1, 10, 0)
+# Janela fechada dentro da retenção de 30 dias do ClickHouse.
+T0 = (datetime.now(timezone.utc) - timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0, tzinfo=None)
 FROM = calendar.timegm(T0.timetuple())
 TO = FROM + 3600                                   # 10:00 a 11:00 UTC
 
@@ -101,7 +102,7 @@ class RunTests(unittest.TestCase):
                     % (",".join(ch.PAIRS_COLUMNS), ch.encode_rows(rows).decode()))
         dims = {"orby_interface_names": [("huawei", 10, "100GE0/1/0"), ("huawei", 20, "Eth-Trunk1")],
                 "orby_country_names": [("US", "Estados Unidos"), ("BR", "Brasil"), ("CN", "China")],
-                "orby_net_prefixes": [("protected", "187.87.201.0/24", "", 3142568192, 3142568447),
+                "orby_net_prefixes": [("protected", "187.87.201.0/24", "", 3143092480, 3143092735),
                                       ("protected", "45.238.170.0/23", "", 770615808, 770616319),
                                       ("pool", "45.238.170.64/26", "NAT-POOL-08", 770615872, 770615935),
                                       ("pool", "45.238.171.64/26", "NAT-POOL-09", 770616128, 770616191),

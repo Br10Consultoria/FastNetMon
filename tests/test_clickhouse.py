@@ -1,6 +1,6 @@
 """ClickHouse: schema, gravacao com deduplicacao, spool em falha e consultas do detalhe de ataque.
 Usa o chdb (motor do ClickHouse embutido) quando instalado: pip install chdb."""
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import gzip
 import json
 from pathlib import Path
@@ -112,7 +112,8 @@ class ChdbTests(unittest.TestCase):
             cls.sess.query(sql)
         cls.client = ch.Client("http://127.0.0.1:8123", "u", "p", transport=chdb_transport(cls.sess))
         cls.sink = ch.Sink(cls.client, spool_dir=cls.tmp / "spool", log=lambda m: None)
-        t0 = datetime(2026, 11, 1, 10, 0)
+        # A retenção real de 30 dias descarta amostras antigas.
+        t0 = (datetime.now(timezone.utc) - timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0, tzinfo=None)
         rows = []
         for m in range(5):
             for i in range(1, 30):
@@ -156,15 +157,17 @@ class ChdbTests(unittest.TestCase):
                          {"45.238.170.10", "100.64.65.10"})
 
     def test_pick_backend_prefers_covering_clickhouse(self):
+        coverage = self.t0 - timedelta(hours=1)
+
         class Maria:
             name = "m"
 
             def since(self):
-                return datetime(2026, 11, 1, 9, 0)
+                return coverage
         fl = at.ClickFlows(self.client)
         b, s = at.pick_backend(Maria(), fl, self.t0)
         self.assertIs(b, fl)
-        b, s = at.pick_backend(Maria(), fl, datetime(2026, 11, 1, 9, 30))   # so o MariaDB cobre
+        b, s = at.pick_backend(Maria(), fl, self.t0 - timedelta(minutes=30))   # so o MariaDB cobre
         self.assertEqual(b.name, "m")
 
 
@@ -198,7 +201,7 @@ class PairsAndDimsTests(unittest.TestCase):
         shutil.rmtree(self.tmp)
 
     def test_pairs_with_null_coordinates_and_spool_header(self):
-        r = ("huawei", datetime(2026, 11, 1, 10, 0), "2001:db8::1", "187.87.201.40", "udp", 53, 10, 20, 0, "", "",
+        r = ("huawei", datetime.now(timezone.utc).replace(tzinfo=None, second=0, microsecond=0), "2001:db8::1", "187.87.201.40", "udp", 53, 10, 20, 0, "", "",
              0, 262687, "", "BR10", "", "BR", None, None, -12.9, -38.5, 2048.0, 1e6, 1)
         state = {"down": True}
         real = self.client.transport
