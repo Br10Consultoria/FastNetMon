@@ -80,6 +80,33 @@ def parse(form, now=None):
     }
 
 
+def evidence_link(ip, protocol, start, end, remote_ip="", remote_port="", *, contact=False):
+    """Parâmetros GET somente para preencher relatório público; nunca executa consulta.
+
+    Scan: janela original fechada. C2: último intervalo de até 60 min da
+    evidência agregada, incluindo o último minuto observado.
+    """
+    try:
+        def utc_minute(value):
+            d = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+            if d.tzinfo is not None:
+                d = d.astimezone(timezone.utc).replace(tzinfo=None)
+            return d.replace(second=0, microsecond=0)
+        a, b = utc_minute(start), utc_minute(end)
+        if contact:
+            b += timedelta(minutes=1)
+            a = max(a, b - MAX_SPAN)
+        values = {"ip": _ipv4(ip, required=True), "protocol": str(protocol).lower(),
+                  "direction": "out", "mode": "flows",
+                  "start": a.isoformat(timespec="minutes"), "end": b.isoformat(timespec="minutes"),
+                  "remote_ip": _ipv4(remote_ip) or "",
+                  "remote_port": _port(remote_port) or "" if str(remote_port or "") != "0" else ""}
+        parse(values, now=b)
+        return {"report_" + k: v for k, v in values.items() if k != "mode"}
+    except (ValueError, TypeError, OverflowError):
+        return {}
+
+
 def expression(o):
     """O IP público do parceiro é de origem na saída, destino na entrada."""
     pub = "src" if o["direction"] == "out" else "dst"

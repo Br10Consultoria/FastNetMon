@@ -6,7 +6,7 @@ selecione um modelo salvo e informe somente IP e período.</p>
 {% if form.get('drilldown') %}
 <p class="warn">Consulta preparada a partir do Grafana. Confira o IP, a porta, o protocolo e o período UTC antes de clicar em <b>Executar</b>. O link não executa consultas nem confirma ataques.</p>
 {% endif %}
-<section class="card">
+<section class="card" id="public-report">
   <h2>Relatório de IP público e portas — Huawei</h2>
   <p class="muted">No mesmo painel: consulte qualquer IP público IPv4 observado pelo Huawei,
   inclusive endereços compartilhados de parceiros. Sem identificar assinantes nem depender
@@ -33,6 +33,12 @@ selecione um modelo salvo e informe somente IP e período.</p>
       <label>Porta pública (opcional)
         <input name="report_public_port" value="{{ report_form.public_port }}" inputmode="numeric" placeholder="Ex.: 22345">
       </label>
+      <label>IP remoto (opcional)
+        <input name="report_remote_ip" value="{{ report_form.remote_ip }}" placeholder="IPv4 remoto">
+      </label>
+      <label>Porta remota (opcional)
+        <input name="report_remote_port" value="{{ report_form.remote_port }}" inputmode="numeric" placeholder="Ex.: 22">
+      </label>
       <label>Início UTC
         <input type="datetime-local" name="report_start" value="{{ report_form.start }}" required>
       </label>
@@ -42,6 +48,8 @@ selecione um modelo salvo e informe somente IP e período.</p>
     </div>
     <button name="action" value="public_report">Consultar IP e portas</button>
     <button name="action" value="public_report_csv" class="secondary">Exportar CSV</button>
+    <button name="action" value="public_report_detail_csv" class="secondary">Exportar CSV detalhado</button>
+    <p class="muted">CSV detalhado inclui protocolo, IP/porta remotos, flags, início/fim UTC e interfaces. Confira os filtros antes de encaminhar.</p>
   </form>
   {% if report_error %}<p class="flash">{{ report_error }}</p>{% endif %}
   {% if report_result %}

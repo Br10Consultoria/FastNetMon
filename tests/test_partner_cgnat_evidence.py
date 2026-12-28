@@ -18,6 +18,23 @@ def form(**changes):
 
 
 class PartnerPortEvidenceTests(TestCase):
+    def test_scan_link_keeps_exact_window_and_remote_port(self):
+        args = pe.evidence_link("45.238.171.3", "tcp", NOW-timedelta(minutes=10), NOW, remote_port=23)
+        self.assertEqual(args["report_remote_port"], 23)
+        self.assertEqual(args["report_start"], "2026-12-21T16:50")
+        self.assertEqual(args["report_end"], "2026-12-21T17:00")
+        self.assertEqual(args["report_direction"], "out")
+
+    def test_contact_link_caps_window_and_never_infers_unknown_port(self):
+        args = pe.evidence_link("45.238.171.3", "TCP", NOW-timedelta(hours=5), NOW,
+                                "8.8.8.8", 0, contact=True)
+        self.assertEqual(args["report_start"], "2026-12-21T16:01")
+        self.assertEqual(args["report_end"], "2026-12-21T17:01")
+        self.assertEqual(args["report_remote_ip"], "8.8.8.8")
+        self.assertEqual(args["report_remote_port"], "")
+        self.assertEqual(pe.evidence_link("100.64.1.1", "tcp", NOW-timedelta(minutes=10), NOW), {})
+        self.assertEqual(pe.evidence_link("45.238.171.3", "icmp", NOW-timedelta(minutes=10), NOW), {})
+
     def test_outbound_static_port_is_public_source_port(self):
         o=pe.parse(form(),now=NOW)
         self.assertEqual(pe.expression(o),"src ip 45.238.171.3 and proto tcp")

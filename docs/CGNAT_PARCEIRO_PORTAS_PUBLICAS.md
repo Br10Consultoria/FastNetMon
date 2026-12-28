@@ -61,3 +61,7 @@ PYTHONPATH=src /opt/orbymon/.venv/bin/python -m unittest discover -s tests -q
 
 Depois dos testes e aprovação: PR pode ser integrada à main e
 implantada via update-fleet-safe.sh; **não instalar servidor novo** agora.
+
+## Atalhos e relatório detalhado
+
+Nos achados TCP/UDP de saída e contatos C2/reputação, o atalho prepara o formulário existente com IP público, protocolo, destino/porta remota quando observados e janela UTC. Para contatos agregados, usa os últimos até 60 minutos incluindo o minuto final. O operador confirma os filtros e executa o relatório. A exportação compacta de quatro colunas continua disponível; a detalhada inclui protocolo, IP/porta remotos, flags, horários, contadores estimados e interfaces. Nenhum atalho atribui assinante, envia relatório ou altera coleta. Porta remota zero não é substituída pela porta do indicador.
