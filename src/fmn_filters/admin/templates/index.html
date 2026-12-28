@@ -31,11 +31,14 @@
     <tr><th>Hora (UTC)</th><th>Regra</th><th>Severidade</th><th>Sentido</th><th>IP</th><th>Assinante</th><th>Indicadores do evento</th></tr>
     {% for e in events %}
     <tr><td>{{ e.time }}</td><td>{{ e.rule }}</td><td><span class="pill sev-{{ e.severity }}">{{ e.severity }}</span></td>
-      <td>{{ 'entrada' if e.direction=='in' else 'saída' }}</td><td>{{ e.ip }}</td><td>{{ e.subscriber or '—' }}</td>
+      <td>{{ 'entrada' if e.direction=='in' else 'saída' }}</td><td>{{ e.ip }}</td><td>{{ 'não identificado' if e.detection=='c2' and (not e.subscriber or e.subscriber==e.ip) else (e.subscriber or '—') }}</td>
       <td class="num">
         {% if e.detection == 'nat' %}
           {% if e.allocs_per_min is not none %}{{ '{:,.0f}'.format(e.allocs_per_min).replace(',', '.') }} alocações/min (pico){% else %}— alocações/min{% endif %}
           <br><small>{% if e.active_ports is not none %}{{ '{:,.0f}'.format(e.active_ports).replace(',', '.') }} portas ativas (pico){% else %}— portas ativas{% endif %}</small>
+        {% elif e.detection == 'c2' %}
+          {% if e.c2_flows is not none %}{{ e.c2_flows }} registros de fluxo{% else %}Contato observado{% endif %}
+          <br><small>{% if e.c2_bytes is not none %}{{ '%.3f'|format(e.c2_bytes / 1000000) }} MB estimados{% else %}Volume não informado{% endif %}{% if e.c2_remote %} · {{ e.c2_remote }}{% endif %}</small>
         {% else %}
           {% if e.pps is not none %}{{ '{:,.0f}'.format(e.pps).replace(',', '.') }} pps{% else %}— pps{% endif %}
           <br><small>{% if e.mbps is not none %}{{ '%.1f'|format(e.mbps) }} Mbps{% else %}— Mbps{% endif %}</small>
@@ -44,7 +47,7 @@
     {% endfor %}
   </table></div>
   <p class="muted">Eventos NAT: picos de alocações/min e de portas ativas registrados pelo A10 durante a janela da regra.
-  Eventos de fluxo: pps e Mbps estimados pelo NetStream. Esses indicadores são distintos e não comprovam ataque isoladamente.</p>
+  Eventos C2: registros e volume estimado do contato, sem taxa pps/Mbps calculada. Eventos de fluxo: pps e Mbps estimados pelo NetStream. Esses indicadores são distintos e não comprovam ataque isoladamente.</p>
   {% else %}<p class="muted">Nenhum evento registrado.</p>{% endif %}
 </section>
 {% endblock %}

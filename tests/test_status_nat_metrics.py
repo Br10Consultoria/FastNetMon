@@ -59,6 +59,20 @@ class StatusNatMetricsTests(unittest.TestCase):
         self.assertIsNone(self.store._nat_count({},"active_ports"))
         self.assertIsNone(self.store._nat_count([],"active_ports"))
 
+    def test_c2_status_uses_contact_metrics_not_placeholder_rates(self):
+        stamp = datetime(2026, 12, 28, 14, 20)
+        self.store._q = lambda sql, params: [
+            (stamp, "C2/botnet: contato", "warning", "out", "45.238.171.3", "45.238.171.3",
+             0, 0, "c2", json.dumps({"fluxos": 3, "bytes": 123456.0, "remote_ip": "8.8.8.8"})),
+            (stamp, "C2/botnet: contato", "warning", "out", "45.238.171.3", "",
+             0, 0, "c2", "{broken")]
+        rows = self.store.recent_events()
+        self.assertEqual(rows[0]["c2_flows"], 3)
+        self.assertEqual(rows[0]["c2_bytes"], 123456)
+        self.assertEqual(rows[0]["c2_remote"], "8.8.8.8")
+        self.assertIsNone(rows[1]["c2_bytes"])
+        self.assertIsNone(rows[1]["c2_flows"])
+
     def test_invalid_nat_json_does_not_crash_status(self):
         stamp = datetime(2026, 12, 21, 20, 27)
         def query(sql, params):

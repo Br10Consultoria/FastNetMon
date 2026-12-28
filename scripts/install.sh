@@ -314,6 +314,8 @@ fi
 
 # Schema idempotente para filas F2/F4; nao ativa provedores nem detectores.
 run setup-flow-integrity.sh
+# Instala o notificador ausente sem ligar alertas nem alterar configuracoes existentes.
+run setup-scan-notify.sh --prepare
 
 # Configura topologia antes de processar F4, evitando registrar fluxos sem escopo.
 # O detector so e ligado com prefixos reais e ifIndex de observacao informados.

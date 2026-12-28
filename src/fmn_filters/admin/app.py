@@ -29,6 +29,8 @@ METRICS = (("min_pps", "Pacotes/s", float), ("min_mbps", "Mbps", float), ("min_r
            ("min_syn_ratio", "Fração SYN", float), ("min_zero_port_ratio", "Fração porta 0", float))
 SERVICES = ("orbymon-nfcapd@huawei.service", "orbymon-a10-nat.service", "orbymon-flow-rollup-huawei.timer",
             "orbymon-bidir-huawei.timer", "orbymon-ip-huawei.timer", "orbymon-telegram.timer",
+            "orbymon-scan-watch.timer", "orbymon-udp-watch.timer", "orbymon-scan-notify.timer",
+            "orbymon-threat-intel.timer", "orbymon-behavior-watch.timer", "orbymon-behavior-long.timer",
             "orbymon-retention.timer", "orbymon-calibrate.timer", "orbymon-filter-rules.timer",
             "orbymon-exceptions.timer", "orbymon-health.timer", "orbymon-backup.timer", "orbymon-mitigation.timer",
             "orbymon-gobgpd.service", "grafana-server.service", "mariadb.service", "clickhouse-server.service")
