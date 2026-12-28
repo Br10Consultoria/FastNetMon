@@ -480,12 +480,47 @@ def build_hits(rows, idx):
         if not infos:
             continue
         cat, sources, lport, malware = classify(infos)
+        # Porta agregada zero significa não preservada, não porta observada.
+        # Comparar com todos os indicadores da categoria, não com uma porta
+        # arbitrária escolhida de um set (vários indicadores por IP).
+        observed_port = int(rport or 0)
+        indicator_ports = sorted({i[2] for i in infos if i[1] == cat and 1 <= i[2] <= 65535})
+        port_match = observed_port > 0 and observed_port in indicator_ports
+        lport = observed_port if port_match else (indicator_ports[0] if len(indicator_ports) == 1 else 0)
         cpe = sub or local
         hits.append({"cpe_ip": cpe, "remote_ip": remote, "protocol": proto, "remote_port": int(rport or 0),
                      "public_ip": local, "scope": scope, "pool": pool or "", "subscriber_ip": sub or "",
                      "category": cat, "sources": sources, "listed_port": lport, "malware": malware,
+                     "indicator_ports": indicator_ports, "indicator_port_match": port_match,
                      "first_seen": t0, "last_seen": t1, "flows": int(fl), "packets": float(pk), "bytes": float(by)})
     return hits
+
+
+def contact_evidence(h):
+    """Evidência passiva, sem inferir sessão estabelecida, infecção ou autoria.
+    
+    A recorrência é somente um intervalo entre minutos observados na
+    mesma coleta, não uma segunda fonte independente.
+    """
+    observed = int(h.get("remote_port") or 0)
+    ports = h.get("indicator_ports", [])
+    if not observed:
+        port_status = "nao_preservada"
+    elif not ports:
+        port_status = "indicador_sem_porta"
+    elif h.get("indicator_port_match") is True and observed in ports:
+        port_status = "correspondente"
+    else:
+        port_status = "divergente"
+    span = max(0, int((h["last_seen"] - h["first_seen"]).total_seconds()))
+    return {"classificacao": "contato_com_ip_listado",
+            "porta_observada": observed or None,
+            "portas_indicadores": ports,
+            "situacao_porta": port_status,
+            "intervalo_observado_segundos": span,
+            "recorrencia_observada": int(h["flows"]) >= 2 and span >= 60,
+            "corroboracao_independente": False,
+            "motivo_severidade": "Indicador e NetStream passivo, sem corroboracao independente."}
 
 
 def store(db, hits, events_for=("bot",)):
@@ -500,11 +535,14 @@ def store(db, hits, events_for=("bot",)):
             continue
         day = h["last_seen"].strftime("%Y-%m-%d")
         eid = hashlib.sha256(("c2|%s|%s|%s" % (h["cpe_ip"], h["remote_ip"], day)).encode()).hexdigest()
-        rule = ("C2/botnet: " + h["malware"]) if h["malware"] else "C2/botnet: IP de comando conhecido"
+        rule = ("C2/botnet: " + h["malware"]) if h["malware"] else "C2/botnet: IP listado"
         details = {"remote_ip": h["remote_ip"], "listas": h["sources"], "malware": h["malware"],
                    "porta_listada": h["listed_port"], "bytes": h["bytes"], "fluxos": h["flows"],
-                   "categoria": h["category"]}
-        cur.execute(EVENT_SQL, (eid, h["last_seen"], rule[:100], "high", h["scope"], h["pool"], h["public_ip"],
+                   "categoria": h["category"], "evidencia_contato": contact_evidence(h)}
+        # O registro permanece na fila e no painel; não promove um contato
+        # amostrado a ataque de alta severidade, mesmo com porta coincidente.
+        # Não reclassifica eventos anteriores nem altera os alertas NETMAP.
+        cur.execute(EVENT_SQL, (eid, h["last_seen"], rule[:100], "warning", h["scope"], h["pool"], h["public_ip"],
                                 h["subscriber_ip"], h["protocol"], h["remote_port"], json.dumps(details)))
         events += cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
     db.commit()

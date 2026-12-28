@@ -115,7 +115,50 @@ class RunTests(unittest.TestCase):
         ev = [p for s, p in db.log if s.startswith("INSERT IGNORE INTO orby_attack_events")]
         self.assertEqual(len(ev), 1)
         self.assertEqual(ev[0][2], "C2/botnet: Mirai")
+        self.assertEqual(ev[0][3], "warning")
+        evidence = json.loads(ev[0][-1])["evidencia_contato"]
+        self.assertEqual(evidence["situacao_porta"], "nao_preservada")
+        self.assertTrue(evidence["recorrencia_observada"])
+        self.assertFalse(evidence["corroboracao_independente"])
         self.assertEqual(ev[0][6:8], ("45.238.170.70", "100.64.70.39"))
+
+    def test_port_evidence_compares_all_indicators_without_promoting_severity(self):
+        idx = ti.Index()
+        idx.add(ti.FEED_BY_NAME["threatfox"], [
+            (ti.ip_network("45.9.9.9"), 3524, "Mirai"),
+            (ti.ip_network("45.9.9.9"), 9001, "Mirai")])
+        idx.build()
+        for observed, status, listed in ((0, "nao_preservada", 0),
+                                          (443, "divergente", 0),
+                                          (9001, "correspondente", 9001)):
+            with self.subTest(observed=observed):
+                row = ("45.238.170.70", "100.64.70.39", "cgnat_pool", "",
+                       "45.9.9.9", "tcp", observed, 4096., 600., 3, T0,
+                       T0 + timedelta(minutes=4))
+                db = FakeDb()
+                hits, count = ti.run(FakeFlows([row]), idx, T0, T0 + timedelta(minutes=10), db)
+                self.assertEqual(count, 1)
+                self.assertEqual(hits[0]["listed_port"], listed)
+                ev = next(p for s, p in db.log if s.startswith("INSERT IGNORE"))
+                self.assertEqual(ev[3], "warning")
+                evidence = json.loads(ev[-1])["evidencia_contato"]
+                self.assertEqual(evidence["situacao_porta"], status)
+                self.assertEqual(evidence["portas_indicadores"], [3524, 9001])
+                self.assertFalse(evidence["corroboracao_independente"])
+
+    def test_ip_only_indicator_single_record_remains_warning(self):
+        idx = ti.Index()
+        idx.add(ti.FEED_BY_NAME["feodo"], ti.parse_plain("45.9.9.9"))
+        idx.build()
+        row = ("45.238.171.3", "45.238.171.3", "dedicated", "",
+               "45.9.9.9", "tcp", 443, 1024., 50000., 1, T0, T0)
+        db = FakeDb()
+        ti.run(FakeFlows([row]), idx, T0, T0 + timedelta(minutes=10), db)
+        ev = next(p for s, p in db.log if s.startswith("INSERT IGNORE"))
+        self.assertEqual(ev[3], "warning")
+        evidence = json.loads(ev[-1])["evidencia_contato"]
+        self.assertEqual(evidence["situacao_porta"], "indicador_sem_porta")
+        self.assertFalse(evidence["recorrencia_observada"])
 
     def test_same_pair_same_day_same_event_id(self):
         h = {"cpe_ip": "100.64.70.39", "remote_ip": "45.9.9.9", "protocol": "udp", "remote_port": 0,
