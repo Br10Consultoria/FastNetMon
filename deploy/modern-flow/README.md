@@ -21,9 +21,15 @@ de certificados usam a conversão para timezone local do processo; validar
 que serviços e coletor usam a mesma zona e que arquivos não são ambíguos.
 
 Foram excluídos os overrides de IP do A10, discos, memória e linha ExecStart
-do coletor com porta/amostragem fixa. Também faltam os conteúdos de
-`orbyflow-cache-pilot.py` e `orbyflow-nfdump-cache-pilot`; a exportação
-contém apenas seus nomes. Não substituir por implementação especulativa.
+do coletor com porta/amostragem fixa. Os três scripts auxiliares foram recuperados integralmente da exportação
+posterior de 28/12/2026 e estão em `bin/`. A sintaxe Python e Bash foi
+validada localmente. A ativação na frota ainda requer validação.
 
 Validar os modelos com systemd e testes de instalação/upgrade antes de
 integrar ao provisionador. Nenhuma operação de reset de histórico incluída.
+
+## Scripts auxiliares recuperados
+
+- Cache RAM Huawei: limite de 192 MiB, reserva de 2 GiB de memória, arquivos fechados; wrapper exige manifesto idêntico e usa disco como fallback.
+- Retenção complementar: lotes limitados, `--check` somente leitura, política de 7 dias para tabelas analíticas específicas e 16 dias para checkpoints. Não ativar por padrão nem modificar retenção de outros provedores. Não inclui registros de atribuição CGNAT.
+- Os modelos do cache usam `orbymon-admin` e `orbymon`. Verificar usuários, ACL, diretórios e binário antes de ativar; não aplicar a topologia Huawei em servidores sem essa fonte.

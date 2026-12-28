@@ -1,0 +1,19 @@
+[Unit]
+Description=OrbyFlow - Cache piloto de arquivos NetFlow em RAM
+
+[Service]
+Type=oneshot
+User=orbymon
+Group=orbymon
+RuntimeDirectory=orbyflow-cache-pilot
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 /usr/local/sbin/orbyflow-cache-pilot.py
+Nice=10
+IOSchedulingClass=idle
+UMask=0027
+TimeoutStartSec=120
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/run/orbyflow-cache-pilot
