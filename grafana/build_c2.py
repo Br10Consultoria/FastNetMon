@@ -1,7 +1,7 @@
 """Gera o dashboard "C2 e botnets" (grafana/dashboards/orbyflow-c2-botnets.json).
 
 Clientes que enviaram trafego para IPs de listas publicas de ameacas (fmn_filters.threat_intel): C2/botnet
-(equipamento provavelmente infectado) e IPs de ma reputacao. Mesmo conteudo da pagina "C2 e botnets" do painel.
+(indicador de contato, não diagnóstico de infecção) e IPs de ma reputacao. Mesmo conteudo da pagina "C2 e botnets" do painel.
 Fontes: orby_threat_hits, orby_threat_sources, orby_threat_netmap_view.
   python3 grafana/build_c2.py
 """
@@ -49,47 +49,53 @@ def bytes_col(panel):
 def build():
     red = [{"value": None, "color": "green"}, {"value": 1, "color": "red"}]
     orange = [{"value": None, "color": "green"}, {"value": 1, "color": "orange"}]
-    bot = bytes_col(table(5, "Clientes falando com C2/botnet",
+    bot = bytes_col(table(5, "Origens com contato a IP listado como C2",
                           "SELECT " + COLS + " FROM orby_threat_hits WHERE category='bot' AND " + WHERE +
                           " ORDER BY last_seen DESC LIMIT 500", 5, 10,
                           "Contato amostrado com IP listado como C2. A lista é um indicador, não uma prova de infecção. "
                           "A identificação do assinante depende da correlação NAT. Alertas no Telegram por par/dia."))
-    rep = bytes_col(table(6, "Clientes falando com IP de má reputação",
+    rep = bytes_col(table(6, "Origens com contato a IP de má reputação",
                           "SELECT " + COLS + " FROM orby_threat_hits WHERE category='reputacao' AND " + WHERE +
                           " ORDER BY bytes DESC LIMIT 500", 15, 10,
                           "IP em listas de varredura, spam ou rede criminosa (IPsum, Spamhaus DROP...). Vale olhar, "
                           "nem sempre é infecção."))
-    netmap = bytes_col(table(11, "CGNAT: IP privado e porta pública de origem",
+    netmap = bytes_col(table(11, "NETMAP: IP privado e porta pública de origem",
                              "SELECT " + NETMAP_COLS + " FROM orby_threat_netmap_view WHERE " + NETMAP_WHERE +
                              " ORDER BY last_seen DESC LIMIT 500", 10, 12,
                              "Atribuição candidata de NETMAP vigente com porta pública observada no Huawei. "
                              "Não confirma contrato e não informa a porta privada. Sem histórico anterior automático."))
     p = [
-        at(stat(1, "Clientes falando com C2/botnet", "SELECT COUNT(DISTINCT cpe_ip) AS value FROM orby_threat_hits "
+        at(stat(1, "Origens com contato a IP listado como C2", "SELECT COUNT(DISTINCT cpe_ip) AS value FROM orby_threat_hits "
                 "WHERE category='bot' AND " + WHERE, 0, 6, "none", red,
-                "Origens locais com tráfego amostrado para IP listado como C2. Sem comprovação automática de infecção."),
+                "IPs privados resolvidos ou IPs públicos observados, não contagem de assinantes. Contato amostrado com indicador, não comprovação de infecção."),
            0, 0, 6),
-        at(stat(2, "IPs de C2 contactados", "SELECT COUNT(DISTINCT remote_ip) AS value FROM orby_threat_hits WHERE "
+        at(stat(2, "IPs listados como C2 contactados", "SELECT COUNT(DISTINCT remote_ip) AS value FROM orby_threat_hits WHERE "
                 "category='bot' AND " + WHERE, 6, 6, "none", red), 0, 6, 6),
-        at(stat(3, "Clientes falando com IP de má reputação", "SELECT COUNT(DISTINCT cpe_ip) AS value FROM "
+        at(stat(3, "Origens com contato a IP de má reputação", "SELECT COUNT(DISTINCT cpe_ip) AS value FROM "
                 "orby_threat_hits WHERE category='reputacao' AND " + WHERE, 12, 6, "none", orange), 0, 12, 6),
         at(stat(4, "Listas com falha", "SELECT COUNT(*) AS value FROM orby_threat_sources WHERE status<>'ok'", 18, 6,
                 "none", orange, "Lista que não baixou na última tentativa (a cópia anterior continua valendo). "
                 "ThreatFox sem Auth-Key aparece aqui."), 0, 18, 6),
-        at(stat(9, "CGNAT: IPs privados com C2",
+        at(stat(12, "F4/NAT: IPs privados com C2",
+                "SELECT COUNT(DISTINCT cpe_ip) AS value FROM orby_threat_hits WHERE scope='cgnat_pool' AND cpe_ip<>public_ip AND cpe_ip<>'' AND public_ip<>'' AND category='bot' AND " + WHERE,
+                0, 6, "none", orange, "IPs privados distintos com scope cgnat_pool e correlação NAT no F4; não equivale a contratos nem confirma infecção. Não soma NETMAP."), 5, 0, 6),
+        at(stat(13, "F4/NAT: IPs privados com má reputação",
+                "SELECT COUNT(DISTINCT cpe_ip) AS value FROM orby_threat_hits WHERE scope='cgnat_pool' AND cpe_ip<>public_ip AND cpe_ip<>'' AND public_ip<>'' AND category='reputacao' AND " + WHERE,
+                6, 6, "none", orange, "IPs privados distintos com scope cgnat_pool e correlação NAT no F4; não equivale a contratos nem confirma infecção. Não soma NETMAP."), 5, 6, 6),
+        at(stat(9, "NETMAP: IPs privados com C2",
                 "SELECT COUNT(DISTINCT private_ip) AS value FROM orby_threat_netmap_view "
-                "WHERE category='bot' AND " + NETMAP_WHERE, 0, 12, "none", red,
-                "IPs privados candidatos NETMAP, não contagem de contratos."), 5, 0, 12),
-        at(stat(10, "CGNAT: IPs privados com má reputação",
+                "WHERE category='bot' AND " + NETMAP_WHERE, 12, 6, "none", red,
+                "Somente evidência NETMAP. Zero não indica ausência de contatos F4/NAT."), 5, 12, 6),
+        at(stat(10, "NETMAP: IPs privados com má reputação",
                 "SELECT COUNT(DISTINCT private_ip) AS value FROM orby_threat_netmap_view "
-                "WHERE category='reputacao' AND " + NETMAP_WHERE, 12, 12, "none", orange,
-                "IPs privados candidatos NETMAP, não contagem de contratos."), 5, 12, 12),
+                "WHERE category='reputacao' AND " + NETMAP_WHERE, 18, 6, "none", orange,
+                "Somente evidência NETMAP. Zero não indica ausência de contatos F4/NAT."), 5, 18, 6),
         netmap,
         at(bot, 22, 0, 24, 10),
         at(rep, 32, 0, 24, 10),
-        at(table(7, "Malware mais visto",
+        at(table(7, "Famílias informadas pelas listas",
                  "SELECT COALESCE(NULLIF(malware,''),'(sem família informada)') AS 'Malware',COUNT(DISTINCT cpe_ip) AS "
-                 "'Clientes',COUNT(DISTINCT remote_ip) AS 'IPs de C2',MAX(last_seen) AS 'Último contato (UTC)' FROM "
+                 "'Origens',COUNT(DISTINCT remote_ip) AS 'IPs de C2',MAX(last_seen) AS 'Último contato (UTC)' FROM "
                  "orby_threat_hits WHERE category='bot' AND " + WHERE + " GROUP BY 1 ORDER BY 2 DESC LIMIT 30", 25, 8),
            42, 0, 12, 8),
         at(table(8, "Listas",
@@ -105,7 +111,7 @@ def build():
                            "Resumos legados F4/A10 permanecem separados. O NetStream é amostrado: contato curto só aparece "
                            "quando algum pacote cai na amostra.",
             "tags": ["orbyflow", "seguranca", "botnet", "c2"], "editable": True, "schemaVersion": 41, "version": 1,
-            "graphTooltip": 1, "links": [], "liveNow": False, "timezone": "browser",
+            "graphTooltip": 1, "links": [], "liveNow": False, "timezone": "utc",
             "time": {"from": "now-7d", "to": "now"}, "refresh": "5m", "fiscalYearStartMonth": 0,
             "timepicker": {"refresh_intervals": ["5m", "15m", "1h"]},
             "annotations": {"list": [{"builtIn": 1, "datasource": {"type": "grafana", "uid": "-- Grafana --"},

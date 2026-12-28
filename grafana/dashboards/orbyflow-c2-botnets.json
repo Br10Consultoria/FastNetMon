@@ -15,7 +15,7 @@
   "graphTooltip": 1,
   "links": [],
   "liveNow": false,
-  "timezone": "browser",
+  "timezone": "utc",
   "time": {
     "from": "now-7d",
     "to": "now"
@@ -65,8 +65,8 @@
     {
       "id": 1,
       "type": "stat",
-      "title": "Clientes falando com C2/botnet",
-      "description": "Origens locais com tráfego amostrado para IP listado como C2. Sem comprovação automática de infecção.",
+      "title": "Origens com contato a IP listado como C2",
+      "description": "IPs privados resolvidos ou IPs públicos observados, não contagem de assinantes. Contato amostrado com indicador, não comprovação de infecção.",
       "datasource": {
         "type": "mysql",
         "uid": "orbyflow-mysql"
@@ -126,7 +126,7 @@
     {
       "id": 2,
       "type": "stat",
-      "title": "IPs de C2 contactados",
+      "title": "IPs listados como C2 contactados",
       "description": "",
       "datasource": {
         "type": "mysql",
@@ -187,7 +187,7 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "Clientes falando com IP de má reputação",
+      "title": "Origens com contato a IP de má reputação",
       "description": "",
       "datasource": {
         "type": "mysql",
@@ -307,10 +307,10 @@
       }
     },
     {
-      "id": 9,
+      "id": 12,
       "type": "stat",
-      "title": "CGNAT: IPs privados com C2",
-      "description": "IPs privados candidatos NETMAP, não contagem de contratos.",
+      "title": "F4/NAT: IPs privados com C2",
+      "description": "IPs privados distintos com scope cgnat_pool e correlação NAT no F4; não equivale a contratos nem confirma infecção. Não soma NETMAP.",
       "datasource": {
         "type": "mysql",
         "uid": "orbyflow-mysql"
@@ -318,7 +318,129 @@
       "gridPos": {
         "x": 0,
         "y": 5,
-        "w": 12,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(DISTINCT cpe_ip) AS value FROM orby_threat_hits WHERE scope='cgnat_pool' AND cpe_ip<>public_ip AND cpe_ip<>'' AND public_ip<>'' AND category='bot' AND last_seen>=$__timeFrom() AND first_seen<=$__timeTo() AND (${ip:sqlstring}='' OR cpe_ip=${ip:sqlstring} OR remote_ip=${ip:sqlstring} OR public_ip=${ip:sqlstring})"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "orange"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "F4/NAT: IPs privados com má reputação",
+      "description": "IPs privados distintos com scope cgnat_pool e correlação NAT no F4; não equivale a contratos nem confirma infecção. Não soma NETMAP.",
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 5,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(DISTINCT cpe_ip) AS value FROM orby_threat_hits WHERE scope='cgnat_pool' AND cpe_ip<>public_ip AND cpe_ip<>'' AND public_ip<>'' AND category='reputacao' AND last_seen>=$__timeFrom() AND first_seen<=$__timeTo() AND (${ip:sqlstring}='' OR cpe_ip=${ip:sqlstring} OR remote_ip=${ip:sqlstring} OR public_ip=${ip:sqlstring})"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "orange"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "NETMAP: IPs privados com C2",
+      "description": "Somente evidência NETMAP. Zero não indica ausência de contatos F4/NAT.",
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 6,
         "h": 5
       },
       "targets": [
@@ -370,16 +492,16 @@
     {
       "id": 10,
       "type": "stat",
-      "title": "CGNAT: IPs privados com má reputação",
-      "description": "IPs privados candidatos NETMAP, não contagem de contratos.",
+      "title": "NETMAP: IPs privados com má reputação",
+      "description": "Somente evidência NETMAP. Zero não indica ausência de contatos F4/NAT.",
       "datasource": {
         "type": "mysql",
         "uid": "orbyflow-mysql"
       },
       "gridPos": {
-        "x": 12,
+        "x": 18,
         "y": 5,
-        "w": 12,
+        "w": 6,
         "h": 5
       },
       "targets": [
@@ -431,7 +553,7 @@
     {
       "id": 11,
       "type": "table",
-      "title": "CGNAT: IP privado e porta pública de origem",
+      "title": "NETMAP: IP privado e porta pública de origem",
       "description": "Atribuição candidata de NETMAP vigente com porta pública observada no Huawei. Não confirma contrato e não informa a porta privada. Sem histórico anterior automático.",
       "datasource": {
         "type": "mysql",
@@ -487,7 +609,7 @@
     {
       "id": 5,
       "type": "table",
-      "title": "Clientes falando com C2/botnet",
+      "title": "Origens com contato a IP listado como C2",
       "description": "Contato amostrado com IP listado como C2. A lista é um indicador, não uma prova de infecção. A identificação do assinante depende da correlação NAT. Alertas no Telegram por par/dia.",
       "datasource": {
         "type": "mysql",
@@ -543,7 +665,7 @@
     {
       "id": 6,
       "type": "table",
-      "title": "Clientes falando com IP de má reputação",
+      "title": "Origens com contato a IP de má reputação",
       "description": "IP em listas de varredura, spam ou rede criminosa (IPsum, Spamhaus DROP...). Vale olhar, nem sempre é infecção.",
       "datasource": {
         "type": "mysql",
@@ -599,7 +721,7 @@
     {
       "id": 7,
       "type": "table",
-      "title": "Malware mais visto",
+      "title": "Famílias informadas pelas listas",
       "description": "",
       "datasource": {
         "type": "mysql",
@@ -621,7 +743,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COALESCE(NULLIF(malware,''),'(sem família informada)') AS 'Malware',COUNT(DISTINCT cpe_ip) AS 'Clientes',COUNT(DISTINCT remote_ip) AS 'IPs de C2',MAX(last_seen) AS 'Último contato (UTC)' FROM orby_threat_hits WHERE category='bot' AND last_seen>=$__timeFrom() AND first_seen<=$__timeTo() AND (${ip:sqlstring}='' OR cpe_ip=${ip:sqlstring} OR remote_ip=${ip:sqlstring} OR public_ip=${ip:sqlstring}) GROUP BY 1 ORDER BY 2 DESC LIMIT 30"
+          "rawSql": "SELECT COALESCE(NULLIF(malware,''),'(sem família informada)') AS 'Malware',COUNT(DISTINCT cpe_ip) AS 'Origens',COUNT(DISTINCT remote_ip) AS 'IPs de C2',MAX(last_seen) AS 'Último contato (UTC)' FROM orby_threat_hits WHERE category='bot' AND last_seen>=$__timeFrom() AND first_seen<=$__timeTo() AND (${ip:sqlstring}='' OR cpe_ip=${ip:sqlstring} OR remote_ip=${ip:sqlstring} OR public_ip=${ip:sqlstring}) GROUP BY 1 ORDER BY 2 DESC LIMIT 30"
         }
       ],
       "options": {
