@@ -28,6 +28,15 @@ Confira quais módulos são usados pela instalação. O perfil pode dispensar Cl
 - Regras ligadas com timer de filtros explicitamente desabilitado ficam pendentes. Erros de avaliação permanecem visíveis. A avaliação grava resultados locais sem envio. O argumento legado `--telegram-env` isolado não autoriza entrega. Os eventos de filtro ficam fora do envio indireto da análise de ataques e da seleção para mitigação.
 - Apenas uma execução explícita de `fmn_filters.filter_rules` com `--notify-only` e `--telegram-env` faz a entrega dos filtros. Não agende durante a homologação. O envio usa bloqueio no banco, regras habilitadas, atividade ou encerramento nos últimos dez minutos e limite de dez mensagens. Confira a fila e os destinatários antes de autorizar. Uma interrupção entre a aceitação externa e o registro local ainda pode ocasionar repetição. Os demais canais e detectores mantêm suas configurações.
 
+## Piloto da correlação com produtor às HH:14 UTC
+
+Execute o script do commit verificado em uma cópia separada da instalação. O piloto mantém o checkout de produção em `/opt/orbymon`. Não execute o atualizador da frota para testar este horário.
+
+- `sudo python3 -IB scripts/pilot-behavior-timer.py --check` consulta a conexão do pipeline em transação somente leitura, mostra os últimos resultados gravados e simula a correlação até o último snapshot existente. Se a hora esperada ainda não fechou, aguarde o produtor e confira novamente após HH:18.
+- `sudo python3 -IB scripts/pilot-behavior-timer.py --apply` faz a verificação antes da troca. Exige o produtor certificado, o timer padrão habilitado e ativo, a hora esperada presente, 6/6 completas e 24h completas ou em aquecimento. Preserva máscaras, agendas personalizadas e complementos locais do timer de correlação. Salva a unidade original em `/root/orbyflow-behavior-long-1340.timer.bak`, substitui apenas o arquivo desse timer, recarrega as unidades e reinicia apenas `orbymon-behavior-long.timer`. Com `Persistent=true`, o systemd pode disparar a correlação pendente logo ao rearmar o timer. O serviço existente grava seus resultados normalmente.
+- Confira novamente com `--check` depois da próxima execução das HH:18 UTC. Confirme uma linha **gravada** com 6/6 e horário de verificação posterior ao produtor. O resultado com `dry_run=True` por si só não confirma a execução automática. A janela de 24h precisa de 24 snapshots horários contínuos sob a mesma política. A troca não preenche lacunas antigas.
+- `sudo python3 -IB scripts/pilot-behavior-timer.py --rollback` restaura a agenda original a partir da cópia validada. Não exige banco disponível e preserva os dados. Em falha na aplicação, o script tenta restaurar a unidade anterior e informa se conseguiu confirmar a reversão.
+
 ## MariaDB e reversão
 
 Novas instalações concedem privilégios por tabela. Para instalações existentes, revise primeiro o plano com o nome efetivo de `ORBYMON_DB_USER`. O padrão é `orbymon_writer`.
