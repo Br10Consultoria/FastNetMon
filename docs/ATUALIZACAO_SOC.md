@@ -53,6 +53,18 @@ Após validar o plano, os painéis e o backup, em janela de manutenção, a opç
 
 Antes da primeira alteração o script grava o SQL de reversão com modo 0600. Para desfazer uma migração concluída, confira o conteúdo e use como root `mariadb --protocol=socket orbymon < /root/orbyflow-grafana-EXEMPLO/restore.sql`, substituindo o caminho pelo exibido. Isso devolve o SELECT geral. Em falha parcial o script tenta restaurar e conferir os privilégios originais. Se a reversão não for confirmada, compare o estado atual com o arquivo antes de executar qualquer instrução, pois o MariaDB confirma cada alteração separadamente.
 
+## Diagnóstico da conta do painel administrativo
+
+Confirme o funcionamento do Grafana com conexões renovadas e dados recentes. Guarde o arquivo de reversão do Grafana separado dos backups do painel. Execute o diagnóstico como root na cópia verificada do repositório.
+
+```bash
+/opt/orbymon/.venv/bin/python -IB scripts/pilot-admin-access.py --check
+```
+
+O script aceita somente `--check`. Abre duas transações somente leitura no MariaDB local, uma por socket para conferir metadados e outra como `orbymon_admin@127.0.0.1` usando a configuração do instalador em `/etc/orbymon/admin.env`. Confere a identidade da conexão, verifica os privilégios de escrita das tabelas de usuários, falhas de login e auditoria e testa leituras com `LIMIT 0`. As tabelas privadas de CGNAT e NETMAP previstas são verificadas quando presentes e ficam fora do plano de alteração de `orbymon.*`.
+
+Revise os objetos que perderiam leitura geral com atenção às integrações locais. O diagnóstico não grava dados, não envia notificações e não valida o fluxo completo de login e 2FA. Preserve uma sessão administrativa de recuperação ao testar futuramente a troca de permissões. Não compartilhe arquivos de credenciais, códigos de autenticação ou cookies.
+
 ## MariaDB e reversão
 
 Novas instalações concedem privilégios por tabela. Para instalações existentes, revise primeiro o plano com o nome efetivo de `ORBYMON_DB_USER`. O padrão é `orbymon_writer`.
