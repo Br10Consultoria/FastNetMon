@@ -60,6 +60,10 @@ if [[ "$MODE" == check ]]; then
   exit 0
 fi
 [[ "$EUID" -eq 0 ]] || { echo "--apply requer root" >&2; exit 1; }
+if [[ -e /etc/systemd/system/orbymon-admin.service.d/95-orbyflow-ui.conf ]]; then
+  echo "Reverta a interface piloto com pilot-ui.py rollback antes de atualizar." >&2
+  exit 1
+fi
 [[ -x "$BASE/.venv/bin/python" ]] || { echo "Venv nao existe" >&2; exit 1; }
 command -v mariadb >/dev/null || { echo "MariaDB CLI ausente" >&2; exit 1; }
 mariadb orbymon -NBe 'SELECT 1' >/dev/null || {

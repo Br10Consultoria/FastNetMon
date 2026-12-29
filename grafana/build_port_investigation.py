@@ -8,6 +8,18 @@ from fmn_filters.bidir_config import read_config,load_profile
 from organize_dashboards import validated_admin_url
 ROOT=Path(__file__).resolve().parents[1]
 
+def traffic_filters(ch):
+    variables, where = [], ""
+    for side, label in (("src", "origem"), ("dst", "destino")):
+        for suffix, title, choices in (("_class", "Tipo", ip_class.CHOICES), ("_family", "Família", ip_class.FAMILIES)):
+            name = side + suffix
+            variables.append(variable(name, f"{title} de {label} (tráfego)",
+                                                     [(v,k) for k,v in choices.items()]))
+            value = "$" + "{" + name + ":sqlstring}"
+            expr = ip_class.expression(side + "_ip", ch, suffix == "_family")
+            where += f" AND ({value}='all' OR {expr}={value})"
+    return variables, where
+
 def build(ch,cfg,profile,admin_url=""):
     admin_url=validated_admin_url(admin_url)
     ds=CH if ch else MY
@@ -34,14 +46,9 @@ def build(ch,cfg,profile,admin_url=""):
     iface_cast=lambda col: "toString("+col+")" if ch else "CAST("+col+" AS CHAR)"
     where+=" AND (${src_ip:sqlstring}='' OR src_ip=${src_ip:sqlstring}) AND (${dst_ip:sqlstring}='' OR dst_ip=${dst_ip:sqlstring})"
     where+=" AND (${iface:sqlstring}='' OR "+iface_cast("input_if")+"=${iface:sqlstring} OR "+iface_cast("output_if")+"=${iface:sqlstring})"
-    for side, label in (("src", "origem"), ("dst", "destino")):
-        for suffix, title, choices in (("_class", "Tipo", ip_class.CHOICES), ("_family", "Família", ip_class.FAMILIES)):
-            name = side + suffix
-            d["templating"]["list"].append(variable(name, f"{title} de {label} (tráfego)",
-                                                     [(v,k) for k,v in choices.items()]))
-            value = "$" + "{" + name + ":sqlstring}"
-            expr = ip_class.expression(side + "_ip", ch, suffix == "_family")
-            where += f" AND ({value}='all' OR {expr}={value})"
+    variables, extra = traffic_filters(ch)
+    d["templating"]["list"].extend(variables)
+    where += extra
     if not ch:
         where=where.replace("$__timeFilter(bucket_utc)","bucket_utc >= TIMESTAMPADD(SECOND,$__unixEpochFrom(),'1970-01-01 00:00:00') AND bucket_utc <= TIMESTAMPADD(SECOND,$__unixEpochTo(),'1970-01-01 00:00:00')")
     cutoff="toStartOfMinute(now('UTC') - INTERVAL 3 MINUTE)" if ch else "DATE_FORMAT(UTC_TIMESTAMP() - INTERVAL 3 MINUTE,'%Y-%m-%d %H:%i:00')"
