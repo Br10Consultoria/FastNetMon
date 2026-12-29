@@ -176,3 +176,18 @@ Após aprovação e integração na `main`, valide primeiro numa cópia do pilot
 2. Para desfazer uma migração de privilégios concluída, revise o SQL e execute como root `mariadb orbymon < /caminho/do/backup/restore-db-access.sql`. Ele restaura os acessos anteriores, inclusive os amplos. Em caso de erro parcial, compare o plano com os direitos atuais antes de aplicar as instruções inversas. O MariaDB confirma cada alteração de privilégio individualmente.
 3. Para reverter as unidades substituídas, restaure apenas as cópias arquivadas de `orbymon-behavior-long.timer` e `orbymon-filter-rules.service` em `/etc/systemd/system/` e recarregue o systemd. Revise o estado dos filtros antes de retornar ao código anterior, que podia enviar Telegram. A reversão de privilégios não reverte código, unidades ou dados.
 4. Mantenha a replicação suspensa até validar uma instalação limpa, a atualização e a reversão na versão do piloto, os painéis, uma restauração isolada e pelo menos um ciclo completo de 24h. Não rode a suíte com `ORBYMON_TEST_DB=1` em produção. Ela altera dados e recria bancos de teste.
+
+### Observação contínua temporária do piloto
+
+Após as comparações da janela inicial, use `python3 -IB scripts/pilot-soc-passive.py --observe` como root na cópia verificada. Requer systemd com LoadCredential. O comando verifica o perfil e inicia uma unidade transitória como orbymon por até oito dias. O ZIP compactado é entregue pelo systemd e a origem temporária é removida. Não habilite o timer antigo. Não repita a carga inicial.
+
+A cada minuto o observador abre uma transação de leitura para conferir as regras, fecha a conexão e mede dois arquivos de 30 segundos nos dois leitores. A primeira janela começa três minutos antes do minuto UTC atual. Interrompe em caso de lacuna, alteração do perfil, divergência ou falha de execução. Não grava amostras, incidentes ou filas. A saúde de produção pode continuar em unknown. As sequências indicam apenas o momento de atingir a duração exigida e não reproduzem o ciclo de notificação.
+
+Confira a primeira linha SOC e a continuidade pelo journal. Os números em sem_limite indicam condições sem referência utilizável. Para a regra de sete dias, cada minuto tem até 147 amostras históricas (21 por dia). O mínimo de 40 pode ser alcançado com dois dias completos se a média for positiva. Para cobertura completa aguarde sete dias e a margem de dez minutos. A contagem considera o tempo do observador, sem importar os arquivos antigos.
+
+```bash
+systemctl is-active orbyflow-soc-observer.service
+journalctl -b -u orbyflow-soc-observer.service --grep='^SOC ' -n 5 --no-pager -o cat
+```
+
+Para interromper antes do prazo, execute `systemctl stop orbyflow-soc-observer.service`. A memória é descartada ao encerrar ou reiniciar a máquina. O journal conserva os resumos conforme a retenção local. A preparação temporária de saúde é independente. Antes de qualquer ativação permanente, encerre o observador e confira se o serviço de filtros permanece inativo.

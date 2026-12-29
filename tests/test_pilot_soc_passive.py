@@ -70,7 +70,7 @@ class PilotTest(unittest.TestCase):
     def test_first_cycle_stops_if_health_does_not_confirm(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(pilot.os, "geteuid", return_value=0), \
              patch.object(pilot, "preflight"), patch.object(pilot, "check_empty"), \
-             patch.object(pilot, "prepared", return_value=True), \
+             patch.object(pilot, "prepared", return_value=True), patch.object(pilot, "ctl", return_value=""), \
              patch.dict(pilot.DOCTOR, sql=lambda query: "0"), patch.object(pilot.time, "sleep"), \
              patch.object(pilot, "cycle") as run, patch("sys.argv", ["pilot", "--first-cycle"]), \
              patch.object(pilot, "open", return_value=(Path(tmp) / "lock").open("a")), \
@@ -302,3 +302,49 @@ class TelnetReviewTest(unittest.TestCase):
             for field, bad in (("flows", 2), ("pps", 100), ("key", "2001:db8::9")):
                 with self.assertRaises(worker.Stop):
                     worker.telnet_records("/flows", {t:["a","b"]}, "proto tcp", [{**point, field:bad}])
+
+
+observer = module("pilot-soc-observer")
+
+
+class ObserverTests(unittest.TestCase):
+    def test_daily_reference_warms_and_expires(self):
+        from collections import OrderedDict
+        rule = {"definition": {"logic": "and", "conditions": [
+            dict(op="above_usual", metric="pps", window=7, value=100)]}}
+        minute = datetime(2027, 1, 7, 14)
+        past = OrderedDict()
+        for k in [8, 1]:
+            for i in range(-10, 11):
+                past[minute - timedelta(days=k) + timedelta(minutes=i)] = dict(pps=10)
+        sample = dict(pps=100)
+        self.assertEqual(observer.assess(rule, minute, sample, past, 0), (0, False, 21, 147))
+        self.assertEqual(len(past), 22)
+        for i in range(-10, 11):
+            past[minute - timedelta(days=2) + timedelta(minutes=i)] = dict(pps=10)
+        self.assertEqual(observer.assess(rule, minute, sample, past, 0), (1, True, 42, 147))
+
+    def test_compare_rejects_different_keys_and_discards_addresses(self):
+        rule = dict(id=1, definition={"conditions": [{"metric": "pps"}]})
+        row = dict(key="192.0.2.10", flows=1, pps=15, bps=8000, bpp=64)
+        with patch.object(observer.filters.fq, "NFDUMP", observer.READERS[0]), \
+             patch.object(observer.filters, "measure", return_value=row) as measure:
+            self.assertNotIn("key", observer.compare([rule], {1:"any"}, ["a","b"])[1])
+            measure.side_effect = [row, dict(row, key="192.0.2.11")]
+            with self.assertRaises(observer.Stop):
+                observer.compare([rule], {1:"any"}, ["a","b"])
+            self.assertEqual(observer.filters.fq.NFDUMP, observer.READERS[0])
+
+    def test_bundle_only_launches_observer(self):
+        original = tempfile.NamedTemporaryFile
+        def inspect(args, **kwargs):
+            self.assertIn("IPAddressDeny=any", args)
+            self.assertIn("RuntimeMaxSec=8d", args)
+            path = next(v.split(":")[1] for v in args if v.startswith("LoadCredential="))
+            with pilot.zipfile.ZipFile(path) as package:
+                self.assertEqual(package.read("__main__.py"), (pilot.HERE / "pilot-soc-observer.py").read_bytes())
+                self.assertNotIn("pilot-filter-cycle.py", package.namelist())
+        with patch.object(pilot.tempfile, "NamedTemporaryFile", lambda **kw: original()), \
+             patch.object(pilot.subprocess, "run", side_effect=inspect) as run:
+            pilot.observer()
+            run.assert_called_once()

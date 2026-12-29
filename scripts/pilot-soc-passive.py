@@ -245,6 +245,35 @@ def cycle(review_args=()):
         ], input=program, check=True, timeout=140)
 
 
+OBSERVER = "orbyflow-soc-observer.service"
+
+
+def observer():
+    # LoadCredential copia o ZIP antes do retorno de Type=exec. O arquivo de origem é temporário.
+    with tempfile.NamedTemporaryFile(dir="/run") as bundle:
+        with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for file in SOURCE.rglob("*.py"):
+                if file.is_symlink():
+                    raise Stop("Link inesperado no código do piloto.")
+                archive.write(file, str(file.relative_to(SOURCE.parent)))
+            archive.write(HERE / "pilot-soc-observer.py", "__main__.py")
+        bundle.flush()
+        if bundle.tell() >= 1024 * 1024:
+            raise Stop("Pacote maior que o limite de credenciais do systemd.")
+        subprocess.run([
+            "systemd-run", "--collect", "--unit=" + OBSERVER, "-p", "Type=exec",
+            "-p", "LoadCredential=pilot.pyz:" + bundle.name,
+            "-p", "User=orbymon", "-p", "Group=orbymon", "-p", "WorkingDirectory=/opt/orbymon",
+            "-p", "EnvironmentFile=/etc/orbymon/pipeline.env", "-p", "RuntimeMaxSec=8d",
+            "-p", "Nice=10", "-p", "IOSchedulingClass=idle", "-p", "NoNewPrivileges=yes",
+            "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes", "-p", "PrivateTmp=yes",
+            "-p", "IPAddressDeny=any", "-p", "IPAddressAllow=localhost", "-p", "MemoryMax=384M",
+            "/opt/orbymon/.venv/bin/python", "-IBu", "-c",
+            "import os,runpy;runpy.run_path(os.environ['CREDENTIALS_DIRECTORY']+'/pilot.pyz',run_name='__main__')"
+        ], check=True, timeout=30)
+    print("Observador temporário iniciado. Confirme o primeiro ciclo no journal.")
+
+
 def verify():
     result = DOCTOR["sql"]("""SELECT COUNT(DISTINCT r.id),COUNT(*),COUNT(DISTINCT s.last_bucket)
         FROM orby_filter_rules r JOIN orby_filter_rule_state s ON r.id=s.rule_id
@@ -260,7 +289,7 @@ def verify():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    for name in ("check", "prepare", "first-cycle", "rollback"):
+    for name in ("check", "prepare", "first-cycle", "rollback", "observe"):
         mode.add_argument("--" + name, dest="action", action="store_const", const=name)
     mode.add_argument("--review-relative", action="store_true", help="reconstruir referências nos arquivos locais")
     mode.add_argument("--review-all", action="store_true", help="comparar todas as regras sem gravar")
@@ -278,11 +307,17 @@ def main():
         return
     with open("/run/orbyflow-pilot-soc.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.action in ("observe", "first-cycle", "rollback") and ctl(
+                "list-units", "--no-legend", "--state=active,activating,deactivating", OBSERVER).strip():
+            raise Stop("Observador em andamento. Preserve a execução atual.")
         if args.action == "rollback":
             rollback()
             return
         preflight()
         check_empty()
+        if args.action == "observe":
+            observer()
+            return
         if args.action == "prepare":
             prepare()
             return
