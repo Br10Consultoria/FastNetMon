@@ -2,7 +2,9 @@
 from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 import io
+import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
@@ -91,11 +93,51 @@ class GrafanaPilot(unittest.TestCase):
     def test_local_table_outside_catalog_blocks_migration(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(pilot, "BOARDS", Path(folder)):
             path = Path(folder) / "local.json"
-            path.write_text('{"rawSql":"SELECT * FROM orbymon.orby_local"}')
-            with self.assertRaises(pilot.Stop):
+            path.write_text('{"rawSql":"SELECT * FROM orbymon.orby_local", "title":"sigiloso"}')
+            log = io.StringIO()
+            with redirect_stdout(log), self.assertRaises(pilot.Stop):
                 self.real_boards(self.present, self.allowed)
+            self.assertIn("local.json | Fora do plano de leitura: orby_local", log.getvalue())
+            self.assertNotIn("SELECT", log.getvalue())
+            self.assertNotIn("sigiloso", log.getvalue())
             path.write_text('{"rawSql":"SELECT * FROM orby_attack_events"}')
             self.real_boards(self.present, self.allowed)
+
+    def test_generated_huawei_board_uses_mariadb_for_scans_with_either_backend(self):
+        with patch.object(sys, "path", [str(ROOT / "grafana"), *sys.path]):
+            from build_port_investigation import build
+        cfg = {"source": "huawei", "observation_ifindexes": {"in": [175], "out": [175]},
+               "transit_customers": [{"name": "Lab", "asn": 268341, "cidrs": ["45.238.170.0/23"]}]}
+        scans = {"orby_scan_findings", "orby_scan_windows", "orby_udp_findings", "orby_udp_windows"}
+        present = self.present | scans | pilot.policy["SOC"] | pilot.policy["GRAFANA"]
+        allowed = present & pilot.policy["GRAFANA"]
+        with tempfile.TemporaryDirectory() as folder, patch.object(pilot, "BOARDS", Path(folder)):
+            path = Path(folder) / "orbyflow-portas-scans.json"
+            for ch in (False, True):
+                with self.subTest(clickhouse=ch):
+                    board = build(ch, cfg, {"protected_cidrs": []})
+                    path.write_text(json.dumps(board))
+                    with self.assertRaisesRegex(pilot.Stop, "4 objetos"):
+                        self.real_boards(present, allowed - scans)
+                    log = io.StringIO()
+                    with redirect_stdout(log):
+                        self.real_boards(present, allowed)
+                    self.assertIn(path.name, log.getvalue())
+                    for name in scans:
+                        self.assertIn(name, log.getvalue())
+                    with self.assertRaisesRegex(pilot.Stop, "ausentes"):
+                        self.real_boards(present - {"orby_udp_windows"}, allowed)
+
+    def test_only_read_grants_for_scan_dashboard_and_no_other_soc_tables(self):
+        scans = {"orby_scan_findings", "orby_scan_windows", "orby_udp_findings", "orby_udp_windows"}
+        present = pilot.policy["SOC"] | pilot.SENSITIVE | {"orby_scan_notify_state", "orby_local"}
+        for prepare in (False, True):
+            changes = list(pilot.policy["plan"]("grafana", pilot.USER, present, {"SELECT"}, {}, prepare))
+            if not prepare:
+                self.assertEqual(changes.pop()[0], f"REVOKE SELECT ON orbymon.* FROM {pilot.ACCOUNT}")
+            self.assertEqual(changes, [
+                (f"GRANT SELECT ON orbymon.{name} TO {pilot.ACCOUNT}",
+                 f"REVOKE SELECT ON orbymon.{name} FROM {pilot.ACCOUNT}") for name in sorted(scans)])
 
     def test_empty_or_unrecognized_dashboards_block_migration(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(pilot, "BOARDS", Path(folder)):

@@ -56,11 +56,11 @@ def state(cur):
 def check_boards(present, allowed):
     if BOARDS.is_symlink():
         raise Stop("Diretório de dashboards inesperado.")
-    files = list(BOARDS.glob("*.json"))
+    files = sorted(BOARDS.glob("*.json"))
     if not files:
         raise Stop("Nenhum dashboard provisionado encontrado.")
     refs = set()
-    for path in files:
+    for number, path in enumerate(files, 1):
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
             if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
                 raise Stop("Arquivo de dashboard inesperado.")
@@ -71,13 +71,24 @@ def check_boards(present, allowed):
         if not isinstance(board, dict):
             raise Stop("Dashboard fora do perfil esperado.")
         # Nunca executar SQL vindo do diretório gravável pelo Grafana.
-        refs.update(re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", json.dumps(board, ensure_ascii=False)))
-    if not refs & present:
+        names = set(re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", json.dumps(board, ensure_ascii=False)))
+        refs.update(names & present)
+        # Exibir apenas identificadores simples. Não imprimir consultas, URLs ou títulos.
+        label = path.name if re.fullmatch(r"[a-zA-Z0-9_-]{1,100}\.json", path.name) else f"arquivo #{number}"
+        scans = names & policy["SCAN_DASHBOARD"]
+        if scans:
+            print(f"{label} | Referências TCP/UDP: {', '.join(sorted(scans))}", flush=True)
+            if scans - present:
+                raise Stop(f"{label} depende de tabelas ausentes no MariaDB: {', '.join(sorted(scans - present))}.")
+        for name in sorted((names & present) - allowed):
+            obj = name if re.fullmatch(r"[a-zA-Z0-9_]{1,64}", name) else "identificador omitido"
+            print(f"{label} | Fora do plano de leitura: {obj}", flush=True)
+    if not refs:
         raise Stop("Não foi possível identificar objetos do banco nos dashboards.")
-    missing = (refs & present) - allowed
+    missing = refs - allowed
     if missing:
-        raise Stop(f"{len(missing)} objetos dos painéis ficariam sem leitura. Revisar dependências locais.")
-    print(f"Painéis em arquivo: {len(files)}. Objetos do banco identificados nos arquivos: {len(refs & present)}.")
+        raise Stop(f"{len(missing)} objetos fora do plano. Revisar dependências locais.")
+    print(f"Painéis em arquivo: {len(files)}. Objetos do banco identificados nos arquivos: {len(refs)}.")
 
 
 def password():

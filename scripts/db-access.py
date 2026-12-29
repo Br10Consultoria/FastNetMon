@@ -13,7 +13,10 @@ def tables(names):
 
 
 # Catálogo explícito. Nenhuma tabela futura é liberada por prefixo.
-GRAFANA = tables("""
+# Portas e scans é gerado durante o deploy. Os detectores usam MariaDB
+# mesmo quando os gráficos de tráfego do painel usam ClickHouse.
+SCAN_DASHBOARD = tables("scan_findings scan_windows udp_findings udp_windows")
+GRAFANA = SCAN_DASHBOARD | tables("""
 alerts asn_group_members attack_analysis attack_events cgnat_port_activity_view
 cgnat_signal_summary cgnat_window_status country_names ddos_checks filter_incidents
 filter_rule_samples filter_rule_state filter_rules flow_agg_minute flow_ip_minute
@@ -21,11 +24,10 @@ flow_minute flow_port_5m flow_remote_5m interface_names ip_ingested_files
 ip_pairs_minute nat_heavy_minute nat_public_minute nat_user_minute net_prefixes
 reputation_listings reputation_sources threat_hits threat_netmap_view threat_sources
 """)
-SOC = tables("""
+SOC = SCAN_DASHBOARD | tables("""
 behavior_findings behavior_windows behavior_long_findings behavior_long_windows
-bgp_watch bgp_watch_checks cgnat_outbound_windows investigation_notes scan_findings
-scan_windows soc_cases soc_case_decisions soc_case_observations threat_inbound
-udp_findings udp_windows udp_investigation_notes
+bgp_watch bgp_watch_checks cgnat_outbound_windows investigation_notes
+soc_cases soc_case_decisions soc_case_observations threat_inbound udp_investigation_notes
 """)
 REFERENCE = tables("""
 asn_groups baseline bidir_checks customer_prefixes customers exception_prefixes
