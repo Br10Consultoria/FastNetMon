@@ -170,9 +170,58 @@ def wait_for_health():
     raise Stop("Saúde não confirmou o estado pendente. Não foi iniciada a rodada.")
 
 
-def cycle():
+def previous_run():
+    # d3d8097 retirou o ZIP temporário ao sair. A hora do diretório é uma
+    # estimativa do fim do processo, nunca o minuto exato consultado no banco.
+    if RUNTIME.is_symlink() or not RUNTIME.is_dir() or not MODULE.is_file():
+        raise Stop("Sem referência da rodada anterior em /run. Não escolher uma janela nova.")
+    same(MODULE, (SOURCE / "health.py").read_bytes())
+    stamp = RUNTIME.stat()
+    finished = int(stamp.st_mtime)
+    if (stamp.st_uid or stamp.st_mode & 0o022 or stamp.st_mtime_ns <= MODULE.stat().st_mtime_ns
+            or finished > time.time() or any(p != MODULE for p in RUNTIME.iterdir())):
+        raise Stop("Referência temporal de /run inconclusiva. Preserve os registros do piloto.")
+    # A tarefa transitória tinha RuntimeMaxSec=120 e timeout externo de 140s.
+    earliest = max(finished - 140, int(MODULE.stat().st_mtime))
+    if earliest > finished:
+        raise Stop("Horários da preparação e primeira rodada inconsistentes.")
+    try:
+        output = DOCTOR["command"](
+            "journalctl", "--no-pager", "-b", "_PID=1", "--since=@" + str(earliest),
+            "--until=@" + str(finished + 1), "--output=short-unix",
+            "--grep=/run/orbyflow-pilot-soc/[^ ]+[.]zip")
+        matches = [int(float(line.split()[0])) for line in output.splitlines()
+                   if "/run/orbyflow-pilot-soc/" in line and " -IBu " in line]
+        if len(matches) == 1 and earliest <= matches[0] <= finished:
+            earliest = matches[0]
+            print("Início estimado pelo journal e fim pela retirada do ZIP.", flush=True)
+        else:
+            print("Sem início único no journal. Intervalo estimado pelo diretório do piloto.", flush=True)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        print("Sem início no journal. Intervalo estimado pelo diretório do piloto.", flush=True)
+    return earliest, finished
+
+
+def review(rule_id):
+    if rule_id <= 0:
+        raise Stop("Identificador de regra inválido.")
+    start, stop = previous_run()
+    DOCTOR["report"]("Saúde", DOCTOR["health_alerts"])
+    DOCTOR["report"]("Filtros", DOCTOR["filters"])
+    DOCTOR["report"]("Histórico", DOCTOR["filter_history"])
+    # Sem preflight de escrita, recarga, trava em arquivo ou execução da unidade instalada.
+    try:
+        cycle(("--review-rule", str(rule_id), str(start), str(stop)))
+    except subprocess.CalledProcessError:
+        raise Stop("Revisão não concluída. Não execute --first-cycle novamente.") from None
+    if int(RUNTIME.stat().st_mtime) != stop:
+        raise Stop("O diretório mudou durante a conferência. Resultado inconclusivo.")
+
+
+def cycle(review_args=()):
     # O usuário orbymon não precisa de acesso à cópia privada em /root.
-    with tempfile.NamedTemporaryFile(dir=RUNTIME, suffix=".zip") as bundle:
+    # A revisão não pode atualizar o mtime usado como referência da rodada anterior.
+    with tempfile.NamedTemporaryFile(dir="/run" if review_args else RUNTIME, suffix=".zip") as bundle:
         with zipfile.ZipFile(bundle, "w") as archive:
             for file in SOURCE.rglob("*.py"):
                 if file.is_symlink():
@@ -189,7 +238,7 @@ def cycle():
             "-p", "Nice=10", "-p", "IOSchedulingClass=idle", "-p", "NoNewPrivileges=yes",
             "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes", "-p", "PrivateTmp=yes",
             "-p", "IPAddressDeny=any", "-p", "IPAddressAllow=localhost",
-            "/opt/orbymon/.venv/bin/python", "-IBu", "-", bundle.name,
+            "/opt/orbymon/.venv/bin/python", "-IBu", "-", bundle.name, *(review_args or ("--first-cycle",)),
         ], input=program, check=True, timeout=140)
 
 
@@ -210,9 +259,13 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     for name in ("check", "prepare", "first-cycle", "rollback"):
         mode.add_argument("--" + name, dest="action", action="store_const", const=name)
+    mode.add_argument("--review-rule", metavar="ID", type=int, help="reconstruir a rodada anterior sem gravar")
     args = parser.parse_args()
     if os.geteuid():
         parser.error("Execute como root.")
+    if args.review_rule is not None:
+        review(args.review_rule)
+        return
     if args.action == "check":
         preflight()
         print("Saúde temporária ativa." if prepared() else "Saúde original.")

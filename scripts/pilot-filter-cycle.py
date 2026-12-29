@@ -9,6 +9,7 @@ from fmn_filters import bidir_config, filter_rules as filters, nfdump_compat as 
 MINUTES = 5
 RULE_COUNT = 18
 READER = "/usr/local/bin/nfdump"
+COMPARISON = "/opt/nfdump-1.8.1/bin/nfdump"
 
 
 class Stop(Exception):
@@ -59,6 +60,7 @@ def evaluate(cfg, profile, folder, rules, end):
             raise Stop(f"Regra {rid} incompleta.")
         # Nenhuma transição parcial ou incidente omitido ao entregar a próxima janela ao serviço.
         if any(p["matched"] for p in points):
+            print_points(rule, points, {})
             raise Stop(f"Regra {rid} atingiu condição. Revisar no fluxo normal, sem gravar o lote.")
         batch[rid] = points
     if capture(folder, end) != before or not any(p["flows"] for rows in batch.values() for p in rows):
@@ -93,6 +95,109 @@ def record(db, rules, batch):
         raise
 
 
+def candidates(start, finish):
+    if not 0 <= finish - start <= 140:
+        raise Stop("Intervalo de execução inválido.")
+    # O banco escolheu o minuto entre o início e a saída do processo, com recuo de dois minutos.
+    # A verificação do relógio admite até dois segundos de diferença.
+    return [datetime.fromtimestamp(t * 60, timezone.utc).replace(tzinfo=None) - timedelta(minutes=2)
+            for t in range((start - 2) // 60, (finish + 2) // 60 + 1)]
+
+
+def print_points(rule, points, aliases):
+    definition = rule["definition"]
+    metric = definition["conditions"][0]["metric"]
+    streak = longest = 0
+    for point in points:
+        key = point["key"]
+        label = aliases.setdefault(key, len(aliases) + 1) if key else "-"
+        streak = streak + 1 if point["matched"] else 0
+        longest = max(longest, streak)
+        value = filters.metric_value(point, metric)
+        print(f"  {point['t']:%H:%M} {metric}={value:.3f} fluxos={point['flows']:.0f} "
+              f"grupo={label} casou={int(point['matched'])}")
+    print(f"  Maior sequência={longest}/{definition['consecutive']}, "
+          f"atingiria a sequência de abertura={'sim' if any(p['opens'] for p in points) else 'não'}.")
+
+
+def review(db, cfg, profile, folder, rid, start, finish):
+    with db.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM orby_filter_rule_samples WHERE rule_id=%s", (rid,))
+        samples = cur.fetchone()[0]
+        cur.execute("SELECT COUNT(*) FROM orby_filter_rule_state WHERE rule_id=%s", (rid,))
+        states = cur.fetchone()[0]
+        cur.execute("SELECT COUNT(*) FROM orby_filter_incidents WHERE rule_id=%s", (rid,))
+        incidents = cur.fetchone()[0]
+        print(f"Regra {rid}: amostras={samples}, estados={states}, incidentes={incidents}.")
+        rule = next((r for r in filters.load_rules(cur) if r["id"] == rid), None)
+        if not rule:
+            raise Stop("Regra ausente ou desligada. Não é possível reproduzir o perfil inicial.")
+        cur.execute("SELECT UNIX_TIMESTAMP(updated_at) FROM orby_filter_rules WHERE id=%s", (rid,))
+        changed = cur.fetchone()[0]
+    db.rollback()
+    if changed is None or changed >= start - 2:
+        raise Stop("A regra pode ter mudado desde a rodada. Comparação inconclusiva.")
+    table = filters.fq.macros(cfg, profile)
+    d = rule["definition"]
+    filters.validate(rule["name"], rule["expr"], d, rule["severity"], rule["direction"], table)
+    if d.get("per", "total") not in filters.PER:
+        raise Stop("Agregação desconhecida.")
+    telnet = (rule["expr"].strip().lower() ==
+              "@src_rede and proto tcp and dst port in [23 2323] and flags s and not flags a")
+    print(f"Expressão padrão Telnet/IoT={'sim' if telnet else 'não'}, sentido={rule['direction']}, "
+          f"agregação={d.get('per', 'total')}, consecutivos={int(d['consecutive'])}.")
+    for c in d["conditions"]:
+        print(f"  {c['metric']} {c['op']} {float(c['value']):g}")
+    print("Simulação inicial sem histórico. Grupos numéricos temporários, sem endereços.")
+    alt = COMPARISON
+    if nf.version(alt) != (1, 8, 1):
+        raise Stop("Leitor de comparação diferente de 1.8.1.")
+    other_id = nf.reader_identity(alt)
+    aliases = {}
+    hits = 0
+    differences = 0
+    incomplete = 0
+    ends = candidates(start, finish)
+    print(f"Reconstrução estimada em UTC, {len(ends)} janela(s) possível(is). Fim exclusivo.")
+    for end in ends:
+        print(f"Janela {end - timedelta(minutes=MINUTES)} até {end}")
+        try:
+            before = capture(folder, end)
+        except Stop:
+            print("  Cobertura incompleta ou sequência de arquivos inesperada.")
+            incomplete += 1
+            continue
+        if any(identity[-1] >= (finish + 1) * 10**9 for identity in before[1]):
+            print("  Metadados dos arquivos alterados após a rodada.")
+            incomplete += 1
+            continue
+        results = []
+        try:
+            for binary in (READER, alt):
+                filters.fq.NFDUMP = binary
+                points = filters.simulate(folder, rule["expr"], d, table, end, MINUTES,
+                                          direction=rule["direction"], cfg=cfg, available_minutes=before[0])
+                if [p["t"] for p in points] != list(before[0]):
+                    raise Stop("Medição parcial. Comparação inconclusiva.")
+                results.append(points)
+        finally:
+            filters.fq.NFDUMP = READER
+        if capture(folder, end) != before or nf.reader_identity(alt) != other_id:
+            raise Stop("Arquivos ou leitores mudaram durante a comparação.")
+        old, new = results
+        hits += int(any(p["matched"] for p in old))
+        print("  1.7.11 e 1.8.1 equivalentes." if old == new else "  DIVERGÊNCIA. Valores de 1.7.11:")
+        print_points(rule, old, aliases)
+        if old != new:
+            differences += 1
+            print("  Valores de 1.8.1:")
+            print_points(rule, new, aliases)
+    print(f"Janelas com condição no leitor de produção={hits}, incompletas={incomplete}, divergentes={differences}.")
+    if differences or incomplete or not hits:
+        raise Stop("Revisão inconclusiva. Preservar a instalação e o histórico.")
+    print("Revisão sem escrita. A sequência é por regra e pode incluir grupos diferentes.")
+
+
 def main():
     os.environ.pop("ORBYMON_QUERY_CACHE_DIR", None)
     os.environ.pop("ORBYMON_QUERY_SLOTS_DIR", None)
@@ -114,9 +219,21 @@ def main():
             user, now = cur.fetchone()
             if user != "orbymon_writer@127.0.0.1":
                 raise Stop("Identidade SQL inesperada.")
+            if len(sys.argv) == 6 and sys.argv[2] == "--review-rule":
+                if abs((datetime.now(timezone.utc).replace(tzinfo=None) - now).total_seconds()) > 2:
+                    raise Stop("Relógio do banco divergente.")
+                rid, start, finish = map(int, sys.argv[3:])
+                for path in (Path("/etc/orbymon/bidir.json"), Path(cfg["cgnat_profile_path"])):
+                    if path.stat().st_ctime >= start - 2:
+                        raise Stop("Configuração local possivelmente alterada desde a rodada.")
+                return review(db, cfg, bidir_config.load_profile(cfg), Path("/var/lib/orbymon/flows/huawei"),
+                              rid, start, finish)
+            if sys.argv[2:] != ["--first-cycle"]:
+                raise Stop("Modo de execução inválido.")
             rules = fresh_rules(cur)
         db.rollback()
         end = now.replace(second=0, microsecond=0) - timedelta(minutes=2)
+        print(f"Janela inicial UTC {end - timedelta(minutes=MINUTES)} até {end} (exclusivo).", flush=True)
         batch = evaluate(cfg, bidir_config.load_profile(cfg), Path("/var/lib/orbymon/flows/huawei"), rules, end)
         if abs((datetime.now(timezone.utc).replace(tzinfo=None) - now).total_seconds()) > 90:
             raise Stop("Relógios divergentes ou medição lenta.")

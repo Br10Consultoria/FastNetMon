@@ -54,6 +54,18 @@ python3 -IB scripts/pilot-soc-passive.py --first-cycle
 
 Para remover o complemento temporário, execute `python3 -IB scripts/pilot-soc-passive.py --rollback` na mesma cópia conferida. As amostras e os estados já confirmados são históricos e ficam preservados. O complemento também desaparece após uma reinicialização. A versão anterior da saúde pode voltar a avisar quando a janela estiver recente ou atrasada. Não habilite o timer antigo.
 
+### Revisão de uma condição durante a primeira rodada
+
+Se a carga inicial parar com “Regra 39 atingiu condição”, mantenha os arquivos, o complemento de saúde, os limites e os timers como estão. Não repita a carga. Na nova cópia conferida, como root, execute apenas a revisão, substituindo 39 pelo ID indicado na interrupção.
+
+```bash
+python3 -IB scripts/pilot-soc-passive.py --review-rule 39
+```
+
+A revisão consulta o MariaDB em modo de leitura e roda os leitores 1.7.11 e 1.8.1 numa tarefa temporária como `orbymon`. Não aciona a unidade de filtros, não grava amostras nem envia alertas. Para a versão `d3d8097`, que omitia a janela ao interromper, usa o horário de remoção do ZIP em `/run/orbyflow-pilot-soc` e procura o início no journal. Sem início único, considera até 140 segundos antes da remoção, limitados pelo horário do módulo de saúde. O cálculo admite dois segundos de diferença de relógio. O diretório precisa estar preservado desde a tentativa. O resultado é uma reconstrução estimada. Não escolha uma janela posterior se o material original estiver indisponível.
+
+Cada janela tem cinco minutos UTC e fim exclusivo. `casou=1` indica que a condição foi atingida naquele minuto. Compare a maior sequência com os minutos consecutivos exigidos pela regra. A contagem é por regra. O grupo numérico identifica a chave de maior volume na métrica analisada dentro desta execução, sem imprimir o endereço. Se o grupo mudar, não atribua toda a sequência à mesma origem. Mesmo um alarme sustentado exige investigação separada antes de concluir que houve infecção ou identificar um assinante. Divergências entre leitores, cobertura parcial ou ausência da condição deixam a revisão inconclusiva.
+
 ## Comportamento e alarmes
 
 - O produtor certificado fecha a hora às HH:14 UTC. A correlação de 6h e 24h roda às HH:18 UTC e espera até 30 segundos adicionais pelo registro horário. A saúde verifica a hora às HH:17 e a correlação às HH:21. Lacunas continuam visíveis. O primeiro ciclo completo de 24h exige 24 amostras horárias consecutivas.

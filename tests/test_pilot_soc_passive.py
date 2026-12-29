@@ -89,9 +89,9 @@ class FirstCycleTest(unittest.TestCase):
     def setUp(self):
         self.end = datetime(2026, 12, 29, 14, 30)
         self.times = [self.end - timedelta(minutes=i) for i in range(5, 0, -1)]
-        self.points = [dict(t=t, matched=False, flows=8, bps=2000, pps=1, bpp=250, limit=10000, key="")
+        self.points = [dict(t=t, matched=False, opens=False, flows=8, bps=2000, pps=1, bpp=250, limit=10000, key="")
                        for t in self.times]
-        self.rules = [dict(id=i, expr="any", direction="in", definition={}) for i in range(1, 19)]
+        self.rules = [dict(id=i, expr="any", direction="in", definition={"conditions": [{"metric": "pps"}], "consecutive": 3}) for i in range(1, 19)]
         self.batch = {rule["id"]: self.points for rule in self.rules}
 
     def test_single_transaction_insert_only(self):
@@ -134,5 +134,99 @@ class FirstCycleTest(unittest.TestCase):
                 worker.evaluate({}, {}, None, self.rules, self.end)
             capture.side_effect = [(files, 1)]
             self.points[2]["matched"] = True
-            with self.assertRaisesRegex(worker.Stop, "condição"):
+            with redirect_stdout(io.StringIO()), self.assertRaisesRegex(worker.Stop, "condição"):
                 worker.evaluate({}, {}, None, self.rules, self.end)
+
+
+class ReviewTest(unittest.TestCase):
+    def setUp(self):
+        self.base = 1798545600
+        self.rule = dict(id=39, name="Regra piloto", expr="any", severity="high", direction="out",
+                         definition={"conditions": [{"metric": "pps", "op": "gt", "value": 200}],
+                                     "consecutive": 3, "per": "srcip", "logic": "and"})
+
+    def test_time_ambiguity(self):
+        start = self.base
+        self.assertEqual(len(worker.candidates(start + 5, start + 12)), 1)
+        self.assertEqual(len(worker.candidates(start + 57, start + 64)), 2)
+        self.assertEqual(len(worker.candidates(start + 58, start + 59)), 2)
+        with self.assertRaises(worker.Stop):
+            worker.candidates(start, start + 300)
+
+    def test_root_review_never_enters_prepare_or_first_cycle(self):
+        with patch.object(pilot.os, "geteuid", return_value=0), \
+             patch.object(pilot, "previous_run", return_value=(123, 125)), \
+             patch.dict(pilot.DOCTOR, report=MagicMock()), patch.object(pilot, "RUNTIME") as runtime, \
+             patch.object(pilot, "cycle") as cycle, patch.object(pilot, "ctl") as ctl, \
+             patch("sys.argv", ["pilot", "--review-rule", "39"]):
+            runtime.stat.return_value.st_mtime = 125
+            pilot.main()
+            cycle.assert_called_once_with(("--review-rule", "39", "123", "125"))
+            ctl.assert_not_called()
+
+    def test_previous_run_bounded_when_journal_missing(self):
+        with patch.object(pilot, "RUNTIME") as folder, patch.object(pilot, "MODULE") as module, \
+             patch.object(pilot, "same"), patch.dict(pilot.DOCTOR, command=MagicMock(side_effect=OSError)), \
+             patch.object(pilot.time, "time", return_value=1500), redirect_stdout(io.StringIO()):
+            folder.is_symlink.return_value = False
+            folder.iterdir.return_value = [module]
+            folder.stat.return_value = MagicMock(st_mtime=1400, st_mtime_ns=1400000000000, st_uid=0, st_mode=0o755)
+            module.stat.return_value = MagicMock(st_mtime=1000, st_mtime_ns=1000000000000)
+            self.assertEqual(pilot.previous_run(), (1260, 1400))
+            folder.iterdir.return_value = [module, "unknown"]
+            with self.assertRaises(pilot.Stop):
+                pilot.previous_run()
+
+    def test_matches_are_distinct_from_opening_and_groups_are_private(self):
+        points = [dict(pps=p, flows=22, key="192.0.2.5", t=datetime(2026, 12, 29, 14, i),
+                       matched=p > 200, opens=False) for i, p in enumerate((240, 1, 100, 12, 2))]
+        out = io.StringIO()
+        with redirect_stdout(out):
+            worker.print_points(self.rule, points, {})
+        self.assertIn("sequência=1/3", out.getvalue())
+        self.assertIn("abertura=não", out.getvalue())
+        self.assertNotIn("192.0.2.5", out.getvalue())
+
+    def test_review_reads_only_and_checks_both_readers(self):
+        db = MagicMock()
+        cur = db.cursor.return_value.__enter__.return_value
+        end = worker.candidates(self.base + 5, self.base + 15)[0]
+        files = {end - timedelta(minutes=5-i): ["file"] for i in range(5)}
+        output = io.StringIO()
+        with patch.object(worker.filters, "load_rules", return_value=[self.rule]), \
+             patch.object(worker.filters.fq, "macros", return_value={}), \
+             patch.object(worker, "capture", return_value=(files, [], "production")), \
+             patch.object(worker.nf, "reader_identity", return_value="comparison"), \
+             patch.object(worker.nf, "version", return_value=(1, 8, 1)), \
+             patch.object(worker.filters, "measure") as measure, redirect_stdout(output):
+            cur.fetchone.side_effect = [(0,), (0,), (0,), (self.base - 100,)]
+            measure.return_value = dict(pps=201, flows=12, key="2001:db8::1")
+            worker.review(db, {}, {}, None, 39, self.base + 5, self.base + 15)
+            self.assertEqual(measure.call_count, 10)
+            self.assertIn("abertura=sim", output.getvalue())
+            self.assertNotIn("2001:db8", output.getvalue())
+            db.commit.assert_not_called()
+            self.assertTrue(all(c.args[0].startswith("SELECT ") for c in cur.execute.call_args_list))
+            cur.fetchone.side_effect = [(0,), (0,), (0,), (self.base - 100,)]
+            measure.side_effect = [dict(pps=p, flows=12, key="one") for p in [201]*5 + [199]*5]
+            with self.assertRaisesRegex(worker.Stop, "inconclusiva"):
+                worker.review(db, {}, {}, None, 39, self.base + 5, self.base + 15)
+            self.assertIn("DIVERGÊNCIA", output.getvalue())
+
+    def test_read_only_dispatch(self):
+        db = MagicMock()
+        cur = db.__enter__.return_value.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value = ("orbymon_writer@127.0.0.1", worker.datetime.now(worker.timezone.utc).replace(tzinfo=None))
+        env = dict(ORBYMON_DB_HOST="127.0.0.1", ORBYMON_DB_NAME="orbymon", ORBYMON_DB_USER="orbymon_writer",
+                   ORBYMON_DB_PORT="3306")
+        with patch.dict(worker.os.environ, env), patch.object(worker.os, "geteuid", return_value=123), \
+             patch.object(worker.mysql_sink, "connection_from_env", return_value=db), \
+             patch.object(worker.nf, "version", return_value=(1, 7, 11)), \
+             patch.object(worker.bidir_config, "read_config", return_value={"source": "huawei", "cgnat_profile_path": "test"}), \
+             patch.object(worker.bidir_config, "load_profile"), patch.object(worker, "record") as record, \
+             patch.object(worker, "review") as review, patch("sys.argv", ["-", "archive", "--review-rule", "39", "1", "2"]):
+            with patch.object(Path, "stat", return_value=MagicMock(st_ctime=-10)):
+                worker.main()
+            self.assertEqual(cur.execute.call_args_list[0].args, ("START TRANSACTION READ ONLY",))
+            review.assert_called_once()
+            record.assert_not_called()
