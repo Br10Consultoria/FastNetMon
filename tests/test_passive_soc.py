@@ -182,3 +182,59 @@ class DoctorTests(unittest.TestCase):
             for calendar, level in (("*:13:40 UTC", 1), ("*:18:00 UTC", 0)):
                 cmd.return_value = "LoadState=loaded\nActiveState=active\nTimersCalendar={ OnCalendar=*-*-* " + calendar + " }"
                 self.assertEqual(doctor.unit("orbymon-behavior-long.timer")[0], level)
+
+    def test_filter_categories_and_privacy(self):
+        data = "1\trecentes\n2\tsem janela\n3\tatrasadas\n4\tno futuro\n5\terro"
+        with patch.object(doctor, "sql", return_value=data) as sql:
+            level, message = doctor.filters()
+            self.assertEqual(level, doctor.REVIEW)
+            self.assertIn("ligadas=5", message)
+            self.assertIn("IDs com erro=5", message)
+            for group in ("recentes", "sem janela", "atrasadas", "no futuro", "erro"):
+                self.assertIn(group + "=1", message)
+            statement = sql.call_args.args[0]
+            self.assertLess(statement.index("last_error"), statement.index("last_bucket IS NULL"))
+            self.assertNotIn("r.expr", statement)
+            sql.return_value = "36\trecentes"
+            self.assertEqual(doctor.filters()[0], doctor.OK)
+
+    def test_ingestion_age(self):
+        for response, level in (("32 57", 0), ("0 600", 0), ("-1 1", 1), ("601 1", 1), ("NULL 1", 1)):
+            with patch.object(doctor, "sql", return_value=response) as sql:
+                self.assertEqual(doctor.ingestion()[0], level)
+                self.assertEqual(sql.call_args.args[0].count("UNIX_TIMESTAMP(MAX(ingested_at))"), 2)
+
+    def test_soc_health_keys_without_details(self):
+        with patch.object(doctor, "sql", return_value="filter_rules\twarn\t719\t36\nbehavior:long\tcrit\t1\t37") as sql:
+            level, message = doctor.health_alerts()
+            self.assertEqual(level, doctor.CRITICAL)
+            self.assertIn("filter_rules=warn", message)
+            self.assertIn("behavior:long=crit", message)
+            self.assertNotIn("detail", sql.call_args.args[0])
+            self.assertNotIn("value", sql.call_args.args[0])
+
+    def test_service_flags_no_execstart_disclosure(self):
+        base = "LoadState=loaded\nNeedDaemonReload=no\nExecStart=python -m fmn_filters.filter_rules"
+        for flags, expected in (("", 0), (" --telegram-env /secret", 1), (" --notify-only", 1),
+                                ("\nDropInPaths=/secret", 1)):
+            with patch.object(doctor, "command", return_value=base + flags):
+                level, message = doctor.filter_service()
+                self.assertEqual(level, expected)
+                self.assertNotIn("secret", message)
+
+    def test_soc_does_not_start_services_or_notify(self):
+        def command(*args):
+            if args[0] == "mariadb":
+                return ""
+            return "LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled"
+
+        with patch.object(doctor, "command", side_effect=command) as cmd, \
+             patch.object(doctor, "HTTPConnection") as network, patch("sys.argv", ["doctor", "--soc"]), \
+             patch.object(doctor, "ETC", Path("/nonexistent")), redirect_stdout(io.StringIO()):
+            self.assertEqual(doctor.main(), doctor.CRITICAL)
+            network.assert_not_called()
+            for call in cmd.call_args_list:
+                if call.args[0] == "mariadb":
+                    self.assertRegex(call.args[-2], r"^SET STATEMENT max_statement_time=5 FOR SELECT\s")
+                else:
+                    self.assertEqual(call.args[:2], ("systemctl", "show"))

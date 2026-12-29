@@ -27,6 +27,15 @@ Ordem pensada para deixar **detecção e alarmes certeiros antes da mitigação*
 
 
 
+## Pendente para a revisão do Grafana e do painel administrativo
+
+**Relatório e exportação de IPs por tipo de endereço.** Permitir gerar listas separadas de IPs privados e públicos, com a mesma seleção na tela e no CSV. Começar pelos painéis do Grafana e depois aplicar a mesma classificação na interface administrativa.
+
+- Permitir escolher o endereço de origem ou de destino, a família IPv4 ou IPv6 e o período. Preservar os demais filtros ao exportar. Em consultas NAT, identificar explicitamente o endereço observado antes ou depois da tradução quando disponível.
+- Proposta de categorias para validação com a operação: públicos unicast globais, privados (IPv4 RFC 1918 e IPv6 ULA), compartilhados CGNAT (`100.64.0.0/10`) e outros especiais. Separar valores ausentes ou inválidos. Não classificar automaticamente todo endereço fora das redes privadas como público.
+- Respeitar as permissões de CGNAT e a origem dos dados de cada painel. O filtro não deve conceder ao Grafana acesso a dados privados de assinantes. Não inferir titularidade pelo endereço.
+- Validar os limites de cada faixa, fluxos mistos com uma ponta pública e outra privada e a mesma seleção no Grafana, no painel e na exportação. Conferir um único cabeçalho no CSV, o conjunto de endereços e os totais, inclusive com paginação. Sinalizar qualquer limite de exportação.
+
 ## 5. Operação
 - Várias fontes (outros roteadores).
 

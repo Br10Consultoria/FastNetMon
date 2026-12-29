@@ -69,10 +69,81 @@ def queue(name):
 
 
 def filters():
-    enabled, stale = map(int, sql("""SELECT COUNT(*), COALESCE(SUM(s.last_bucket IS NULL OR
-        s.last_bucket < UTC_TIMESTAMP() - INTERVAL 10 MINUTE OR COALESCE(s.last_error,'')<>''),0)
-        FROM orby_filter_rules r LEFT JOIN orby_filter_rule_state s ON s.rule_id=r.id WHERE r.enabled=1""").split())
-    return REVIEW if stale else OK, f"{enabled} regras ligadas, {stale} sem avaliação recente ou com erro"
+    # Uma categoria por regra. Erro tem prioridade mesmo sem última janela.
+    data = sql("""SELECT r.id, CASE
+        WHEN COALESCE(s.last_error,'')<>'' THEN 'erro'
+        WHEN s.last_bucket IS NULL THEN 'sem janela'
+        WHEN s.last_bucket > UTC_TIMESTAMP() THEN 'no futuro'
+        WHEN s.last_bucket < UTC_TIMESTAMP() - INTERVAL 10 MINUTE THEN 'atrasadas'
+        ELSE 'recentes' END
+        FROM orby_filter_rules r LEFT JOIN orby_filter_rule_state s ON s.rule_id=r.id
+        WHERE r.enabled=1 ORDER BY r.id""")
+    groups = {name: [] for name in ("recentes", "sem janela", "atrasadas", "no futuro", "erro")}
+    for row in data.splitlines():
+        rule_id, category = row.split("\t")
+        groups[category].append(int(rule_id))
+    enabled = sum(map(len, groups.values()))
+    summary = ", ".join(f"{name}={len(ids)}" for name, ids in groups.items())
+    if groups["erro"]:
+        summary += ", IDs com erro=" + ",".join(map(str, groups["erro"][:20]))
+    return REVIEW if enabled != len(groups["recentes"]) else OK, f"ligadas={enabled}, {summary}"
+
+
+def ingestion():
+    # ingested_at é TIMESTAMP na sessão local. O cálculo em segundos não mistura UTC e hora local.
+    values = sql("""SELECT
+        (SELECT UNIX_TIMESTAMP() - UNIX_TIMESTAMP(MAX(ingested_at)) FROM orby_flow_ingested_files),
+        (SELECT UNIX_TIMESTAMP() - UNIX_TIMESTAMP(MAX(ingested_at)) FROM orby_ip_ingested_files)""")
+    ages = [int(v) if v != "NULL" else None for v in values.split()]
+    summary = ", ".join(f"{name} há {age}s" if age is not None else f"{name} sem registros"
+                        for name, age in zip(("fluxos", "IPs"), ages, strict=True))
+    return OK if all(age is not None and 0 <= age <= 600 for age in ages) else REVIEW, summary
+
+
+def health_alerts():
+    # O detalhe livre pode conter dados do assinante ou erros de serviços.
+    data = sql("""SELECT check_key,status,bad_runs,TIMESTAMPDIFF(SECOND,updated_at,UTC_TIMESTAMP())
+                  FROM orby_health WHERE status <> 'ok' ORDER BY check_key""")
+    alerts = []
+    level = OK
+    for row in data.splitlines():
+        key, status, runs, age = row.split("\t")
+        if not re.fullmatch(r"[A-Za-z0-9_:/.-]{1,64}", key):
+            key = "item"
+        if status not in ("warn", "unknown", "crit"):
+            status = "unknown"
+        alerts.append(f"{key}={status} ({int(runs)} ciclos, atualizado há {int(age)}s)")
+        level = max(level, CRITICAL if status == "crit" else REVIEW)
+    return level, ", ".join(alerts) or "nenhum aviso registrado"
+
+
+def filter_service():
+    props = command("systemctl", "show", "orbymon-filter-rules.service",
+                    "--property=LoadState,ExecStart,DropInPaths,NeedDaemonReload")
+    fields = dict(line.split("=", 1) for line in props.splitlines() if "=" in line)
+    start = fields.get("ExecStart", "")
+    if fields.get("LoadState") != "loaded" or "fmn_filters.filter_rules" not in start:
+        return REVIEW, "unidade ausente ou comando diferente do esperado"
+    flags = [flag for flag in ("--telegram-env", "--notify-only") if flag in start]
+    if fields.get("DropInPaths"):
+        flags.append("complementos locais")
+    if fields.get("NeedDaemonReload") != "no":
+        flags.append("revisar unidade carregada")
+    return (REVIEW, ", ".join(flags)) if flags else (OK, "sem opções explícitas de envio no ExecStart")
+
+
+def installed_modules():
+    reference = Path(__file__).resolve().parents[1] / "src/fmn_filters"
+    installed = Path("/opt/orbymon/src/fmn_filters")
+    differences = []
+    for name in ("filter_rules.py", "attack_analysis.py", "mitigation.py"):
+        path = installed / name
+        if (path.is_symlink() or not path.is_file() or path.stat().st_size != (reference / name).stat().st_size
+                or path.read_bytes() != (reference / name).read_bytes()):
+            differences.append(name)
+    if differences:
+        return REVIEW, "ausentes ou diferentes da cópia consultada em disco: " + ", ".join(differences)
+    return OK, "três arquivos iguais à cópia consultada em disco"
 
 
 def clickhouse():
@@ -123,10 +194,15 @@ def mitigation():
         return CRITICAL, "revisar modo e BGP"
     pending = int(sql("SELECT COUNT(*) FROM orby_mitigations WHERE status IN ('active','approved','withdrawing')"))
     timer = command("systemctl", "show", "orbymon-mitigation.timer", "--property=ActiveState,UnitFileState")
-    idle = "ActiveState=inactive" in timer.splitlines() and "UnitFileState=disabled" in timer.splitlines()
+    states = dict(line.split("=", 1) for line in timer.splitlines() if "=" in line)
+    active = states.get("ActiveState", "")
+    enabled = states.get("UnitFileState", "")
+    if not re.fullmatch("[a-z-]+", active) or not re.fullmatch("[a-z-]+", enabled):
+        active = enabled = "indisponível"
+    idle = active == "inactive" and enabled == "disabled"
     level = CRITICAL if pending else OK if idle else REVIEW
     return level, (f"modo {cfg['mode']}, BGP desligado, {pending} ações pendentes, "
-                   + ("timer desabilitado" if idle else "revisar timer"))
+                   f"timer {active}/{enabled}")
 
 
 def backups():
@@ -168,7 +244,14 @@ def report(label, check, *args, failure=REVIEW):
 
 
 def main():
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--soc", action="store_true", help="detalhar saúde, ingestão e avaliação passiva dos filtros")
+    if parser.parse_args().soc:
+        return max(report("Saúde", health, failure=CRITICAL), report("Avisos", health_alerts),
+                   report("Ingestão", ingestion), report("F2", queue, "f2"), report("F4", queue, "f4"),
+                   report("Filtros", filters), report("orbymon-filter-rules.timer", unit, "orbymon-filter-rules.timer"),
+                   report("Serviço de filtros", filter_service), report("Módulos SOC", installed_modules),
+                   report("Mitigação", mitigation, failure=CRITICAL))
     results = [report("MariaDB", database, failure=CRITICAL), report("Privilégios SQL", privileges),
                report("Saúde", health, failure=CRITICAL), report("Filtros", filters),
                report("Mitigação", mitigation, failure=CRITICAL), report("ClickHouse", clickhouse),

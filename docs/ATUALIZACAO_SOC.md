@@ -20,6 +20,14 @@ O comando lê o MariaDB pelo socket padrão e o ClickHouse local com a conta de 
 
 Confira quais módulos são usados pela instalação. O perfil pode dispensar ClickHouse ou determinados binários. A versão instalada em cada caminho não identifica o processo em execução. Contagens no ClickHouse indicam disponibilidade, sem provar continuidade de ingestão. A presença da chave, de um arquivo com extensão `.enc` e da configuração de arquivamento não comprova cópia externa nem restauração. Teste a recuperação em ambiente isolado.
 
+### Conferência do piloto depois da restrição SQL
+
+Numa cópia separada do commit conferido, execute como root `bash scripts/orbyflow-doctor.sh --soc`. O comando lê o estado atual sem iniciar o avaliador, habilitar timers ou enviar mensagens. Mostra as chaves dos avisos de saúde sem os detalhes livres. A idade da ingestão usa segundos desde a época Unix para os campos TIMESTAMP, evitando diferenças de fuso da sessão. A idade geral dos arquivos não garante a cobertura de cada exportador.
+
+Cada regra habilitada aparece em uma categoria. Um erro registrado tem prioridade sobre a idade. Sem erro, a janela pode estar ausente, no futuro, atrasada em mais de dez minutos ou recente. Uma janela ausente indica falta de registro atual no banco. Consulte o estado do timer antes de atribuir a causa. Um timer desabilitado mantém o diagnóstico em revisão.
+
+Confira as opções de envio em `ExecStart`, os complementos locais, a situação do timer de mitigação e as diferenças entre os arquivos instalados e a cópia consultada. A comparação de arquivos em disco não certifica o código em memória. Mantenha o timer de filtros desabilitado durante essa verificação. Uma instalação antiga pode enviar alertas pelo avaliador ou pela análise de ataques e incluir eventos de filtro na mitigação.
+
 ## Comportamento e alarmes
 
 - O produtor certificado fecha a hora às HH:14 UTC. A correlação de 6h e 24h roda às HH:18 UTC e espera até 30 segundos adicionais pelo registro horário. A saúde verifica a hora às HH:17 e a correlação às HH:21. Lacunas continuam visíveis. O primeiro ciclo completo de 24h exige 24 amostras horárias consecutivas.
