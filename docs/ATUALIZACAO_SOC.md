@@ -36,6 +36,24 @@ Os arquivos identificados como `fb35af2` correspondem ao conteúdo da versão an
 
 No laboratório descartável, valide a primeira avaliação dos modelos, a repetição sem amostras duplicadas e o limite habitual com histórico sintético. Os testes de integração alteram o banco de testes e nunca devem usar o banco do piloto.
 
+### Primeira rodada no piloto fb35af2
+
+Use apenas no piloto com as 18 regras habilitadas, sem estado ou amostras anteriores nessas regras e sem incidentes abertos. Reserve uma janela sem edições de regras, atualizações de software ou alterações de timers. Confirme que existe backup recuperável. O timer de filtros deve continuar desabilitado, com o serviço parado. O leitor precisa continuar sendo o 1.7.11 em `/usr/local/bin/nfdump`. Execute como root na cópia separada do commit conferido.
+
+```bash
+python3 -IB scripts/pilot-soc-passive.py --check &&
+python3 -IB scripts/pilot-soc-passive.py --prepare &&
+python3 -IB scripts/pilot-soc-passive.py --first-cycle
+```
+
+- `--check` verifica a versão instalada, as agendas, a saúde, a ingestão, o modo de mitigação e as tabelas. Não faz alterações.
+- `--prepare` grava a cópia de `health.py` em `/run/orbyflow-pilot-soc` e um complemento temporário em `/run/systemd/system/orbymon-health.service.d/99-orbyflow-pilot.conf`. Apenas o serviço de saúde vê o arquivo substituído, por montagem de leitura. O script recarrega as definições do systemd, sem iniciar serviços ou mudar timers. Aguarda até 180 segundos pela execução normal da saúde. Se não confirmar o estado pendente após a instalação do complemento, tenta retirá-lo. A saúde continua avaliando os demais itens e pode emitir seus avisos operacionais normais.
+- `--first-cycle` roda uma única tarefa temporária como `orbymon` com o pacote da cópia conferida. Mede cinco minutos completos, com dois arquivos por minuto. Exige cobertura estável, pelo menos uma medição positiva e nenhuma condição atingida. Caso uma regra case, investigue o período antes de prosseguir. Não escolha repetidamente outros horários para obter aprovação. A linha de base habitual precisa de histórico próprio.
+- A gravação usa uma transação InnoDB com inserções em `orby_filter_rule_samples` e `orby_filter_rule_state`. Uma nova conexão confere 90 amostras e 18 estados com a mesma janela. Não há limpeza, criação de incidentes, publicação de eventos de ataque, notificação pelos filtros ou ação de mitigação. Em falha durante ou após o commit, confira o banco antes de qualquer nova tentativa.
+- Confira `bash scripts/orbyflow-doctor.sh --soc`. A saúde de filtros fica em `unknown` enquanto o timer estiver desligado. Após dez minutos, as janelas podem aparecer atrasadas. A identificação dos módulos em disco ainda mostra `fb35af2`. Esta etapa não instala a avaliação contínua. Ainda é necessário proteger a análise de ataques e a mitigação na instalação antes de autorizar a operação automática.
+
+Para remover o complemento temporário, execute `python3 -IB scripts/pilot-soc-passive.py --rollback` na mesma cópia conferida. As amostras e os estados já confirmados são históricos e ficam preservados. O complemento também desaparece após uma reinicialização. A versão anterior da saúde pode voltar a avisar quando a janela estiver recente ou atrasada. Não habilite o timer antigo.
+
 ## Comportamento e alarmes
 
 - O produtor certificado fecha a hora às HH:14 UTC. A correlação de 6h e 24h roda às HH:18 UTC e espera até 30 segundos adicionais pelo registro horário. A saúde verifica a hora às HH:17 e a correlação às HH:21. Lacunas continuam visíveis. O primeiro ciclo completo de 24h exige 24 amostras horárias consecutivas.
