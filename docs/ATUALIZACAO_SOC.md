@@ -37,6 +37,20 @@ Execute o script do commit verificado em uma cópia separada da instalação. O 
 - Confira novamente com `--check` depois da próxima execução das HH:18 UTC. Confirme uma linha **gravada** com 6/6 e horário de verificação posterior ao produtor. O resultado com `dry_run=True` por si só não confirma a execução automática. A janela de 24h precisa de 24 snapshots horários contínuos sob a mesma política. A troca não preenche lacunas antigas.
 - `sudo python3 -IB scripts/pilot-behavior-timer.py --rollback` restaura a agenda original a partir da cópia validada. Não exige banco disponível e preserva os dados. Em falha na aplicação, o script tenta restaurar a unidade anterior e informa se conseguiu confirmar a reversão.
 
+## Piloto de acesso do Grafana
+
+Use uma cópia separada do commit verificado. A verificação abaixo usa o Python da instalação, o socket local do MariaDB como root e a credencial de `/etc/orbymon/grafana.env` para testar uma conexão nova como `orbymon_grafana@127.0.0.1` na porta 3306.
+
+```bash
+sudo /opt/orbymon/.venv/bin/python -IB scripts/pilot-grafana-access.py --check
+```
+
+A simulação confere os privilégios, procura referências nos arquivos JSON de `/var/lib/grafana/dashboards/orbymon` e testa leitura com `LIMIT 0`. Não altera dados nem permissões. O acesso geral ainda permite consultar tabelas administrativas antes da restrição. Confira também consultas dinâmicas e painéis personalizados salvos na interface. A análise dos arquivos não cobre esses casos nem executa as consultas dos painéis.
+
+Após validar o plano, os painéis e o backup, em janela de manutenção, a opção `--apply` substitui apenas o SELECT geral do Grafana por acessos individuais. Preserva os acessos diretos anteriores. Não combine com o atualizador da frota ou outras alterações de privilégios. O script testa a leitura em uma nova conexão e exige a recusa de acesso a usuários, auditoria e falhas de login. Nenhum serviço é reiniciado. Renove as conexões antigas em janela de manutenção e valide os painéis com dados recentes.
+
+Antes da primeira alteração o script grava o SQL de reversão com modo 0600. Para desfazer uma migração concluída, confira o conteúdo e use como root `mariadb --protocol=socket orbymon < /root/orbyflow-grafana-EXEMPLO/restore.sql`, substituindo o caminho pelo exibido. Isso devolve o SELECT geral. Em falha parcial o script tenta restaurar e conferir os privilégios originais. Se a reversão não for confirmada, compare o estado atual com o arquivo antes de executar qualquer instrução, pois o MariaDB confirma cada alteração separadamente.
+
 ## MariaDB e reversão
 
 Novas instalações concedem privilégios por tabela. Para instalações existentes, revise primeiro o plano com o nome efetivo de `ORBYMON_DB_USER`. O padrão é `orbymon_writer`.
