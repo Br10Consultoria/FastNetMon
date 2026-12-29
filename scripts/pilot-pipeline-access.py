@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Confira o plano da conta do pipeline em transações somente leitura. Não aplica alterações."""
+"""Diagnóstico somente leitura ou migração explícita da conta do pipeline do piloto."""
 import argparse
 import os
 from pathlib import Path
@@ -7,6 +7,8 @@ import re
 import runpy
 import stat
 import sys
+import tempfile
+from typing import NamedTuple
 
 POLICY = runpy.run_path(str(Path(__file__).with_name("db-access.py")))
 tables = POLICY["tables"]
@@ -80,12 +82,46 @@ def rows(cur, sql, args=()):
     return cur.fetchall()
 
 
-def inspect(root, writer, user):
-    for cur in (root, writer):
-        cur.execute("START TRANSACTION READ ONLY")
-    identity = rows(root, IDENTITY)[0]
-    if rows(writer, IDENTITY)[0] != (*identity[:-1], user + "@" + HOST):
-        raise Stop("A conta TCP ou instância não corresponde ao pipeline local.")
+USER = "orbymon_writer"
+ACCOUNT = f"'{USER}'@'{HOST}'"
+# Perfil exclusivo do piloto. Não provisionar outros servidores a partir destes direitos.
+PILOT_TABLES = POLICY["PIPELINE_READ"] - tables("""
+bgp_watch bgp_watch_checks cgnat_signal_summary cgnat_outbound_windows cgnat_window_status
+cgnat_port_notify_state cgnat_port_activity_view
+""")
+# Direitos existentes dos módulos baseline, filter-rules, reputation e threat-intel.
+PILOT_EXTRA = {
+    "UPDATE": tables("exception_prefixes"),
+    "DELETE": tables("baseline filter_rule_state reputation_listings reputation_sources threat_sources"),
+}
+PILOT_RIGHTS = {
+    name: {r for r, group in EXPECTED.items() if name in group or name in PILOT_EXTRA.get(r, set())}
+    for name in PILOT_TABLES
+}
+# Conferir cada uma das 18 concessões da simulação anterior, além dos totais.
+PILOT_ADDITIONS = {
+    **{t: GENERAL for t in tables("""
+        alerts bidir_rule_state ddos_checks ddos_rule_state flow_minute ingested_files interface_names
+        ip_ingested_files ip_pairs_minute nat_user_minute notify_incidents traffic_minute
+    """)},
+    **{t: {"SELECT"} for t in tables("country_names investigation_notes udp_investigation_notes")},
+    **{t: {"INSERT", "UPDATE"} for t in tables("bidir_checks flow_ingested_files")},
+    "orby_attack_events": {"UPDATE"},
+}
+
+
+class State(NamedTuple):
+    present: set
+    other: set
+    general: set
+    direct: dict
+    private: dict
+
+    def additions(self):
+        return dict(POLICY["additions"]("writer", self.present, self.general, self.direct, False))
+
+
+def snapshot(root, user=USER):
     if rows(root, "SELECT 1 FROM mysql.roles_mapping WHERE User=%s AND Host=%s", (user, HOST)):
         raise Stop("Revisar papéis adicionais do pipeline.")
     grantee = (f"'{user}'@'{HOST}'",)
@@ -111,6 +147,17 @@ def inspect(root, writer, user):
                    "WHERE TABLE_SCHEMA IN ('orbymon','orbymon_private')")
     present = {t for s, t in objects if s == "orbymon"}
     other = {t for s, t in objects if s == "orbymon_private"}
+    return State(present, other, general, direct, private)
+
+
+def inspect(root, writer, user):
+    for cur in (root, writer):
+        cur.execute("START TRANSACTION READ ONLY")
+    identity = rows(root, IDENTITY)[0]
+    if rows(writer, IDENTITY)[0] != (*identity[:-1], user + "@" + HOST):
+        raise Stop("A conta TCP ou instância não corresponde ao pipeline local.")
+    state = snapshot(root, user)
+    present, other, general, direct, private = state
     if not REQUIRED <= present:
         raise Stop("Esquema incompleto para o piloto. Faltam: " + ", ".join(sorted(REQUIRED - present)))
     if PANEL & direct.keys():
@@ -121,7 +168,7 @@ def inspect(root, writer, user):
     excluded = present - catalog
     if excluded - PANEL or (set(private) | other) - PRIVATE.keys():
         raise Stop("Objetos locais fora do inventário. Revisar dependências antes de restringir.")
-    additions = dict(POLICY["additions"]("writer", present, general, direct, False))
+    additions = state.additions()
     print("Conta e instância locais conferidas. Direitos gerais:", ", ".join(sorted(general)) or "nenhum")
     print(f"Objetos em orbymon: {len(present)}. Com direitos diretos: {len(direct)}.")
     print(f"Simulação: {len(additions)} GRANT e {int(bool(general))} REVOKE geral.")
@@ -146,29 +193,154 @@ def inspect(root, writer, user):
         for name in sorted(group):
             writer.execute(f"SELECT * FROM {schema}.`{name}` LIMIT 0")
     print(f"Leituras atuais verificadas: orbymon={len(catalog)}, orbymon_private={len(other)}.")
-    print("Escrita conferida apenas nos metadados. Nenhum dado ou privilégio alterado.")
+    print("Escrita conferida apenas nos metadados.")
+    if not general:
+        for name in sorted(PANEL & present):
+            try:
+                writer.execute(f"SELECT * FROM orbymon.`{name}` LIMIT 0")
+            except Exception as exc:
+                if exc.args[:1] != (1142,):
+                    raise
+            else:
+                raise Stop(f"Leitura administrativa ainda disponível em {name}.")
+        print(f"Leituras administrativas recusadas: {len(PANEL & present)}.")
+    return state
+
+
+def reviewed_plan(state):
+    if (state.present != PILOT_TABLES | PANEL or state.other != {"orby_threat_netmap_evidence"}
+            or state.private != {t: PRIVATE[t] for t in state.other}):
+        raise Stop("Inventário diferente do piloto revisado.")
+    additions = state.additions()
+    projected = {t: state.direct.get(t, set()) | additions.get(t, set()) for t in PILOT_TABLES}
+    if projected != PILOT_RIGHTS or set(state.direct) - PILOT_TABLES:
+        changed = sorted(t for t in PILOT_TABLES if projected[t] != PILOT_RIGHTS[t])
+        raise Stop("Privilégios diferentes do perfil revisado. Conferir tabelas: " + ", ".join(changed))
+    if not state.general:
+        return []
+    if state.general != GENERAL or additions != PILOT_ADDITIONS or len(state.direct) != 52:
+        raise Stop("O plano mudou desde a simulação do piloto.")
+    changes = list(POLICY["plan"]("writer", USER, state.present, state.general, state.direct, False))
+    expected = []
+    for table, group in sorted(PILOT_ADDITIONS.items()):
+        rights = ",".join(sorted(group))
+        expected.append((f"GRANT {rights} ON orbymon.{table} TO {ACCOUNT}",
+                         f"REVOKE {rights} ON orbymon.{table} FROM {ACCOUNT}"))
+    expected.append((f"REVOKE INSERT,SELECT,UPDATE ON orbymon.* FROM {ACCOUNT}",
+                     f"GRANT INSERT,SELECT,UPDATE ON orbymon.* TO {ACCOUNT}"))
+    if changes != expected:
+        raise Stop("SQL diferente do plano revisado.")
+    return changes
+
+
+def backup(changes):
+    directory = Path(tempfile.mkdtemp(prefix="orbyflow-pipeline-sql-", dir="/root"))
+    path = directory / "restore.sql"
+    with path.open("x") as out:
+        os.fchmod(out.fileno(), 0o600)
+        for _, inverse in reversed(changes):
+            out.write(inverse + ";\n")
+        out.flush()
+        os.fsync(out.fileno())
+    print("Reversão SQL para migração completa:", path, flush=True)
+
+
+def restore(root, original, attempted):
+    current = snapshot(root)
+    if current.general != original.general:
+        root.execute(f"GRANT INSERT,SELECT,UPDATE ON orbymon.* TO {ACCOUNT}")
+        current = snapshot(root)
+        if current.general != original.general:
+            raise Stop("Direitos gerais não restaurados.")
+    for name in sorted(attempted):
+        added = (current.direct.get(name, set()) - original.direct.get(name, set())) & PILOT_ADDITIONS[name]
+        if added:
+            rights = ",".join(sorted(added))
+            root.execute(f"REVOKE {rights} ON orbymon.{name} FROM {ACCOUNT}")
+    if snapshot(root) != original:
+        raise Stop("Estado original não confirmado.")
+
+
+def migrate(root, connect):
+    # O bloqueio é liberado ao fechar a conexão administrativa.
+    if rows(root, "SELECT GET_LOCK('orbymon.pilot.pipeline', 0)")[0][0] != 1:
+        raise Stop("Outra migração do pipeline em andamento.")
+
+    def verify():
+        try:
+            with connect() as conn, conn.cursor() as writer:
+                return inspect(root, writer, USER)
+        finally:
+            root.execute("ROLLBACK")  # encerrar leitura antes de alterar privilégios
+
+    original = verify()
+    changes = reviewed_plan(original)
+    if not changes:
+        print("Pipeline já restrito. Nenhuma alteração.")
+        return
+    ready = original._replace(direct=PILOT_RIGHTS)
+    backup(changes)
+    if snapshot(root) != original:
+        raise Stop("Os privilégios ou o inventário mudaram. Nada aplicado.")
+    attempted = set()
+    try:
+        for name, (grant, _) in zip(sorted(PILOT_ADDITIONS), changes[:-1], strict=True):
+            attempted.add(name)
+            root.execute(grant)
+        if snapshot(root) != ready:
+            raise Stop("Concessões por tabela não confirmadas.")
+        root.execute(changes[-1][0])
+        if verify() != ready._replace(general=set()):
+            raise Stop("Estado final diferente do plano.")
+    except (Exception, KeyboardInterrupt):
+        print("Falha. Tentando restaurar as permissões anteriores.", file=sys.stderr)
+        try:
+            restore(root, original, attempted)
+        except Exception:
+            raise Stop("Reversão não confirmada. Revise os direitos atuais e o SQL salvo.") from None
+        print("Permissões anteriores restauradas e conferidas.", file=sys.stderr)
+        raise
+    print("Pipeline restrito. Confira a ingestão e as filas após o próximo ciclo.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", required=True)
-    parser.parse_args()
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--check", action="store_true")
+    modes.add_argument("--apply", action="store_true")
+    parser.add_argument("--expect-grants", type=int, choices=[18])
+    args = parser.parse_args()
+    if args.apply != (args.expect_grants is not None):
+        parser.error("Use --expect-grants 18 somente e obrigatoriamente com --apply.")
     if os.geteuid() != 0:
         raise Stop("Execute com root e o Python da instalação.")
     import pymysql
     user, password = credentials(ENV)
+    if args.apply and user != USER:
+        raise Stop("A migração é exclusiva da conta orbymon_writer do piloto.")
     options = dict(database="orbymon", connect_timeout=5, read_timeout=15, write_timeout=10)
-    with pymysql.connect(unix_socket="/run/mysqld/mysqld.sock", user="root", **options) as db, \
-         pymysql.connect(host=HOST, port=3306, user=user, password=password, **options) as pipeline, \
-         db.cursor() as root, pipeline.cursor() as writer:
-        inspect(root, writer, user)
+
+    def connect():
+        return pymysql.connect(host=HOST, port=3306, user=user, password=password, **options)
+
+    with pymysql.connect(unix_socket="/run/mysqld/mysqld.sock", user="root", autocommit=True,
+                         **options) as db, db.cursor() as root:
+        if args.apply:
+            migrate(root, connect)
+        else:
+            with connect() as pipeline, pipeline.cursor() as writer:
+                state = inspect(root, writer, user)
+            if user == USER:
+                reviewed_plan(state)
+                print("Perfil do piloto conferido por tabela e privilégio.")
+            print("Diagnóstico concluído. Nenhum dado ou privilégio alterado.")
 
 
 if __name__ == "__main__":
     try:
         main()
     except Stop as exc:
-        sys.exit("Diagnóstico interrompido. " + str(exc))
+        sys.exit("Operação interrompida. " + str(exc))
     except Exception as exc:
         code = exc.args[0] if exc.args and isinstance(exc.args[0], int) else "-"
-        sys.exit(f"Diagnóstico interrompido ({type(exc).__name__}, código {code}).")
+        sys.exit(f"Operação interrompida ({type(exc).__name__}, código {code}).")

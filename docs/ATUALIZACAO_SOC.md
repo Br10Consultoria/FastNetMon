@@ -88,9 +88,26 @@ Como root, na cópia separada do commit verificado, execute apenas a simulação
 /opt/orbymon/.venv/bin/python -IB scripts/pilot-pipeline-access.py --check
 ```
 
-O diagnóstico usa o socket local para ler metadados e abre uma conexão TCP nova com a conta de `/etc/orbymon/pipeline.env` em `127.0.0.1:3306`. Confere a instância, as leituras atuais com `LIMIT 0` e os direitos previstos pelo plano de `db-access.py` após retirar o acesso geral. Ambos os acessos usam transações somente leitura. O script não possui modo de aplicação.
+O diagnóstico usa o socket local para ler metadados e abre uma conexão TCP nova com a conta de `/etc/orbymon/pipeline.env` em `127.0.0.1:3306`. Confere a instância, as leituras atuais com `LIMIT 0` e os direitos previstos pelo plano de `db-access.py` após retirar o acesso geral. Ambos os acessos usam transações somente leitura. Para a conta padrão, a verificação também compara o perfil exato do piloto antes ou depois da migração.
 
 Compare os totais com o inventário local. Revise qualquer interrupção antes de prosseguir. Os nomes indicados para revisão são dependências a investigar e não autorizam concessões automáticas. A conferência de escrita usa apenas metadados dos módulos conhecidos, incluindo filas F2/F4, detectores, retenção e tabelas privadas presentes. A simulação preserva os direitos diretos existentes. Valide separadamente permissões adicionais, módulos personalizados e o funcionamento real da ingestão, das filas, do SOC e do CGNAT numa cópia isolada.
+
+### Restrição exclusiva do pipeline do piloto
+
+Use uma janela de manutenção sem alterações concorrentes de privilégios. Confirme o backup recuperável e a ingestão antes da mudança. Este procedimento é específico para `orbymon_writer@127.0.0.1` no piloto com 69 objetos principais e uma tabela privada de evidências. O perfil inclui os direitos diretos dos instaladores de linha de base, alarmes, reputação e ameaças. Qualquer diferença nas tabelas ou nos direitos interrompe o processo. Compare as dependências locais sem ajustar permissões apenas para igualar os totais.
+
+Após revisar a simulação de 18 concessões e uma revogação geral, execute na mesma cópia verificada como root.
+
+```bash
+/opt/orbymon/.venv/bin/python -IB scripts/pilot-pipeline-access.py --apply --expect-grants 18 &&
+  /opt/orbymon/.venv/bin/python -IB scripts/pilot-pipeline-access.py --check
+```
+
+O script grava o SQL inverso em arquivo 0600. Confirma as concessões individuais antes de revogar SELECT, INSERT e UPDATE gerais. Em conexão nova, valida 63 leituras principais, uma privada e seis negativas administrativas. Os metadados finais devem indicar INSERT em 54 objetos, UPDATE em 53 e DELETE em 37. Não há novos DELETE. O script preserva os acessos privados e não reinicia serviços. Sessões antigas podem manter direitos até a reconexão.
+
+Após um ciclo de coleta, confira o avanço de `ingested_at` nas duas tabelas de ingestão, as filas F2/F4, a saúde dos detectores e os erros de autorização no diário. Não reenvie eventos para testar. A confirmação de metadados não garante a execução dos módulos.
+
+Em falha parcial, o programa tenta restaurar primeiro os direitos gerais e depois desfazer apenas as concessões novas já iniciadas. Se houver interrupção ou reversão não confirmada, confira o estado atual antes de agir. Para desfazer **somente uma migração concluída**, revise o arquivo indicado na execução e use `mariadb --protocol=socket orbymon < /root/orbyflow-pipeline-sql-EXEMPLO/restore.sql` com o caminho real. Isso devolve os acessos gerais anteriores. Repita o diagnóstico e confira a ingestão.
 
 ## MariaDB e reversão
 

@@ -53,7 +53,15 @@ class PipelineCheck(unittest.TestCase):
         self.assertIn(f"SELECT * FROM orbymon_private.`{self.private}` LIMIT 0", probes)
 
     def test_restricted_and_missing_direct_privilege(self):
+        def deny(sql, *args):
+            if any(t in sql for t in pilot.PANEL):
+                raise Exception(1142, "denied")
+
+        with self.assertRaisesRegex(pilot.Stop, "administrativa ainda"):
+            self.check()
+        self.writer.execute.side_effect = deny
         self.check()
+        self.assertIn("Leituras administrativas recusadas: 6", self.log.getvalue())
         self.assertIn("0 GRANT e 0 REVOKE geral", self.log.getvalue())
         self.direct.remove(("orby_attack_events", "UPDATE"))
         with self.assertRaisesRegex(pilot.Stop, "UPDATE.*orby_attack_events"):
@@ -111,8 +119,97 @@ class PipelineCheck(unittest.TestCase):
             with self.assertRaises(pilot.Stop):
                 pilot.credentials(path)
 
-    def test_no_apply_option(self):
-        with patch("sys.argv", ["pilot", "--check", "--apply"]), redirect_stderr(io.StringIO()):
-            with self.assertRaises(SystemExit) as result:
-                pilot.main()
-        self.assertEqual(result.exception.code, 2)
+    def test_apply_requires_exclusive_mode_and_reviewed_count(self):
+        for args in ([], ["--check", "--apply"], ["--apply"], ["--apply", "--expect-grants", "17"],
+                     ["--check", "--expect-grants", "18"]):
+            with patch("sys.argv", ["pilot", *args]), redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as result:
+                    pilot.main()
+                self.assertEqual(result.exception.code, 2)
+
+
+class PipelineMigration(unittest.TestCase):
+    def setUp(self):
+        self.root = MagicMock()
+        self.root.fetchall.return_value = [(1,)]
+        self.connect = MagicMock()
+        direct = {t: rights - pilot.PILOT_ADDITIONS.get(t, set())
+                  for t, rights in pilot.PILOT_RIGHTS.items()}
+        private = "orby_threat_netmap_evidence"
+        self.original = pilot.State(pilot.PILOT_TABLES | pilot.PANEL, {private}, pilot.GENERAL,
+                                    {t: v for t, v in direct.items() if v}, {private: pilot.PRIVATE[private]})
+        self.ready = self.original._replace(direct=pilot.PILOT_RIGHTS)
+        self.final = self.ready._replace(general=set())
+
+    def run_migration(self, checks, snapshots):
+        with patch.object(pilot, "inspect", side_effect=checks), patch.object(
+                pilot, "snapshot", side_effect=snapshots), patch.object(pilot, "backup") as self.backup, \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            pilot.migrate(self.root, self.connect)
+
+    def changes(self):
+        return [c.args[0] for c in self.root.execute.call_args_list
+                if c.args[0].startswith(("GRANT ", "REVOKE "))]
+
+    def test_exact_plan_and_inverse(self):
+        self.run_migration([self.original, self.final], [self.original, self.ready])
+        self.assertEqual(self.connect.call_count, 2)
+        self.backup.assert_called_once()
+        plan = self.backup.call_args.args[0]
+        self.assertEqual(self.changes(), [sql for sql, _ in plan])
+        self.assertEqual(len(plan), 19)
+        self.assertEqual(plan[-1], (f"REVOKE INSERT,SELECT,UPDATE ON orbymon.* FROM {pilot.ACCOUNT}",
+                                    f"GRANT INSERT,SELECT,UPDATE ON orbymon.* TO {pilot.ACCOUNT}"))
+        self.assertIn(f"GRANT UPDATE ON orbymon.orby_attack_events TO {pilot.ACCOUNT}", self.changes())
+        self.assertTrue(all(sql.startswith("GRANT ") and "DELETE" not in sql for sql in self.changes()[:-1]))
+        self.assertFalse(any("orbymon_private" in sql for sql in self.changes()))
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+                pilot.tempfile, "mkdtemp", return_value=folder), redirect_stdout(io.StringIO()):
+            pilot.backup(plan)
+            path = Path(folder) / "restore.sql"
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(path.read_text().splitlines(), [sql + ";" for _, sql in reversed(plan)])
+
+    def test_same_counts_different_permissions(self):
+        direct = {t: set(v) for t, v in self.original.direct.items()}
+        direct["orby_baseline"].remove("DELETE")
+        direct["orby_filter_rules"].add("DELETE")
+        with self.assertRaisesRegex(pilot.Stop, "orby_baseline"):
+            self.run_migration([self.original._replace(direct=direct)], [])
+        self.backup.assert_not_called()
+        self.assertFalse(self.changes())
+
+    def test_idempotent_and_locked(self):
+        self.run_migration([self.final], [])
+        self.backup.assert_not_called()
+        self.root.fetchall.return_value = [(0,)]
+        with self.assertRaisesRegex(pilot.Stop, "andamento"):
+            self.run_migration([], [])
+        self.assertFalse(self.changes())
+
+    def test_inventory_drift_before_grant(self):
+        with self.assertRaisesRegex(pilot.Stop, "mudaram"):
+            self.run_migration([self.original], [self.ready])
+        self.assertFalse(self.changes())
+
+    def test_partial_grant_restores_only_new_rights(self):
+        partial = self.original._replace(direct={**self.original.direct, "orby_attack_events": pilot.GENERAL})
+        with self.assertRaisesRegex(pilot.Stop, "não confirmadas"):
+            self.run_migration([self.original], [self.original, partial, partial, self.original])
+        self.assertEqual(self.changes()[-1], f"REVOKE UPDATE ON orbymon.orby_attack_events FROM {pilot.ACCOUNT}")
+        self.assertFalse(any("orbymon.*" in sql for sql in self.changes()))
+
+    def test_revoke_failure_restores_general_first(self):
+        with self.assertRaisesRegex(pilot.Stop, "conexão"):
+            self.run_migration([self.original, pilot.Stop("conexão")],
+                               [self.original, self.ready, self.final, self.ready, self.original])
+        plan = self.backup.call_args.args[0]
+        self.assertEqual(self.changes()[19:], [plan[-1][1]] +
+                         [inverse for _, inverse in plan[:-1]])
+
+    def test_failed_general_restore_does_not_remove_table_rights(self):
+        with self.assertRaisesRegex(pilot.Stop, "Reversão não confirmada"):
+            self.run_migration([self.original, pilot.Stop("falha")],
+                               [self.original, self.ready, self.final, self.final])
+        self.assertEqual(self.changes()[-1], f"GRANT INSERT,SELECT,UPDATE ON orbymon.* TO {pilot.ACCOUNT}")
+        self.assertEqual(len(self.changes()), 20)
