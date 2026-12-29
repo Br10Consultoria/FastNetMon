@@ -1,4 +1,6 @@
 """Primeira rodada do piloto. Apenas amostras e estado inicial, em uma única transação."""
+from collections import Counter
+from ipaddress import ip_address
 from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
@@ -120,6 +122,48 @@ def print_points(rule, points, aliases):
           f"atingiria a sequência de abertura={'sim' if any(p['opens'] for p in points) else 'não'}.")
 
 
+def telnet_records(folder, files, expanded, points):
+    """Só os minutos acima do limite. Confronta os registros com o ranking do detector."""
+    records = Counter()
+    for point in points:
+        if not point["matched"]:
+            continue
+        src = ip_address(point["key"])
+        pair = files[point["t"]]
+        if not 0 < point["flows"] <= 5000:
+            raise Stop("Quantidade fora do limite da revisão detalhada.")
+        raw = filters.fq._run(["-R", f"{folder}/{pair[0]}:{pair[-1]}", "-o",
+                               "csv:%ts,%sa,%da,%dp,%ipkt", "-c", "5001",
+                               f"({expanded}) and src ip {src}"], 10)
+        rows, _ = filters.fq._csv_blocks(raw)
+        packets = 0
+        for row in rows:
+            port, count = int(row["dp"]), int(row["ipkt"])
+            if ip_address(row["sa"]) != src or port not in (23, 2323) or count <= 0:
+                raise Stop("Registro incompatível com a regra Telnet.")
+            packets += count
+            records[point["t"], src, ip_address(row["da"]), port, count] += 1
+        if len(rows) != point["flows"] or packets / 60 != point["pps"]:
+            raise Stop("Detalhamento não reproduz os fluxos e pacotes do ranking.")
+    return records
+
+
+def print_telnet(records, aliases):
+    for key, group in aliases.items():
+        src = ip_address(key)
+        ports, destinations = Counter(), Counter()
+        minutes = set()
+        for (minute, origin, dst, port, _), n in records.items():
+            if origin == src:
+                minutes.add(minute)
+                ports[port] += n
+                destinations[dst] += n
+        if destinations:
+            print(f"  Grupo {group} IPv{src.version}, somente minutos acima do limite={len(minutes)}, "
+                  f"fluxos porta 23={ports[23]}, porta 2323={ports[2323]}, "
+                  f"destinos distintos={len(destinations)}, máximo de fluxos por destino={max(destinations.values())}.")
+
+
 def review(db, cfg, profile, folder, rid, start, finish):
     with db.cursor() as cur:
         cur.execute("SELECT COUNT(*) FROM orby_filter_rule_samples WHERE rule_id=%s", (rid,))
@@ -172,6 +216,9 @@ def review(db, cfg, profile, folder, rid, start, finish):
             incomplete += 1
             continue
         results = []
+        details = []
+        detailed = (telnet and rule["direction"] == "out" and d.get("per") == "srcip"
+                    and d["conditions"][0]["metric"] == "pps")
         try:
             for binary in (READER, alt):
                 filters.fq.NFDUMP = binary
@@ -180,6 +227,9 @@ def review(db, cfg, profile, folder, rid, start, finish):
                 if [p["t"] for p in points] != list(before[0]):
                     raise Stop("Medição parcial. Comparação inconclusiva.")
                 results.append(points)
+                if detailed:
+                    expanded = filters.edge_filter(filters.fq.expand(rule["expr"], table), "out", cfg)
+                    details.append(telnet_records(folder, before[0], expanded, points))
         finally:
             filters.fq.NFDUMP = READER
         if capture(folder, end) != before or nf.reader_identity(alt) != other_id:
@@ -188,6 +238,13 @@ def review(db, cfg, profile, folder, rid, start, finish):
         hits += int(any(p["matched"] for p in old))
         print("  1.7.11 e 1.8.1 equivalentes." if old == new else "  DIVERGÊNCIA. Valores de 1.7.11:")
         print_points(rule, old, aliases)
+        if detailed and old == new and details[0]:
+            if details[0] != details[1]:
+                print("  DIVERGÊNCIA nos registros de destino, porta ou pacotes.")
+                differences += 1
+            else:
+                print("  Detalhe Telnet equivalente nos dois leitores.")
+                print_telnet(details[0], aliases)
         if old != new:
             differences += 1
             print("  Valores de 1.8.1:")

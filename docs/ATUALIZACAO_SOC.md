@@ -66,6 +66,8 @@ A revisão consulta o MariaDB em modo de leitura e roda os leitores 1.7.11 e 1.8
 
 Cada janela tem cinco minutos UTC e fim exclusivo. `casou=1` indica que a condição foi atingida naquele minuto. Compare a maior sequência com os minutos consecutivos exigidos pela regra. A contagem é por regra. O grupo numérico identifica a chave de maior volume na métrica analisada dentro desta execução, sem imprimir o endereço. Se o grupo mudar, não atribua toda a sequência à mesma origem. Mesmo um alarme sustentado exige investigação separada antes de concluir que houve infecção ou identificar um assinante. Divergências entre leitores, cobertura parcial ou ausência da condição deixam a revisão inconclusiva.
 
+Para a expressão padrão Telnet de saída por origem em pps, a revisão compara também os registros dos minutos que atingiram o limite nos dois leitores. O resumo mostra fluxos por porta, destinos distintos e concentração máxima por destino, sem endereços. A conferência exige até 5.000 fluxos por origem e minuto e a mesma contagem de fluxos e pacotes do ranking. A amostragem limita os destinos observados. Um IP compartilhado por CGNAT pode representar vários assinantes.
+
 ## Comportamento e alarmes
 
 - O produtor certificado fecha a hora às HH:14 UTC. A correlação de 6h e 24h roda às HH:18 UTC e espera até 30 segundos adicionais pelo registro horário. A saúde verifica a hora às HH:17 e a correlação às HH:21. Lacunas continuam visíveis. O primeiro ciclo completo de 24h exige 24 amostras horárias consecutivas.

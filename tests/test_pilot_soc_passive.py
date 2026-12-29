@@ -230,3 +230,26 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(cur.execute.call_args_list[0].args, ("START TRANSACTION READ ONLY",))
             review.assert_called_once()
             record.assert_not_called()
+
+
+class TelnetReviewTest(unittest.TestCase):
+    def test_private_counts_and_repeated_destinations(self):
+        t = datetime(2026, 12, 29, 14, 28)
+        src = "2001:db8::1"
+        point = dict(t=t, key=src, flows=3, pps=3072/60, matched=True)
+        csv = ("firstSeen,srcAddr,dstAddr,dstPort,inPackets\n"
+                ",2001:db8::1,2001:db8::2,23,1024\n"
+                ",2001:db8::1,2001:db8::2,2323,1024\n"
+                ",2001:db8::1,2001:db8::3,23,1024\n")
+        with patch.object(worker.filters.fq, "_run", return_value=csv) as run:
+            records = worker.telnet_records("/flows", {t:["a","b"]}, "proto tcp", [point, {"matched":False}])
+            run.assert_called_once()
+            self.assertIn("src ip 2001:db8::1", run.call_args.args[0][-1])
+            out = io.StringIO()
+            with redirect_stdout(out):
+                worker.print_telnet(records, {src:1})
+            self.assertNotIn("2001:", out.getvalue())
+            self.assertIn("porta 23=2, porta 2323=1, destinos distintos=2, máximo de fluxos por destino=2", out.getvalue())
+            for field, bad in (("flows", 2), ("pps", 100), ("key", "2001:db8::9")):
+                with self.assertRaises(worker.Stop):
+                    worker.telnet_records("/flows", {t:["a","b"]}, "proto tcp", [{**point, field:bad}])
