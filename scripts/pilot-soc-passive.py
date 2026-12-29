@@ -202,7 +202,7 @@ def previous_run():
     return earliest, finished
 
 
-def review(rule_id):
+def review(rule_id, relative=False):
     if rule_id is not None and rule_id <= 0:
         raise Stop("Identificador de regra inválido.")
     start, stop = previous_run()
@@ -212,6 +212,8 @@ def review(rule_id):
     # Sem preflight de escrita, recarga, trava em arquivo ou execução da unidade instalada.
     try:
         mode = ("--review-all",) if rule_id is None else ("--review-rule", str(rule_id))
+        if relative:
+            mode = ("--review-relative",)
         cycle((*mode, str(start), str(stop)))
     except subprocess.CalledProcessError:
         raise Stop("Revisão não concluída. Não execute --first-cycle novamente.") from None
@@ -260,13 +262,14 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     for name in ("check", "prepare", "first-cycle", "rollback"):
         mode.add_argument("--" + name, dest="action", action="store_const", const=name)
+    mode.add_argument("--review-relative", action="store_true", help="reconstruir referências nos arquivos locais")
     mode.add_argument("--review-all", action="store_true", help="comparar todas as regras sem gravar")
     mode.add_argument("--review-rule", metavar="ID", type=int, help="reconstruir a rodada anterior sem gravar")
     args = parser.parse_args()
     if os.geteuid():
         parser.error("Execute como root.")
-    if args.review_all or args.review_rule is not None:
-        review(args.review_rule)
+    if args.review_relative or args.review_all or args.review_rule is not None:
+        review(args.review_rule, args.review_relative)
         return
     if args.action == "check":
         preflight()

@@ -171,6 +171,22 @@ class ReviewTest(unittest.TestCase):
             self.assertIn("Regra 18 DIVERGÊNCIA", output.getvalue())
             db.commit.assert_not_called()
 
+    def test_relative_replay_excludes_target_and_future_and_respects_daily_span(self):
+        minute = datetime(2026, 12, 29, 14, 28)
+        rule = self.rule
+        rule["definition"]["conditions"] = [
+            dict(metric="pps", op="above_avg", window=15, value=100),
+            dict(metric="pps", op="above_usual", window=7, value=100)]
+        files = {minute + timedelta(minutes=i): [10 if i < 0 else 1000] for i in range(-15, 5)}
+        for k in (1, 2):
+            for i in range(-10, 15):
+                files[minute - timedelta(days=k, minutes=-i)] = [20 if i <= 10 else 500]
+        with patch.object(worker.filters, "measure", side_effect=lambda f, pair, *a, **kw: {"pps":pair[0]}):
+            _, decisions = worker.relative_points(rule, {}, {}, None, files, [minute], 7)
+            self.assertEqual(decisions, [([20, 40], True)])
+            _, decisions = worker.relative_points(rule, {}, {}, None, files, [minute], 1)
+            self.assertEqual(decisions[0][0], [20, None])
+
     def test_time_ambiguity(self):
         start = self.base
         self.assertEqual(len(worker.candidates(start + 5, start + 12)), 1)
@@ -192,6 +208,9 @@ class ReviewTest(unittest.TestCase):
             with patch("sys.argv", ["pilot", "--review-all"]):
                 pilot.main()
             cycle.assert_called_with(("--review-all", "123", "125"))
+            with patch("sys.argv", ["pilot", "--review-relative"]):
+                pilot.main()
+            cycle.assert_called_with(("--review-relative", "123", "125"))
             ctl.assert_not_called()
 
     def test_previous_run_bounded_when_journal_missing(self):

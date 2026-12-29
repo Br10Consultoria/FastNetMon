@@ -38,10 +38,10 @@ def fresh_rules(cur, lock=False):
     return rules
 
 
-def capture(folder, end):
-    start = end - timedelta(minutes=MINUTES)
+def capture(folder, end, minutes=MINUTES):
+    start = end - timedelta(minutes=minutes)
     files = filters.minute_files(folder, start, end + timedelta(seconds=filters.SETTLE))
-    expected = [start + timedelta(minutes=i) for i in range(MINUTES)]
+    expected = [start + timedelta(minutes=i) for i in range(minutes)]
     if list(files) != expected or any(len(pair) != 2 for pair in files.values()):
         raise Stop("Cobertura incompleta. Esperados dois arquivos de 30 s por minuto.")
     names = [name for pair in files.values() for name in pair]
@@ -164,7 +164,81 @@ def print_telnet(records, aliases):
                   f"destinos distintos={len(destinations)}, máximo de fluxos por destino={max(destinations.values())}.")
 
 
-def review_all(db, cfg, profile, folder, start, finish):
+def relative_points(rule, cfg, table, folder, files, targets, days):
+    d = rule["definition"]
+    expanded = filters.edge_filter(filters.fq.expand(rule["expr"], table), rule["direction"], cfg)
+    samples = {}
+    for minute, pair in sorted(files.items()):
+        sample = filters.measure(folder, pair, expanded, per=d.get("per", "total"),
+                                 metric=d["conditions"][0]["metric"])
+        samples[minute] = dict(sample, t=minute)
+    decisions = []
+    relative = [c for c in d["conditions"] if c["op"] in filters.AVG_OPS + filters.USUAL_OPS]
+    for minute in targets:
+        history = [v for t, v in samples.items() if minute - timedelta(minutes=15) <= t < minute]
+        usual = [v for t, v in samples.items() if any(
+            abs(t - (minute - timedelta(days=k))) <= filters.USUAL_SPAN for k in range(1, days + 1))]
+        bounds = [filters._bound(c, history, usual, minute) for c in relative]
+        decisions.append((bounds, filters.check(d, samples[minute], history, usual, minute)))
+    return samples, decisions
+
+
+def review_relative(rules, cfg, table, folder, end, finish, before, other):
+    print("Referências reconstruídas dos arquivos com o perfil atual. Sem escrita no banco.")
+    pending = []
+    checked = 0
+    for rule in rules:
+        rid, d = rule["id"], rule["definition"]
+        avg = max([c["window"] for c in d["conditions"] if c["op"] in filters.AVG_OPS] or [0])
+        days = filters.usual_days(d)
+        if not (avg or days):
+            continue
+        if avg > 15 or days > 7:
+            raise Stop(f"Regra {rid} fora do orçamento do piloto.")
+        filters.validate(rule["name"], rule["expr"], d, rule["severity"], rule["direction"], table)
+        spans = [(end, MINUTES + avg)]
+        for k in range(1, days + 1):
+            last = end - timedelta(days=k) + filters.USUAL_SPAN
+            width = MINUTES + 2 * int(filters.USUAL_SPAN.total_seconds() // 60)
+            available = filters.minute_files(folder, last - timedelta(minutes=width),
+                                             last + timedelta(seconds=filters.SETTLE))
+            if len(available) != width or any(len(pair) != 2 for pair in available.values()):
+                print(f"Regra {rid} dia -{k} sem cobertura completa, excluído da reconstrução.")
+                continue
+            spans.append((last, width))
+        captures = [capture(folder, t, n) for t, n in spans]
+        if any(identity[-1] >= (finish + 1) * 10**9 for _, ids, _ in captures for identity in ids):
+            raise Stop(f"Regra {rid} com arquivos alterados após a rodada.")
+        files = {t: pair for group, _, _ in captures for t, pair in group.items()}
+        results = []
+        try:
+            for binary in (READER, COMPARISON):
+                filters.fq.NFDUMP = binary
+                results.append(relative_points(rule, cfg, table, folder, files, before[0], days))
+        finally:
+            filters.fq.NFDUMP = READER
+        if captures != [capture(folder, t, n) for t, n in spans]:
+            raise Stop(f"Arquivos da regra {rid} mudaram durante a leitura.")
+        if results[0] != results[1]:
+            raise Stop(f"Divergência na regra {rid}.")
+        decisions = results[0][1]
+        ready = sum(all(b is not None for b in bounds) for bounds, _ in decisions)
+        checked += 1
+        context = (f"média prévia={avg} min, " if avg else "")
+        if days:
+            context += f"janelas diárias completas={len(spans)-1}/{days}, "
+        print(f"Regra {rid} equivalente, {context}"
+              f"limites disponíveis={ready}/{MINUTES}, minutos com condição={sum(v for _, v in decisions)}.")
+        if ready != MINUTES or len(spans) - 1 < days:
+            pending.append(rid)
+    if capture(folder, end) != before or nf.reader_identity(COMPARISON) != other:
+        raise Stop("Arquivos ou leitores mudaram. Descarte a comparação.")
+    if pending or not checked:
+        raise Stop(f"Validação parcial. Regras com referências incompletas={pending}.")
+    print(f"Comparação concluída para {checked} regras relativas.")
+
+
+def review_all(db, cfg, profile, folder, start, finish, relative=False):
     ends = candidates(start, finish)
     if len(ends) != 1:
         raise Stop("Janela ambígua. Preserve a referência da rodada anterior.")
@@ -184,6 +258,8 @@ def review_all(db, cfg, profile, folder, start, finish):
         raise Stop("Leitor de comparação diferente de 1.8.1.")
     other = nf.reader_identity(COMPARISON)
     print(f"Janela estimada UTC {end - timedelta(minutes=MINUTES)} até {end} (exclusivo).")
+    if relative:
+        return review_relative(rules, cfg, table, folder, end, finish, before, other)
     print("Simulação sem histórico anterior. Aberturas teóricas, sem gravar.")
     equal = active = openings = 0
     for rule in rules:
@@ -337,14 +413,17 @@ def main():
             if user != "orbymon_writer@127.0.0.1":
                 raise Stop("Identidade SQL inesperada.")
             if ((len(sys.argv) == 6 and sys.argv[2] == "--review-rule") or
-                    (len(sys.argv) == 5 and sys.argv[2] == "--review-all")):
+                    (len(sys.argv) == 5 and sys.argv[2] in ("--review-all", "--review-relative"))):
                 if abs((datetime.now(timezone.utc).replace(tzinfo=None) - now).total_seconds()) > 2:
                     raise Stop("Relógio do banco divergente.")
                 start, finish = map(int, sys.argv[-2:])
-                rid = None if sys.argv[2] == "--review-all" else int(sys.argv[3])
+                rid = int(sys.argv[3]) if sys.argv[2] == "--review-rule" else None
                 for path in (Path("/etc/orbymon/bidir.json"), Path(cfg["cgnat_profile_path"])):
                     if path.stat().st_ctime >= start - 2:
                         raise Stop("Configuração local possivelmente alterada desde a rodada.")
+                if sys.argv[2] == "--review-relative":
+                    return review_all(db, cfg, bidir_config.load_profile(cfg), Path("/var/lib/orbymon/flows/huawei"),
+                                      start, finish, relative=True)
                 return review(db, cfg, bidir_config.load_profile(cfg), Path("/var/lib/orbymon/flows/huawei"),
                               rid, start, finish)
             if sys.argv[2:] != ["--first-cycle"]:

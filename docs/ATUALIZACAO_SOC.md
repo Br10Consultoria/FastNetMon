@@ -70,6 +70,7 @@ Para a expressão padrão Telnet de saída por origem em pps, a revisão compara
 
 Para comparar as 18 regras na mesma janela estimada, execute `python3 -IB scripts/pilot-soc-passive.py --review-all`. A revisão exige uma janela única. Compara as medições, chaves de agregação e decisões minuto a minuto, inclusive após uma abertura simulada. Cada limite relativo indisponível representa uma condição sem referência naquele minuto. A equivalência sem fluxo ou sem histórico suficiente não valida o disparo real. A revisão não habilita o timer e não substitui a primeira carga.
 
+Para conferir os limites relativos, execute `python3 -IB scripts/pilot-soc-passive.py --review-relative` na cópia verificada. A revisão usa o perfil atual e os arquivos locais dos minutos anteriores (até 15) ou do mesmo horário (até sete dias anteriores, com dez minutos de margem em cada direção). Cada leitor calcula amostras, limites e decisões de forma independente. Dias com cobertura incompleta são excluídos e o resultado fica parcial mesmo quando o detector já dispõe de uma referência mínima. A revisão não preenche as tabelas de amostras e não habilita serviços.
 ## Comportamento e alarmes
 
 - O produtor certificado fecha a hora às HH:14 UTC. A correlação de 6h e 24h roda às HH:18 UTC e espera até 30 segundos adicionais pelo registro horário. A saúde verifica a hora às HH:17 e a correlação às HH:21. Lacunas continuam visíveis. O primeiro ciclo completo de 24h exige 24 amostras horárias consecutivas.
