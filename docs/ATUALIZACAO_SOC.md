@@ -28,6 +28,14 @@ Cada regra habilitada aparece em uma categoria. Um erro registrado tem prioridad
 
 Confira as opções de envio em `ExecStart`, os complementos locais, a situação do timer de mitigação e as diferenças entre os arquivos instalados e a cópia consultada. A comparação de arquivos em disco não certifica o código em memória. Mantenha o timer de filtros desabilitado durante essa verificação. Uma instalação antiga pode enviar alertas pelo avaliador ou pela análise de ataques e incluir eventos de filtro na mitigação.
 
+#### Agenda e histórico antes da primeira avaliação
+
+O modo `--soc` confere o perfil com produtor às HH:14 UTC e correlação às HH:18 UTC. Compare a saúde gravada com as seis janelas horárias devidas. Na versão `fb35af2` a saúde pode cobrar a hora às HH:11, antes da produção. O diagnóstico da branch aguarda HH:17 e exibe os atrasos gravados em `checked_at` e as horas ausentes. Uma lacuna que persiste após o prazo requer investigação. A cobertura horária não substitui a verificação das correlações de 6h e 24h.
+
+Os arquivos identificados como `fb35af2` correspondem ao conteúdo da versão anterior. A indicação `revisar` inclui arquivos locais diferentes, ausentes ou links. Preserve essas diferenças até revisar a implantação. Mesmo que não haja incidentes abertos, a entrega antiga pode selecionar incidentes encerrados com marca de envio ausente. A contagem é de registros a revisar, sem confirmar entrega nem autorizar reenvio. Não acione a unidade antiga manualmente.
+
+No laboratório descartável, valide a primeira avaliação dos modelos, a repetição sem amostras duplicadas e o limite habitual com histórico sintético. Os testes de integração alteram o banco de testes e nunca devem usar o banco do piloto.
+
 ## Comportamento e alarmes
 
 - O produtor certificado fecha a hora às HH:14 UTC. A correlação de 6h e 24h roda às HH:18 UTC e espera até 30 segundos adicionais pelo registro horário. A saúde verifica a hora às HH:17 e a correlação às HH:21. Lacunas continuam visíveis. O primeiro ciclo completo de 24h exige 24 amostras horárias consecutivas.

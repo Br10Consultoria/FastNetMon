@@ -1,5 +1,7 @@
 """Diagnóstico local de leitura do OrbyFlow. Não repara, envia mensagens ou inicia serviços."""
 import argparse
+from datetime import datetime, timedelta
+from hashlib import sha256
 from http.client import HTTPConnection
 import json
 from pathlib import Path
@@ -132,18 +134,96 @@ def filter_service():
     return (REVIEW, ", ".join(flags)) if flags else (OK, "sem opções explícitas de envio no ExecStart")
 
 
-def installed_modules():
-    reference = Path(__file__).resolve().parents[1] / "src/fmn_filters"
-    installed = Path("/opt/orbymon/src/fmn_filters")
-    differences = []
-    for name in ("filter_rules.py", "attack_analysis.py", "mitigation.py"):
-        path = installed / name
-        if (path.is_symlink() or not path.is_file() or path.stat().st_size != (reference / name).stat().st_size
-                or path.read_bytes() != (reference / name).read_bytes()):
-            differences.append(name)
-    if differences:
-        return REVIEW, "ausentes ou diferentes da cópia consultada em disco: " + ", ".join(differences)
-    return OK, "três arquivos iguais à cópia consultada em disco"
+# Arquivos da main fb35af2 do piloto. Uma diferença local exige revisão.
+LEGACY_SOC = {
+    "health.py": "3d3fbd3f5f03662a19ab0b17e398ef6ffcfa7fc9c31f0c3fc62612f111ba3089",
+    "filter_rules.py": "2e66984ad338f1140296ebc798b39b83a0eef64306e6499d762edf5b1dae7949",
+    "attack_analysis.py": "34c11ec87ff9748b3f8c9491453f442e360ed3d3a1a1e225381e684a40ad09f3",
+    "mitigation.py": "2468b560a0f580cc62288538aa9c4056a3d7f64e889d2544e64a09ab6acaa868",
+    "flow_query.py": "2eba8a9ba1cbf5732fc5010b7463f172cfa6136cd2866560dd08bff5662c0103",
+    "orbymon-filter-rules.service": "1c1acdc6d3986675f98e0e265f9293aaff8c5b3719964e0fbe29fd6734cc6364",
+}
+
+
+def installed_modules(base=Path("/opt/orbymon"), units=Path("/etc/systemd/system")):
+    reference = Path(__file__).resolve().parents[1]
+    versions = []
+    level = OK
+    for name, old in LEGACY_SOC.items():
+        unit_file = name.endswith(".service")
+        folder = "deploy/systemd" if unit_file else "src/fmn_filters"
+        path = (units if unit_file else base / folder) / name
+        label = "revisar"
+        if not path.is_symlink() and path.is_file() and path.stat().st_size <= 1024 * 1024:
+            digest = sha256(path.read_bytes()).hexdigest()
+            if digest == old:
+                label = "fb35af2"
+            elif digest == sha256((reference / folder / name).read_bytes()).hexdigest():
+                label = "cópia consultada"
+        if label != "cópia consultada":
+            level = REVIEW
+        versions.append(f"{name}={label}")
+    return level, ", ".join(versions)
+
+
+def hourly_windows():
+    # DATETIME em UTC. Usar o relógio do banco também para a janela em andamento.
+    now = datetime.fromisoformat(sql("SELECT UTC_TIMESTAMP()"))
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    due = hour if now.minute >= 17 else hour - timedelta(hours=1)
+    data = sql("""SELECT bucket_end,checked_at FROM orby_behavior_windows
+                  WHERE bucket_end >= UTC_TIMESTAMP() - INTERVAL 8 HOUR
+                  ORDER BY bucket_end DESC LIMIT 9""")
+    closed = {}
+    for row in data.splitlines():
+        end, checked = map(datetime.fromisoformat, row.split("\t"))
+        closed[end] = checked
+    expected = [due - timedelta(hours=i) for i in range(6)]
+    missing = [t for t in expected if t not in closed]
+    latest = closed.get(hour)
+    coverage = f"{6-len(missing)}/6 até {due:%Y-%m-%d %H:%M} UTC"
+    if missing:
+        coverage += ", faltam " + ", ".join(f"{t:%H:%M}" for t in missing)
+    if latest is not None:
+        coverage += f", hora atual gravada às {latest:%H:%M:%S} UTC"
+    elif now.minute < 17:
+        coverage += ", aguardando o produtor até :17"
+    late = [t for t in expected if t in closed and closed[t] > t + timedelta(minutes=17)]
+    if late:
+        coverage += ", fechadas após :17 " + ", ".join(f"{t:%H:%M}" for t in late)
+    if any(end > hour or checked < end or checked > now + timedelta(seconds=5)
+           for end, checked in closed.items()):
+        return REVIEW, coverage + ", revisar relógio ou horários de fechamento"
+    return CRITICAL if len(missing) >= 2 else REVIEW if missing or late else OK, coverage
+
+
+def passive_timers():
+    info = []
+    level = OK
+    for name, minute in (("behavior-watch", 14), ("behavior-long", 18)):
+        raw = command("systemctl", "show", f"orbymon-{name}.timer", "--property=ActiveState,TimersCalendar")
+        calendars = re.findall(r"OnCalendar=([^;]+);", raw)
+        expected = f"*-*-* *:{minute}:00 UTC"
+        if "ActiveState=active" in raw.splitlines() and [entry.strip() for entry in calendars] == [expected]:
+            info.append(f"{name} :{minute} UTC")
+        else:
+            info.append(f"{name} fora da agenda certificada")
+            level = REVIEW
+    return level, ", ".join(info)
+
+
+def filter_history():
+    rules, samples, pending, backlog = map(int, sql("""SELECT
+        (SELECT COUNT(*) FROM orby_filter_rules r WHERE r.enabled=1 AND EXISTS
+            (SELECT 1 FROM orby_filter_rule_samples s WHERE s.rule_id=r.id)),
+        (SELECT COUNT(*) FROM orby_filter_rule_samples WHERE bucket_utc>=UTC_TIMESTAMP()-INTERVAL 15 MINUTE
+            AND bucket_utc<=UTC_TIMESTAMP()),
+        (SELECT COUNT(*) FROM orby_filter_incidents WHERE status<>'resolved'),
+        (SELECT COUNT(*) FROM orby_filter_incidents WHERE status='resolved'
+             AND (notified_open IS NULL OR notified_close IS NULL))""").split())
+    return (REVIEW if pending or backlog or not samples else OK,
+            f"{rules} regras ligadas com histórico, {samples} amostras totais em 15 min, "
+            f"{pending} em aberto, {backlog} encerrados com marca de envio ausente")
 
 
 def clickhouse():
@@ -249,7 +329,9 @@ def main():
     if parser.parse_args().soc:
         return max(report("Saúde", health, failure=CRITICAL), report("Avisos", health_alerts),
                    report("Ingestão", ingestion), report("F2", queue, "f2"), report("F4", queue, "f4"),
-                   report("Filtros", filters), report("orbymon-filter-rules.timer", unit, "orbymon-filter-rules.timer"),
+                   report("Agenda comportamental", passive_timers), report("Comportamento 1h", hourly_windows),
+                   report("Filtros", filters), report("Histórico de filtros", filter_history),
+                   report("orbymon-filter-rules.timer", unit, "orbymon-filter-rules.timer"),
                    report("Serviço de filtros", filter_service), report("Módulos SOC", installed_modules),
                    report("Mitigação", mitigation, failure=CRITICAL))
     results = [report("MariaDB", database, failure=CRITICAL), report("Privilégios SQL", privileges),

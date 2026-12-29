@@ -137,6 +137,63 @@ class LifecycleTests(unittest.TestCase):
                     (rid,))
         return cur.fetchall()
 
+    def test_passive_builtin_rules_from_empty_state(self):
+        """Primeira janela dos modelos no banco descartável. Repetir não duplica amostras."""
+        from unittest.mock import patch
+        cur = self.db.cursor()
+        cur.execute("SELECT COUNT(*) FROM orby_filter_rules WHERE builtin=1")
+        count = cur.fetchone()[0]
+        self.assertGreaterEqual(count, 18, "carregue sql/filter_rules.sql na base de testes")
+        cur.execute("UPDATE orby_filter_rules SET enabled=1 WHERE builtin=1")
+        self.db.commit()
+        minute = self.now - timedelta(minutes=3)
+        self.minute(minute, FIXTURE)
+        try:
+            with patch.object(fr, "notify") as notify:
+                for _ in range(2):
+                    _, sent = fr.run(self.db, CFG, PROFILE, self.tmp, now=self.now)
+                    self.assertEqual(sent, 0)
+                    cur.execute("SELECT COUNT(*) FROM orby_filter_rule_state "
+                                "WHERE last_bucket=%s AND last_error=''", (minute,))
+                    self.assertEqual(cur.fetchone()[0], count)
+                    cur.execute("SELECT COUNT(*),COUNT(DISTINCT rule_id) FROM orby_filter_rule_samples "
+                                "WHERE bucket_utc=%s", (minute,))
+                    self.assertEqual(cur.fetchone(), (count, count))
+                notify.assert_not_called()
+        finally:
+            cur.execute("UPDATE orby_filter_rules SET enabled=0 WHERE builtin=1")
+            self.db.commit()
+
+    def test_passive_usual_requires_history_then_excludes_indirect_delivery(self):
+        from fmn_filters import attack_analysis, mitigation
+        rid = self.rule("Habitual passivo", "@dst_rede", {
+            "conditions": [{"metric": "mbps", "op": "above_usual", "value": 300, "window": 7},
+                           {"metric": "mbps", "op": "gt", "value": 5}],
+            "logic": "and", "consecutive": 1, "per": "dstip", "report": {"agg": "dstip", "top": 2}})
+        minute = self.now - timedelta(minutes=3)
+        self.minute(minute - timedelta(minutes=1), FIXTURE)
+        self.assertEqual(fr.run(self.db, CFG, PROFILE, self.tmp, now=self.now), ([], 0))
+        cur = self.db.cursor()
+        cur.execute("SELECT matched,threshold FROM orby_filter_rule_samples WHERE rule_id=%s", (rid,))
+        self.assertEqual(cur.fetchall(), ((0, None),))
+        # Quatro dias com onze amostras por dia de 1,5 Mbps. Alta de 300% gera limite de 6 Mbps.
+        for day in range(1, 5):
+            for offset in range(-5, 6):
+                fr.save_sample(cur, rid, minute - timedelta(days=day, minutes=offset),
+                               dict(bps=1500000, pps=100, flows=10, bpp=1875), False, None)
+        self.db.commit()
+        self.minute(minute, FIXTURE)
+        actions, sent = fr.run(self.db, CFG, PROFILE, self.tmp, now=self.now)
+        self.assertEqual(([a[0] for a in actions], sent), (["aberto"], 0))
+        cur.execute("SELECT matched,threshold FROM orby_filter_rule_samples WHERE rule_id=%s AND bucket_utc=%s",
+                    (rid, minute))
+        self.assertEqual(cur.fetchone(), (1, 6000000))
+        cur.execute("SELECT detection,notified_at IS NOT NULL FROM orby_attack_events WHERE detection='filter'")
+        self.assertEqual(cur.fetchall(), (("filter", 1),))
+        self.assertFalse(attack_analysis.should_notify(cur, {"detection": "filter"}, self.now))
+        trigger = dict(min_severity="warning", rules=["Filtro: Habitual passivo"], min_mbps=0, min_pps=0)
+        self.assertFalse(mitigation.candidates(cur, {"trigger": trigger}, minute))
+
     def test_fixed_threshold_open_remind_close(self):
         rid = self.rule("Flood no pool", "@dst_rede", {"conditions": [{"metric": "mbps", "op": "gt", "value": 5}],
                                                       "consecutive": 2, "resolve_after": 3,

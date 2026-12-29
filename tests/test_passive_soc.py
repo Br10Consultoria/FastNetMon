@@ -238,3 +238,60 @@ class DoctorTests(unittest.TestCase):
                     self.assertRegex(call.args[-2], r"^SET STATEMENT max_statement_time=5 FOR SELECT\s")
                 else:
                     self.assertEqual(call.args[:2], ("systemctl", "show"))
+
+    def test_hourly_deadline_and_real_gaps(self):
+        end = datetime(2026, 12, 29, 14)
+        from datetime import timedelta
+
+        def check(minute, indices):
+            rows = "\n".join(f"{end-timedelta(hours=i)}\t{end-timedelta(hours=i, minutes=-14)}" for i in indices)
+            with patch.object(doctor, "sql", side_effect=[str(end.replace(minute=minute)), rows]):
+                return doctor.hourly_windows()
+
+        for minute in (11, 13, 16):
+            level, message = check(minute, range(1, 7))
+            self.assertEqual(level, doctor.OK)
+            self.assertIn("6/6 até 2026-12-29 13:00", message)
+        self.assertEqual(check(17, range(1, 7))[0], doctor.REVIEW)
+        self.assertEqual(check(17, range(2, 7))[0], doctor.CRITICAL)
+        self.assertEqual(check(17, [0, 1, 3, 4, 5, 6])[0], doctor.REVIEW)
+        self.assertEqual(check(17, range(6))[0], doctor.OK)
+        self.assertEqual(check(17, range(-1, 6))[0], doctor.REVIEW)
+
+    def test_behavior_timers_require_exact_certified_schedules(self):
+        def timer(minute):
+            return f"ActiveState=active\nTimersCalendar={{ OnCalendar=*-*-* *:{minute}:00 UTC ; next_elapse=... }}"
+        with patch.object(doctor, "command", side_effect=[timer(14), timer(18)]):
+            self.assertEqual(doctor.passive_timers()[0], doctor.OK)
+        for wrong in (timer(13), timer(14) + timer(14), timer(14).replace("=active", "=inactive")):
+            with patch.object(doctor, "command", side_effect=[wrong, timer(18)]):
+                self.assertEqual(doctor.passive_timers()[0], doctor.REVIEW)
+
+    def test_installed_profile_distinguishes_custom_and_legacy(self):
+        base = ROOT / "src/fmn_filters"
+        units = ROOT / "deploy/systemd"
+        self.assertEqual(doctor.installed_modules(ROOT, units)[0], doctor.OK)
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            local = tmp / "src/fmn_filters"
+            local.mkdir(parents=True)
+            (local / "health.py").write_bytes((base / "health.py").read_bytes())
+            (local / "filter_rules.py").write_bytes(b"custom")
+            with patch.dict(doctor.LEGACY_SOC, {"health.py": doctor.sha256((base / "health.py").read_bytes()).hexdigest()}):
+                level, detail = doctor.installed_modules(tmp, units)
+            self.assertEqual(level, doctor.REVIEW)
+            self.assertIn("health.py=fb35af2", detail)
+            self.assertIn("filter_rules.py=revisar", detail)
+            self.assertNotIn("custom", detail)
+
+    def test_history_flags_old_closed_incidents_and_late_hours(self):
+        with patch.object(doctor, "sql", return_value="18 270 0 2"):
+            level, detail = doctor.filter_history()
+            self.assertEqual(level, doctor.REVIEW)
+            self.assertIn("2 encerrados", detail)
+        rows = "\n".join(f"2026-12-29 {h:02}:00:00\t2026-12-29 {h:02}:18:00" for h in range(9, 15))
+        with patch.object(doctor, "sql", side_effect=["2026-12-29 14:20:00", rows]):
+            level, detail = doctor.hourly_windows()
+            self.assertEqual(level, doctor.REVIEW)
+            self.assertIn("6/6", detail)
+            self.assertIn("após :17", detail)
