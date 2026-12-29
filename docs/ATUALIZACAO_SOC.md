@@ -53,7 +53,7 @@ Após validar o plano, os painéis e o backup, em janela de manutenção, a opç
 
 Antes da primeira alteração o script grava o SQL de reversão com modo 0600. Para desfazer uma migração concluída, confira o conteúdo e use como root `mariadb --protocol=socket orbymon < /root/orbyflow-grafana-EXEMPLO/restore.sql`, substituindo o caminho pelo exibido. Isso devolve o SELECT geral. Em falha parcial o script tenta restaurar e conferir os privilégios originais. Se a reversão não for confirmada, compare o estado atual com o arquivo antes de executar qualquer instrução, pois o MariaDB confirma cada alteração separadamente.
 
-## Diagnóstico da conta do painel administrativo
+## Piloto da conta do painel administrativo
 
 Confirme o funcionamento do Grafana com conexões renovadas e dados recentes. Guarde o arquivo de reversão do Grafana separado dos backups do painel. Execute o diagnóstico como root na cópia verificada do repositório.
 
@@ -61,9 +61,24 @@ Confirme o funcionamento do Grafana com conexões renovadas e dados recentes. Gu
 /opt/orbymon/.venv/bin/python -IB scripts/pilot-admin-access.py --check
 ```
 
-O script aceita somente `--check`. Abre duas transações somente leitura no MariaDB local, uma por socket para conferir metadados e outra como `orbymon_admin@127.0.0.1` usando a configuração do instalador em `/etc/orbymon/admin.env`. Confere a identidade da conexão, verifica os privilégios de escrita das tabelas de usuários, falhas de login e auditoria e testa leituras com `LIMIT 0`. As tabelas privadas de CGNAT e NETMAP previstas são verificadas quando presentes e ficam fora do plano de alteração de `orbymon.*`.
+O modo `--check` abre duas transações somente leitura no MariaDB local, uma por socket para conferir metadados e outra como `orbymon_admin@127.0.0.1` usando a configuração do instalador em `/etc/orbymon/admin.env`. Confere a identidade da conexão, verifica os privilégios de escrita das tabelas de usuários, falhas de login e auditoria e testa leituras com `LIMIT 0`. As tabelas privadas de CGNAT e NETMAP previstas são verificadas quando presentes e ficam fora do plano de alteração de `orbymon.*`. Zero objetos privados significa que nenhuma das três tabelas previstas foi encontrada. Valide a configuração separadamente se a instalação usa esse módulo.
 
-Revise os objetos que perderiam leitura geral com atenção às integrações locais. O diagnóstico não grava dados, não envia notificações e não valida o fluxo completo de login e 2FA. Preserve uma sessão administrativa de recuperação ao testar futuramente a troca de permissões. Não compartilhe arquivos de credenciais, códigos de autenticação ou cookies.
+Revise os objetos que perderiam leitura geral com atenção às integrações locais. O diagnóstico não grava dados, não envia notificações e não valida o fluxo completo de login e 2FA. Não compartilhe arquivos de credenciais, códigos de autenticação ou cookies.
+
+### Aplicação e reversão da conta administrativa
+
+Use uma janela de manutenção com backup recuperável, sessão SSH de root aberta e sem alterações concorrentes de permissões, esquema ou versão. Confirme que o painel funciona antes da mudança. O piloto admite como exclusões os oito objetos internos de histórico comportamental, estado de regras, filas F2/F4 e controle de notificações. Interrompa se algum consumidor local usar a conta administrativa para esses objetos. Não execute o atualizador de frota nesta etapa.
+
+No piloto com 61 leituras previstas, 18 diretas e 43 a acrescentar, execute o bloco abaixo após revisar o diagnóstico. A quantidade de concessões precisa coincidir com o plano aprovado.
+
+```bash
+/opt/orbymon/.venv/bin/python -IB scripts/pilot-admin-access.py --apply --expect-grants 43 &&
+  /opt/orbymon/.venv/bin/python -IB scripts/pilot-admin-access.py --check
+```
+
+O script salva as instruções inversas em arquivo 0600 no diretório exclusivo informado. Confirma os SELECT individuais antes da revogação geral e confere o estado final em conexão nova. Não reinicia serviços. Verifique 61 leituras diretas, ausência do SELECT geral e oito recusas. Em outra sessão do navegador valide login com 2FA, registro de auditoria, SOC, histórico e consultas CGNAT disponíveis.
+
+Em falha durante a troca, o script tenta restaurar as permissões originais. Se a restauração não for confirmada, compare os privilégios atuais com as instruções inversas antes de prosseguir. Para desfazer uma **migração concluída**, revise o arquivo desta execução e use como root `mariadb --protocol=socket orbymon < /root/orbyflow-admin-sql-EXEMPLO/restore.sql` com o caminho real. Isso devolve a leitura geral anterior. Repita `--check` e confira o painel. O arquivo do Grafana é independente.
 
 ## MariaDB e reversão
 

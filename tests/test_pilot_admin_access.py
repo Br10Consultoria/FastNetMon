@@ -1,5 +1,5 @@
 """Diagnóstico do painel sem MariaDB, arquivos reais do piloto ou acesso de root."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, redirect_stderr
 import importlib.util
 import io
 from pathlib import Path
@@ -48,7 +48,17 @@ class AdminCheck(unittest.TestCase):
     def test_restricted_requires_direct_reads(self):
         with self.assertRaisesRegex(pilot.Stop, "faltando"):
             self.run_check(broad=False)
-        self.run_check(broad=False, extra=[(t, "SELECT", "NO") for t in pilot.REQUIRED])
+        reads = [(t, "SELECT", "NO") for t in pilot.REQUIRED]
+        with self.assertRaisesRegex(pilot.Stop, "ainda disponível"):
+            self.run_check(broad=False, extra=reads)
+
+        def deny(sql, args=()):
+            if "orby_behavior_chunks" in sql:
+                raise Exception(1142, "denied")
+
+        self.admin.execute.side_effect = deny
+        self.run_check(broad=False, extra=reads)
+        self.assertIn("Leituras internas recusadas: 1", self.log.getvalue())
         self.assertIn("SELECT geral em orbymon: não", self.log.getvalue())
         self.assertNotIn("revogação", self.log.getvalue())
 
@@ -85,3 +95,81 @@ class AdminCheck(unittest.TestCase):
             info.return_value.st_mode = stat.S_IFREG | 0o644
             with self.assertRaises(pilot.Stop):
                 pilot.credentials(path)
+
+
+class AdminMigration(unittest.TestCase):
+    def setUp(self):
+        self.root = MagicMock()
+        self.root.fetchall.return_value = [(1,)]
+        self.connect = MagicMock()
+        self.previous = pilot.State(pilot.REQUIRED | pilot.INTERNAL, set(), True,
+                                    {**pilot.AUTH_WRITES, "orby_health": {"SELECT"}}, frozenset())
+        self.missing = sorted(self.previous.catalog - self.previous.reads)
+        self.ready = self.previous._replace(
+            direct={t: self.previous.direct.get(t, set()) | {"SELECT"} for t in self.previous.catalog})
+        self.done = self.ready._replace(general=False)
+        self.check = MagicMock(return_value=self.previous)
+        self.snapshot = MagicMock()
+        self.backup = MagicMock()
+        overrides = patch.multiple(pilot, check=self.check, snapshot=self.snapshot, backup=self.backup)
+        overrides.start()
+        self.addCleanup(overrides.stop)
+        for context in [redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO())]:
+            context.__enter__()
+            self.addCleanup(context.__exit__, None, None, None)
+
+    def apply(self):
+        pilot.migrate(self.root, self.connect, len(self.missing))
+
+    def sql(self):
+        return [c.args[0] for c in self.root.execute.call_args_list if c.args[0].startswith(("GRANT", "REVOKE"))]
+
+    def test_only_admin_reads_then_revoke_and_new_connection(self):
+        self.check.side_effect = [self.previous, self.done]
+        self.snapshot.side_effect = [self.previous, self.ready]
+        self.apply()
+        self.assertEqual(self.connect.call_count, 2)
+        expected = [f"GRANT SELECT ON orbymon.{name} TO {pilot.ACCOUNT}" for name in self.missing]
+        self.assertEqual(self.sql(), expected + [f"REVOKE SELECT ON orbymon.* FROM {pilot.ACCOUNT}"])
+        self.backup.assert_called_once()
+        self.assertEqual(self.backup.call_args.args[0][-1][1], f"GRANT SELECT ON orbymon.* TO {pilot.ACCOUNT}")
+
+    def test_guard_plan_and_backup(self):
+        with self.assertRaisesRegex(pilot.Stop, "Quantidade"):
+            pilot.migrate(self.root, self.connect, len(self.missing) + 1)
+        self.check.return_value = self.previous._replace(present=self.previous.present | {"orby_extra"})
+        with self.assertRaisesRegex(pilot.Stop, "piloto"):
+            self.apply()
+        self.backup.assert_not_called()
+        self.check.return_value = self.previous
+        self.backup.side_effect = OSError()
+        with self.assertRaises(OSError):
+            self.apply()
+        self.assertEqual(self.sql(), [])
+
+    def test_changed_state_and_already_restricted(self):
+        self.snapshot.return_value = self.ready
+        with self.assertRaisesRegex(pilot.Stop, "mudaram"):
+            self.apply()
+        self.check.return_value = self.done
+        self.apply()
+        self.assertEqual(self.sql(), [])
+        self.backup.assert_called_once()
+
+    def test_failure_after_revoke_restores_general_before_new_grants_only(self):
+        self.check.side_effect = [self.previous, ConnectionError()]
+        self.snapshot.side_effect = [self.previous, self.ready, self.done, self.ready, self.previous]
+        with self.assertRaises(ConnectionError):
+            self.apply()
+        inverse = self.sql()[len(self.missing)+1:]
+        self.assertEqual(inverse[0], f"GRANT SELECT ON orbymon.* TO {pilot.ACCOUNT}")
+        self.assertEqual(inverse[1:], [f"REVOKE SELECT ON orbymon.{t} FROM {pilot.ACCOUNT}" for t in self.missing])
+
+    def test_partial_failure_does_not_revoke_general(self):
+        first = self.missing[0]
+        partial = self.previous._replace(direct={**self.previous.direct, first: self.ready.direct[first]})
+        self.snapshot.side_effect = [self.previous, partial, partial, self.previous]
+        with self.assertRaisesRegex(pilot.Stop, "individuais"):
+            self.apply()
+        self.assertEqual([q for q in self.sql() if q.startswith("REVOKE")],
+                         [f"REVOKE SELECT ON orbymon.{first} FROM {pilot.ACCOUNT}"])
