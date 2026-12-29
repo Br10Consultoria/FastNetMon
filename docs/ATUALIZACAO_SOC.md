@@ -80,6 +80,18 @@ O script salva as instruções inversas em arquivo 0600 no diretório exclusivo 
 
 Em falha durante a troca, o script tenta restaurar as permissões originais. Se a restauração não for confirmada, compare os privilégios atuais com as instruções inversas antes de prosseguir. Para desfazer uma **migração concluída**, revise o arquivo desta execução e use como root `mariadb --protocol=socket orbymon < /root/orbyflow-admin-sql-EXEMPLO/restore.sql` com o caminho real. Isso devolve a leitura geral anterior. Repita `--check` e confira o painel. O arquivo do Grafana é independente.
 
+## Diagnóstico do pipeline no piloto
+
+Como root, na cópia separada do commit verificado, execute apenas a simulação.
+
+```bash
+/opt/orbymon/.venv/bin/python -IB scripts/pilot-pipeline-access.py --check
+```
+
+O diagnóstico usa o socket local para ler metadados e abre uma conexão TCP nova com a conta de `/etc/orbymon/pipeline.env` em `127.0.0.1:3306`. Confere a instância, as leituras atuais com `LIMIT 0` e os direitos previstos pelo plano de `db-access.py` após retirar o acesso geral. Ambos os acessos usam transações somente leitura. O script não possui modo de aplicação.
+
+Compare os totais com o inventário local. Revise qualquer interrupção antes de prosseguir. Os nomes indicados para revisão são dependências a investigar e não autorizam concessões automáticas. A conferência de escrita usa apenas metadados dos módulos conhecidos, incluindo filas F2/F4, detectores, retenção e tabelas privadas presentes. A simulação preserva os direitos diretos existentes. Valide separadamente permissões adicionais, módulos personalizados e o funcionamento real da ingestão, das filas, do SOC e do CGNAT numa cópia isolada.
+
 ## MariaDB e reversão
 
 Novas instalações concedem privilégios por tabela. Para instalações existentes, revise primeiro o plano com o nome efetivo de `ORBYMON_DB_USER`. O padrão é `orbymon_writer`.

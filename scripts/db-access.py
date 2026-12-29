@@ -58,21 +58,27 @@ def query(sql):
     return [line.split("\t") for line in result.stdout.splitlines()]
 
 
-def plan(role, user, present, schema, direct, prepare):
-    if not re.fullmatch(r"[A-Za-z0-9_]+", user):
-        raise ValueError("Nome de conta inválido")
-    account = f"'{user}'@'127.0.0.1'"
+def additions(role, present, schema, direct, prepare):
+    """Direitos individuais novos, compartilhados pela simulação e pelo plano SQL."""
     read = {"grafana": GRAFANA, "admin": ADMIN, "writer": PIPELINE_READ}[role]
     writes = PIPELINE_WRITE if role == "writer" else set()
-    managed = {"SELECT", "INSERT", "UPDATE"} if role == "writer" else {"SELECT"}
     for table in sorted(present & read):
         desired = {"SELECT", "INSERT", "UPDATE"} if table in writes else {"SELECT"}
         # Migração só substitui direitos já existentes no schema.
         missing = (desired if prepare else desired & schema) - direct.get(table, set())
         if missing:
-            rights = ",".join(sorted(missing))
-            yield (f"GRANT {rights} ON orbymon.{table} TO {account}",
-                   f"REVOKE {rights} ON orbymon.{table} FROM {account}")
+            yield table, missing
+
+
+def plan(role, user, present, schema, direct, prepare):
+    if not re.fullmatch(r"[A-Za-z0-9_]+", user):
+        raise ValueError("Nome de conta inválido")
+    account = f"'{user}'@'127.0.0.1'"
+    managed = {"SELECT", "INSERT", "UPDATE"} if role == "writer" else {"SELECT"}
+    for table, missing in additions(role, present, schema, direct, prepare):
+        rights = ",".join(sorted(missing))
+        yield (f"GRANT {rights} ON orbymon.{table} TO {account}",
+               f"REVOKE {rights} ON orbymon.{table} FROM {account}")
     if not prepare and schema & managed:
         rights = ",".join(sorted(schema & managed))
         yield (f"REVOKE {rights} ON orbymon.* FROM {account}",
