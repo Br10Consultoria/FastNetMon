@@ -34,8 +34,8 @@
         "kind": "Panel",
         "spec": {
           "id": 10,
-          "title": "Saída suspeita: muitos destinos na mesma porta (48 h, amostrado)",
-          "description": "Clientes falando com dezenas de destinos em portas de SSH, Telnet, SMTP, SMB, RDP, SQL, SIP ou MikroTik (8291) costumam estar infectados ou sendo usados para spam/varredura — é o que gera denúncias. NetFlow 1:2048: o número real de destinos é maior.",
+          "title": "Saída para muitos destinos na mesma porta (48 h, amostrado)",
+          "description": "Destinos distintos por IP e porta em 48 horas. Verifique recorrência, flags TCP e tráfego de retorno. Serviços legítimos e IPs compartilhados podem alcançar muitos destinos.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -517,7 +517,7 @@
                       "spec": {
                         "editorMode": "code",
                         "format": "table",
-                        "rawSql": "SELECT COUNT(*) AS value FROM orby_attack_events WHERE $__timeFilter(event_time) AND direction='out' AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring})"
+                        "rawSql": "SELECT COUNT(*) AS value FROM orby_attack_events WHERE $__timeFilter(event_time) AND direction='out' AND detection<>'nat' AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring})"
                       }
                     },
                     "refId": "A",
@@ -613,7 +613,7 @@
                       "spec": {
                         "editorMode": "code",
                         "format": "table",
-                        "rawSql": "SELECT COUNT(DISTINCT IF(subscriber_ip='',local_ip,subscriber_ip)) AS value FROM orby_attack_events WHERE $__timeFilter(event_time) AND direction='out' AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring})"
+                        "rawSql": "SELECT COUNT(DISTINCT IF(subscriber_ip='',local_ip,subscriber_ip)) AS value FROM orby_attack_events WHERE $__timeFilter(event_time) AND direction='out' AND detection<>'nat' AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring})"
                       }
                     },
                     "refId": "A",
@@ -809,8 +809,8 @@
         "kind": "Panel",
         "spec": {
           "id": 7,
-          "title": "Top Mais originou ataques ",
-          "description": "Quem mais originou ataques no período. Eventos de regras de fluxo trazem pico de pps/taxa (amostrado); eventos das regras NAT (excesso de portas/alocações no A10, sem amostragem) não medem tráfego: para eles valem as colunas de portas e alocações NAT — sinal típico de varredura, flood ou malware no equipamento do assinante.",
+          "title": "Detecções de saída por IP",
+          "description": "Ocorrências de saída por IP. Uso de portas NAT é acompanhado separadamente nos painéis de capacidade.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -829,7 +829,7 @@
                       "spec": {
                         "editorMode": "code",
                         "format": "table",
-                        "rawSql": "SELECT IF(subscriber_ip='',local_ip,subscriber_ip) AS 'Assinante / IP',MAX(local_ip) AS 'IP público',MAX(pool) AS 'Pool',COUNT(*) AS 'Eventos',GROUP_CONCAT(DISTINCT rule_name ORDER BY rule_name SEPARATOR ', ') AS 'Tipos',MAX(IF(detection='nat',NULL,pps)) AS 'Pico pps',MAX(IF(detection='nat',NULL,mbps))*1000000 AS 'Pico taxa',MAX(CAST(JSON_VALUE(details,'$.active_ports') AS UNSIGNED)) AS 'Portas NAT ativas (máx)',MAX(CAST(JSON_VALUE(details,'$.allocs_per_min') AS UNSIGNED)) AS 'Alocações NAT/min (máx)',MIN(event_time) AS 'Primeiro (UTC)',MAX(event_time) AS 'Último (UTC)' FROM orby_attack_events WHERE $__timeFilter(event_time) AND direction='out' AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) GROUP BY IF(subscriber_ip='',local_ip,subscriber_ip) ORDER BY COUNT(*) DESC LIMIT 100"
+                        "rawSql": "SELECT IF(subscriber_ip='',local_ip,subscriber_ip) AS 'Assinante / IP',MAX(local_ip) AS 'IP público',MAX(pool) AS 'Pool',COUNT(*) AS 'Eventos',GROUP_CONCAT(DISTINCT rule_name ORDER BY rule_name SEPARATOR ', ') AS 'Tipos',MAX(IF(detection='nat',NULL,pps)) AS 'Pico pps',MAX(IF(detection='nat',NULL,mbps))*1000000 AS 'Pico taxa',MIN(event_time) AS 'Primeiro (UTC)',MAX(event_time) AS 'Último (UTC)' FROM orby_attack_events WHERE $__timeFilter(event_time) AND direction='out' AND detection<>'nat' AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) GROUP BY IF(subscriber_ip='',local_ip,subscriber_ip) ORDER BY COUNT(*) DESC LIMIT 100"
                       }
                     },
                     "refId": "A",
@@ -957,7 +957,7 @@
                       "spec": {
                         "editorMode": "code",
                         "format": "time_series",
-                        "rawSql": "SELECT $__timeGroupAlias(event_time,'1h'),rule_name AS metric,COUNT(*) AS value FROM orby_attack_events WHERE $__timeFilter(event_time) AND direction='out' AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) GROUP BY 1,rule_name ORDER BY 1"
+                        "rawSql": "SELECT $__timeGroupAlias(event_time,'1h'),rule_name AS metric,COUNT(*) AS value FROM orby_attack_events WHERE $__timeFilter(event_time) AND direction='out' AND detection<>'nat' AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) GROUP BY 1,rule_name ORDER BY 1"
                       }
                     },
                     "refId": "A",
@@ -1076,7 +1076,7 @@
                       "spec": {
                         "editorMode": "code",
                         "format": "table",
-                        "rawSql": "SELECT rule_name AS metric,COUNT(*) AS value FROM orby_attack_events WHERE $__timeFilter(event_time) AND direction='out' AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) GROUP BY rule_name"
+                        "rawSql": "SELECT rule_name AS metric,COUNT(*) AS value FROM orby_attack_events WHERE $__timeFilter(event_time) AND direction='out' AND detection<>'nat' AND (${ip:sqlstring}='' OR local_ip=${ip:sqlstring} OR subscriber_ip=${ip:sqlstring}) GROUP BY rule_name"
                       }
                     },
                     "refId": "A",

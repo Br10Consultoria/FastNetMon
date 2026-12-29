@@ -27,14 +27,11 @@ Ordem pensada para deixar **detecção e alarmes certeiros antes da mitigação*
 
 
 
-## Pendente para a revisão do Grafana e do painel administrativo
+## Em homologação — investigação por tipo de IP
 
-**Relatório e exportação de IPs por tipo de endereço.** Permitir gerar listas separadas de IPs privados e públicos, com a mesma seleção na tela e no CSV. Começar pelos painéis do Grafana e depois aplicar a mesma classificação na interface administrativa.
+O painel administrativo em `/trafego-portas` e os seis painéis de tráfego Huawei do Grafana permitem filtrar tipo e família por origem e destino. O Admin exporta evidências e listas de IPs únicos. Ver [critérios e limites](EVIDENCIAS-CGNAT-ATAQUES.md).
 
-- Permitir escolher o endereço de origem ou de destino, a família IPv4 ou IPv6 e o período. Preservar os demais filtros ao exportar. Em consultas NAT, identificar explicitamente o endereço observado antes ou depois da tradução quando disponível.
-- Proposta de categorias para validação com a operação: públicos unicast globais, privados (IPv4 RFC 1918 e IPv6 ULA), compartilhados CGNAT (`100.64.0.0/10`) e outros especiais. Separar valores ausentes ou inválidos. Não classificar automaticamente todo endereço fora das redes privadas como público.
-- Respeitar as permissões de CGNAT e a origem dos dados de cada painel. O filtro não deve conceder ao Grafana acesso a dados privados de assinantes. Não inferir titularidade pelo endereço.
-- Validar os limites de cada faixa, fluxos mistos com uma ponta pública e outra privada e a mesma seleção no Grafana, no painel e na exportação. Conferir um único cabeçalho no CSV, o conjunto de endereços e os totais, inclusive com paginação. Sinalizar qualquer limite de exportação.
+Pendências no piloto incluem conferir os filtros com dados reais e permissões por perfil, medir latência e avaliar a extensão a consultas com endereços pré e pós-NAT identificados.
 
 ## 5. Operação
 - Várias fontes (outros roteadores).

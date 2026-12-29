@@ -105,6 +105,15 @@ class DetectionTests(unittest.TestCase):
                         pps=4000, mbps=3, sources=300, syn=0.95, rport=22))
         self.assertEqual(len(found), 1)
         self.assertGreaterEqual(found[0]["remote_ips"], 300)
+        from fmn_filters import attacks, soc_triage
+        event = dict(found[0], event_time=START, severity="high", rule_name="Teste")
+        grouped = attacks.group_events([event])[0][0]
+        self.assertIn("SYN de saída persistente", soc_triage.assess(grouped)["label"])
+        event["details"].pop("matched_limits")
+        self.assertNotIn("SYN de saída persistente", soc_triage.assess(attacks.group_events([event])[0][0])["label"])
+        for sources, syn in ((1, 1), (50, 0.01)):
+            self.assertEqual(ev("OUT SYN flood ou varredura", rows(direction="out", proto="tcp",
+                                pps=5000, sources=sources, syn=syn, rport=23)), [])
 
     def test_reflector_detected_from_outbound_source_port(self):
         found = ev("OUT IP usado como refletor",

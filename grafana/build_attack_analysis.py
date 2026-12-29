@@ -2,7 +2,7 @@
 
 Vetores identificados pela análise automática (fmn_filters.attack_analysis), quem mais ataca (redes de origem),
 quem mais é atacado, ataques analisados um a um e os clientes suspeitos (ataques originados, C2/botnet,
-IPs de má reputação e abuso de portas NAT somados numa pontuação).
+IPs de má reputação e contexto operacional de NAT).
 Fontes: orby_attack_analysis, orby_attack_events, orby_threat_hits.
   python3 grafana/build_attack_analysis.py
 """
@@ -133,23 +133,23 @@ def build():
                        "orby_attack_analysis a ON a.event_id=e.event_id WHERE e.direction='in' AND "
                        "$__timeFilter(e.event_time) GROUP BY e.local_ip ORDER BY 3 DESC LIMIT 30", 22, 9),
                  22, 0, 12, 9), {"Pico": "bps"}),
-        units(at(table(10, "Clientes suspeitos (pontuação)",
+        units(at(table(10, "IPs para triagem (pontuação)",
                        "SELECT ent AS 'Cliente',SUM(o) AS 'Ataques originados',SUM(c) AS 'Contatos C2',SUM(r) AS "
-                       "'Má reputação',SUM(n) AS 'Alertas NAT',SUM(o)*3+SUM(c)*5+SUM(r)+SUM(n)*2 AS 'Pontuação',"
+                       "'Má reputação',SUM(n) AS 'Alertas NAT',SUM(o)*3+SUM(c)*5+SUM(r) AS 'Pontuação',"
                        "MAX(t) AS 'Último (UTC)' FROM ("
                        "SELECT IF(subscriber_ip<>'',subscriber_ip,local_ip) AS ent,COUNT(*) AS o,0 AS c,0 AS r,0 AS n,"
                        "MAX(event_time) AS t FROM orby_attack_events WHERE direction='out' AND detection IN "
                        "('flow','filter') AND $__timeFilter(event_time) GROUP BY 1 "
-                       "UNION ALL SELECT IF(subscriber_ip<>'',subscriber_ip,local_ip),0,0,0,COUNT(*),MAX(event_time) "
+                       "UNION ALL SELECT IF(subscriber_ip<>'',subscriber_ip,local_ip),0,0,0,COUNT(*),NULL "
                        "FROM orby_attack_events WHERE detection='nat' AND $__timeFilter(event_time) GROUP BY 1 "
                        "UNION ALL SELECT cpe_ip,0,COUNT(*),0,0,MAX(last_seen) FROM orby_threat_hits WHERE "
-                       "category='bot' AND last_seen>=$__timeFrom() GROUP BY 1 "
+                       "category='bot' AND $__timeFilter(last_seen) GROUP BY 1 "
                        "UNION ALL SELECT cpe_ip,0,0,COUNT(*),0,MAX(last_seen) FROM orby_threat_hits WHERE "
-                       "category='reputacao' AND last_seen>=$__timeFrom() GROUP BY 1) x GROUP BY ent ORDER BY 6 DESC "
+                       "category='reputacao' AND $__timeFilter(last_seen) GROUP BY 1) x GROUP BY ent HAVING SUM(o)+SUM(c)+SUM(r)>0 ORDER BY 6 DESC "
                        "LIMIT 50", 22, 9,
-                       "Soma dos sinais de equipamento infectado ou abusivo por cliente (assinante do CGNAT ou IP "
-                       "dedicado): ataque originado vale 3, contato com C2 vale 5, alerta de NAT vale 2, IP de má "
-                       "reputação vale 1. Primeiros da lista = candidatos a contato do suporte."),
+                       "Detecção de saída vale 3 pontos, contato C2 vale 5 e reputação vale 1. "
+                       "NAT é contexto operacional e vale zero. Um IP pode ser compartilhado. "
+                       "A pontuação orienta a investigação e não identifica um assinante."),
                  22, 12, 12, 9), {}),
         units(at(table(11, "Ocorrências e evidências (inclui eventos não analisados)",
                        EVENTS_SQL.replace("__DIRECTION__", DIR % "e."),

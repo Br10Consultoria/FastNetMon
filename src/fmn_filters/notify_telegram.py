@@ -217,12 +217,12 @@ class Formatter:
         sev = SEVERITY_PT.get(ev["severity"], ev["severity"])
         if ev["detection"] == "nat":
             details = json.loads(ev["details"] or "{}")
-            body = [self.header("📤", "Assinante com excesso de conexões (NAT A10)") + " · " + sev,
+            body = [self.header("📊", "Capacidade NAT A10 · uso de portas") + " · " + sev,
                     "<b>%s</b>" % e(ev["rule_name"]),
                     "Assinante: <code>%s</code>" % e(ev["subscriber_ip"] or ev["local_ip"]),
-                    "Alocações de porta: %s/min · portas ativas: %s" % (details.get("allocs_per_min", "?"),
+                    "Alocações de porta: %s/min · portas ativas estimadas: %s" % (details.get("allocs_per_min", "?"),
                                                                        details.get("active_ports", "?")),
-                    "Sinal de varredura, flood ou malware no equipamento do cliente."]
+                    "Indicador operacional. Confira capacidade e rotatividade de sessões no A10. O uso de portas isolado não comprova abuso."]
             if details.get("top_portas"):
                 body.insert(-1, "Saída do assinante (amostrada): " + ", ".join(
                     "%s/%s %d destinos" % (e(str(t["protocolo"])), e(str(t["porta"])), t["destinos"])
@@ -306,6 +306,20 @@ class Formatter:
         body.append("Início: %s" % self.local(ev["event_time"]))
         return "\n".join(body) + self.link(entity_of(ev), ev["event_time"])
 
+    def outbound_update(self, inc, title, now=None):
+        # Incidentes legados não têm detection e podem ser contadores operacionais.
+        peak = (" · pico %s · %s" % (fmt_rate(inc["peak_bps"]), fmt_pps(inc["peak_pps"]))
+                if inc["peak_bps"] or inc["peak_pps"] else "")
+        elapsed = (now or inc["last_seen"] + timedelta(minutes=1)) - inc["first_seen"]
+        return "\n".join([self.header("📊", title) + " · " + fmt_duration(elapsed), html.escape(inc["rule_name"]),
+                          "IP: <code>%s</code>%s" % (html.escape(inc["local_ip"]),
+                              " · assinante <code>%s</code>" % html.escape(inc["subscriber_ip"])
+                              if inc["subscriber_ip"] and inc["subscriber_ip"] != inc["local_ip"] else ""),
+                          "Primeira observação: %s" % self.local(inc["first_seen"]),
+                          "Observações agrupadas: %d" % inc["events"] + peak,
+                          "Última observação: %s" % self.local(inc["last_seen"])]) + self.link(
+                              entity_of(inc), inc["last_seen"])
+
     def reminder(self, inc, now):
         if is_c2_incident(inc):
             return "\n".join([
@@ -319,6 +333,8 @@ class Formatter:
                 "Última observação: %s" % self.local(inc["last_seen"]),
                 "Indicador de ameaça, não comprova infecção.",
             ]) + self.link(inc["subscriber_ip"] or inc["local_ip"], inc["last_seen"])
+        if inc.get("direction") == "out":
+            return self.outbound_update(inc, "Ocorrência de saída em acompanhamento", now)
         return "\n".join([
             self.header("⏳", "Ataque ainda em andamento") + " · há " + fmt_duration(now - inc["first_seen"]),
             "<b>%s</b>" % html.escape(inc["rule_name"]),
@@ -342,6 +358,8 @@ class Formatter:
                 "Detecções agrupadas: %d" % inc["events"],
                 "Sem novas detecções não confirma que o dispositivo esteja seguro.",
             ])
+        if inc.get("direction") == "out":
+            return self.outbound_update(inc, "Ocorrência de saída sem novas detecções")
         return "\n".join([
             self.header("✅", "Ataque encerrado"),
             "<b>%s</b>" % html.escape(inc["rule_name"]),
@@ -354,7 +372,7 @@ class Formatter:
         ])
 
     def overflow(self, count):
-        return self.header("⚠️", "Muitos ataques simultâneos") + \
+        return self.header("⚠️", "Muitas ocorrências simultâneas") + \
             "\n%d detecções novas além das mostradas. Veja o painel F4." % count
 
 

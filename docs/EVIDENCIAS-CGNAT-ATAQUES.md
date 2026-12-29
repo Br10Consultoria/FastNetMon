@@ -6,7 +6,7 @@
 - `orby_attack_analysis`: análise complementar com vetor/ASN/portas a partir dos arquivos NetFlow da janela. O processador automático só busca `detection='flow'`, nas últimas 6 h por padrão; filtros e NAT são mostrados como evidências separadas.
 - Se os arquivos nfcapd da janela sumiram, não se consegue reconstruir vetor e ASN retroativamente. Nenhum campo sem evidência é inventado.
 - `orby_filter_rule_state`: último minuto avaliado, taxa e estado **atual**. `orby_filter_incidents`: último incidente, que pode ser de uma data antiga.
-- Pontuação de cliente é apenas **heurística**: ataque originado 3, C2 5, reputação 1, NAT 2. Não representa grau de culpabilidade nem certeza de botnet.
+- Pontuação de cliente é apenas **heurística**: ataque originado 3, C2 5, reputação 1, NAT 0 (somente contexto operacional). Não representa grau de culpabilidade nem certeza de botnet.
 
 ## Excesso de portas CGNAT não é ataque confirmado
 
@@ -55,3 +55,19 @@ Veja a configuração sem exibir tokens:
     sudo journalctl -u orbymon-calibrate.service -n 30 --no-pager
 
 Interpretar as taxas NetFlow à luz do fator de amostragem configurado no Huawei, e verificar o nfdump instalado. Nenhuma estimativa NetFlow deve ser apresentada como medição direta do A10.
+
+## Critérios combinados no F4
+
+Em **Ocorrências de segurança**, a consulta padrão exclui os registros de capacidade NAT. Selecione **Capacidade NAT** para consultá-los ou **Todas as ocorrências** para incluir o histórico operacional junto às detecções. O CSV segue a seleção. O ranking do Grafana e o resumo semanal preservam a contagem de NAT como contexto, sem pontuá-la. Um IP que só tem eventos NAT fica fora do ranking. Os alertas de capacidade continuam disponíveis.
+
+A opção **F4 · critérios combinados por 2 min ou mais** exige que o evento tenha pelo menos dois limites satisfeitos juntos em cada minuto da janela, na mesma chave de agregação da regra. Os novos eventos F4 registram esses critérios em `details.matched_limits`. Os picos de eventos antigos não permitem provar simultaneidade. O filtro não reclassifica nem apaga esses registros.
+
+Por exemplo, uma regra TCP de saída pode exigir taxa de pacotes, diversidade de destinos e proporção de SYN durante dois minutos consecutivos. Apenas o número da porta, o volume de alocações ou o IP compartilhado não justificam atribuição de abuso. A agregação F4 é distinta do alarme de filtro Telnet. Neste último, a origem com maior taxa pode mudar entre minutos. Correlacione destinos e origem antes de atribuir atividade a um assinante.
+
+## IPs observados na borda Huawei
+
+Em **Tráfego por portas**, selecione período UTC, sentido, protocolo, tipo e família de cada ponta. A combinação de origem privada e destino público seleciona apenas registros que satisfazem ambos os filtros. A classe pública é uma classificação por prefixo e não verifica anúncio BGP. A faixa compartilhada RFC 6598 fica separada das redes privadas RFC 1918 e ULA. Endereços de documentação, multicast, link-local e outras reservas ficam em especiais.
+
+O CSV de evidências preserva os grupos e acrescenta as classes. O CSV de IPs únicos soma registros por endereço da ponta escolhida, inclusive os grupos fora dos 500 exibidos. Mais de 5.000 grupos exigem refinar a consulta. Para valores inválidos use o CSV de evidências. A exportação refaz a consulta e pode refletir dados recebidos depois da exibição.
+
+No Grafana, os seletores de tipo e família se aplicam aos seis gráficos e rankings de tráfego de **Portas, scans e investigação**. Os rankings continuam limitados a 100 IPs por volume agrupados por IP e ASN. Achados de scan e cobertura usam outras fontes. Para a lista única use o Admin. A consulta usa a posição de observação do exportador, sem consultar mapeamentos de assinantes.

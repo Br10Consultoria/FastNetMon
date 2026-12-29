@@ -3,6 +3,7 @@ import argparse,copy,json
 from pathlib import Path
 from build_asn_groups import MY,CH,target
 from build_transit_networks import groups_for,contains,variable
+from fmn_filters import ip_class
 from fmn_filters.bidir_config import read_config,load_profile
 from organize_dashboards import validated_admin_url
 ROOT=Path(__file__).resolve().parents[1]
@@ -14,7 +15,7 @@ def build(ch,cfg,profile,admin_url=""):
     d=json.loads((ROOT/"grafana"/"dashboards"/"orbyflow-huawei-live.json").read_text())
     series_template=next(p for p in d["panels"] if p["type"]=="timeseries")
     table_template=next(p for p in d["panels"] if p["title"]=="Top portas TCP/UDP")
-    d.update(uid="orbyflow-portas-scans",title="Portas, scans e investigação",description="Tráfego observado nas bordas Huawei. Cadastro atual de prefixos; não são ataques confirmados.",editable=False,version=1,refresh="1m",time={"from":"now-1h","to":"now"},panels=[])
+    d.update(uid="orbyflow-portas-scans",title="Portas, scans e investigação",description="Tráfego observado nas bordas Huawei. Tipo e família filtram os seis painéis de tráfego. Achados e cobertura dos detectores são independentes.",editable=False,version=1,refresh="1m",time={"from":"now-1h","to":"now"},panels=[])
     d["templating"]={"list":[variable("sentido","Sentido",[("Saída","out"),("Entrada","in")]),variable("rede","Rede",[("Todas monitoradas","all")]+[(n,str(i)) for i,(n,_) in enumerate(groups)]),variable("proto","Protocolo",[("TCP + UDP","all"),("TCP","tcp"),("UDP","udp")]),{"type":"textbox","name":"porta","label":"Porta destino (all ou número)","query":"all","current":{"text":"all","value":"all"},"hide":0,"skipUrlSync":False}]}
     for name,label in (("src_ip","IP origem (vazio = todos)"),("dst_ip","IP destino (vazio = todos)"),("iface","ifIndex entrada/saída (vazio = todos)")):
         d["templating"]["list"].append({"type":"textbox","name":name,"label":label,"query":"","current":{"text":"","value":""},"hide":0,"skipUrlSync":False})
@@ -33,6 +34,14 @@ def build(ch,cfg,profile,admin_url=""):
     iface_cast=lambda col: "toString("+col+")" if ch else "CAST("+col+" AS CHAR)"
     where+=" AND (${src_ip:sqlstring}='' OR src_ip=${src_ip:sqlstring}) AND (${dst_ip:sqlstring}='' OR dst_ip=${dst_ip:sqlstring})"
     where+=" AND (${iface:sqlstring}='' OR "+iface_cast("input_if")+"=${iface:sqlstring} OR "+iface_cast("output_if")+"=${iface:sqlstring})"
+    for side, label in (("src", "origem"), ("dst", "destino")):
+        for suffix, title, choices in (("_class", "Tipo", ip_class.CHOICES), ("_family", "Família", ip_class.FAMILIES)):
+            name = side + suffix
+            d["templating"]["list"].append(variable(name, f"{title} de {label} (tráfego)",
+                                                     [(v,k) for k,v in choices.items()]))
+            value = "$" + "{" + name + ":sqlstring}"
+            expr = ip_class.expression(side + "_ip", ch, suffix == "_family")
+            where += f" AND ({value}='all' OR {expr}={value})"
     if not ch:
         where=where.replace("$__timeFilter(bucket_utc)","bucket_utc >= TIMESTAMPADD(SECOND,$__unixEpochFrom(),'1970-01-01 00:00:00') AND bucket_utc <= TIMESTAMPADD(SECOND,$__unixEpochTo(),'1970-01-01 00:00:00')")
     cutoff="toStartOfMinute(now('UTC') - INTERVAL 3 MINUTE)" if ch else "DATE_FORMAT(UTC_TIMESTAMP() - INTERVAL 3 MINUTE,'%Y-%m-%d %H:%i:00')"

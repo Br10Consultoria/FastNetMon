@@ -4,6 +4,8 @@
 <p class="muted">Sinais de segurança <b>recebidos</b> (contra a rede) e <b>originados</b> (saindo de clientes), num só lugar.
 Eventos repetidos da mesma regra/alvo são agrupados em uma ocorrência com início, fim e pico. Combine os filtros e clique numa ocorrência para ver
 origem, destino, portas, IP privado do assinante e os IPs remotos.</p>
+<p class="muted">O filtro combinado exige pelo menos dois critérios simultâneos em cada minuto da janela F4.
+Eventos antigos sem esse registro continuam na consulta geral. Acompanhe uso de portas em Capacidade NAT.</p>
 <form method="get" class="card" autocomplete="off">
   <div class="grid">
     <label>Início <input name="inicio" value="{{ form.inicio }}" placeholder="padrão: 24 h antes do fim"></label>
@@ -19,9 +21,11 @@ origem, destino, portas, IP privado do assinante e os IPs remotos.</p>
     <label>Protocolo <select name="proto">{% for p in ('', 'tcp', 'udp', 'icmp', 'gre', 'esp') %}<option value="{{ p }}" {{ 'selected' if form.proto==p }}>{{ p or 'todos' }}</option>{% endfor %}</select></label>
     <label>Regra <select name="regra"><option value="">todas</option>{% for r in rules %}<option {{ 'selected' if form.regra==r }}>{{ r }}</option>{% endfor %}</select></label>
     <label>Severidade mínima <select name="sev"><option value="">todas</option>{% for s, n in (('warning','aviso'),('high','alta'),('critical','crítica')) %}<option value="{{ s }}" {{ 'selected' if form.sev==s }}>{{ n }}</option>{% endfor %}</select></label>
-    <label>Tipo de detecção <select name="tipo"><option value="">todos</option>
+    <label>Tipo de detecção <select name="tipo"><option value="">Segurança (sem consumo NAT)</option>
+      <option value="all" {{ 'selected' if form.tipo=='all' }}>Todas as ocorrências, inclusive NAT</option>
+      <option value="combined" {{ 'selected' if form.tipo=='combined' }}>F4 · critérios combinados por 2 min ou mais</option>
       <option value="flow" {{ 'selected' if form.tipo=='flow' }}>tráfego (NetStream)</option>
-      <option value="nat" {{ 'selected' if form.tipo=='nat' }}>portas NAT (log do A10)</option>
+      <option value="nat" {{ 'selected' if form.tipo=='nat' }}>Capacidade NAT (operacional, A10)</option>
       <option value="filter" {{ 'selected' if form.tipo=='filter' }}>alarmes por filtro</option>
       <option value="c2" {{ 'selected' if form.tipo=='c2' }}>C2/botnet (listas de ameaças)</option></select></label>
     <label>Fuso <select name="tz">{% for z in tz_choices %}<option {{ 'selected' if form.tz==z }}>{{ z }}</option>{% endfor %}</select></label>
@@ -208,7 +212,7 @@ origem, destino, portas, IP privado do assinante e os IPs remotos.</p>
     {% for x in attacks %}
     <tr>
       <td>{{ ts(x.start, tz) }}<br><small class="muted">{{ x.minutes }} min{% if x.events > 1 %} · {{ x.events }} eventos{% endif %}</small></td>
-      <td>{{ 'recebido' if x.direction=='in' else 'originado' }}</td>
+      <td>{{ 'Operacional NAT' if x.detection=='nat' else 'recebido' if x.direction=='in' else 'originado' }}</td>
       <td><code>{{ x.origem }}</code></td>
       <td><code>{{ x.destino }}</code></td>
       <td>{% if x.detection == 'nat' and not x.protocol %}

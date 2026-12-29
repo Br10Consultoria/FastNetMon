@@ -5,6 +5,7 @@ from ipaddress import ip_network,ip_address
 import csv
 from io import StringIO
 from .scan_watch import networks
+from . import ip_class
 
 FIELDS=("src_ip","dst_ip","protocol","port","input_if","output_if","src_asn","dst_asn","src_name","dst_name","src_country","dst_country","records","bytes","packets","first","last")
 CAP=5000
@@ -34,7 +35,14 @@ def parse(form,labels):
     if not timedelta(0)<end-start<=timedelta(hours=24 if exact else 6): raise ValueError("Até 6h ou 24h com IP exato")
     country=form.get("country","").strip().upper()
     if country and (len(country)!=2 or not country.isascii() or not country.isalpha()): raise ValueError("País: código ISO de 2 letras")
-    return dict(start=start,end=end,src=src,dst=dst,direction=d,protocol=p,group=group,port=integer(form.get("port"),65535),asn=integer(form.get("asn"),4294967295),country=country,iface=integer(form.get("iface"),4294967295))
+    filters = {}
+    for side in ("src", "dst"):
+        for suffix, choices in (("_class", ip_class.CHOICES), ("_family", ip_class.FAMILIES)):
+            key = side + suffix
+            filters[key] = form.get(key) or "all"
+            if filters[key] not in choices:
+                raise ValueError("Tipo ou família de IP inválido")
+    return dict(**filters,start=start,end=end,src=src,dst=dst,direction=d,protocol=p,group=group,port=integer(form.get("port"),65535),asn=integer(form.get("asn"),4294967295),country=country,iface=integer(form.get("iface"),4294967295))
 
 def cidrs(col,nets,args):
     parts=[]
@@ -61,6 +69,11 @@ def build_query(cfg,nets,o):
     local,remote=("dst","src") if o["direction"]=="in" else ("src","dst")
     where=[BASE,face(cfg,o["direction"],a),"protocol IN ('tcp','udp','6','17')","dst_port>0",cidrs(local+"_ip",[n for n,l in nets if not o["group"] or l==o["group"]],a)]
     for k in ("src","dst"):
+        for suffix in ("_class", "_family"):
+            choice = o.get(k + suffix, "all")
+            if choice != "all":
+                where.append(ip_class.expression(k + "_ip", family=suffix == "_family") + "=%s")
+                a.append(choice)
         if o[k]: where.append(cidrs(k+"_ip",[o[k]],a))
     if o["protocol"]!="both":
         where.append("protocol IN (%s,%s)");a.extend((o["protocol"],"6" if o["protocol"]=="tcp" else "17"))
@@ -105,6 +118,8 @@ def report(q,cfg,profile,o):
     ports=defaultdict(lambda:[0.,0.,0,set()])
     asns=defaultdict(lambda:[0.,0,set(),set()])
     for r in rows:
+        for key in ("src", "dst"):
+            r[key + "_class"] = ip_class.classify(r[key + "_ip"])
         ip=ip_address(r[side+"_ip"])
         r["network"]=next((l for n,l in nets if ip.version==n.version and ip in n),"Não classificado")
         k=(r["src_ip"],r["dst_ip"],r["protocol"])
@@ -134,12 +149,24 @@ def report(q,cfg,profile,o):
         recurrence=sorted(recurrence,key=lambda x:x[0],reverse=True)[:100]
     return dict(rows=rows,sources=len({r["src_ip"] for r in rows}),destinations=len({r["dst_ip"] for r in rows}),records=records,mbps=sum(float(r["bytes"]) for r in rows)*8/secs/1e6,pps=sum(float(r["packets"]) for r in rows)/secs,rank=rank[:30],asrank=asrank[:30],pairs=len(pairs),checked=len(checked),reverse=len(rev),reverse_error=reverse_error,recurrence=recurrence,recurrence_error=recurrence_error)
 
-def export(result):
+def export(result, side=None):
     out=StringIO(newline="");w=csv.writer(out,delimiter=";")
-    cols=FIELDS+("network","reverse","reverse_records","reverse_bytes")
+    if side in ("src", "dst"):
+        col = side + "_ip"
+        w.writerow([col, "tipo", "familia", "registros"])
+        totals = defaultdict(int)
+        for row in result["rows"]:
+            value = row[col]
+            if ip_class.classify(value) == "invalid":
+                raise ValueError("Seleção com IP ausente ou inválido. Use o CSV de evidências.")
+            totals[ip_address(value)] += int(row["records"])
+        for ip in sorted(totals, key=lambda v: (v.version, int(v))):
+            w.writerow([str(ip), ip_class.classify(str(ip)), ip.version, totals[ip]])
+        return "\ufeff"+out.getvalue()
+    cols=FIELDS+("network","reverse","reverse_records","reverse_bytes","src_class","dst_class")
     w.writerow(cols)
     def safe(v):
         s="" if v is None else str(v)
         return "'"+s if s.lstrip().startswith(("=","+","-","@","\t","\r")) else s
-    for r in result["rows"]: w.writerow([safe(r[c]) for c in cols])
+    for r in result["rows"]: w.writerow([safe(r.get(c)) for c in cols])
     return "\ufeff"+out.getvalue()

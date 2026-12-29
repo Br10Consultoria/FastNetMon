@@ -44,7 +44,7 @@ def parse_filters(args, now, parse_time, tz, customers=()):
          ("inicio", "fim", "sentido", "ip", "cliente", "remoto", "porta", "proto", "regra", "sev", "tipo")}
     f["sentido"] = f["sentido"] if f["sentido"] in ("in", "out") else ""
     f["sev"] = f["sev"] if f["sev"] in SEV_RANK else ""
-    f["tipo"] = f["tipo"] if f["tipo"] in ("flow", "nat", "c2", "filter") else ""
+    f["tipo"] = f["tipo"] if f["tipo"] in ("flow", "nat", "c2", "filter", "combined") else ""
     end = parse_time(f["fim"], tz) if f["fim"] else now
     start = parse_time(f["inicio"], tz) if f["inicio"] else end - timedelta(days=1)
     if start is None or end is None:
@@ -87,7 +87,12 @@ def _event_where(f):
     if f["sentido"]:
         where.append("direction=%s")
         params.append(f["sentido"])
-    if f["tipo"]:
+    if f.get("security_only"):
+        where.append("detection<>'nat'")
+    if f["tipo"] == "combined":
+        where.append("detection='flow' AND JSON_LENGTH(details,'$.matched_limits')>=2 "
+                     "AND CAST(JSON_VALUE(details,'$.minutes') AS UNSIGNED)>=2")
+    elif f["tipo"]:
         where.append("detection=%s")
         params.append(f["tipo"])
     if f["sev"]:
@@ -187,6 +192,10 @@ def _new(k, e):
 
 def _merge(a, e):
     d = e["details"]
+    if e["detection"] == "flow":
+        # Preserva a combinação de um único evento, sem unir condições de janelas distintas.
+        a["matched_limits"] = d.get("matched_limits") or []
+        a["matched_minutes"] = d.get("minutes")
     a["last"] = max(a["last"], e["event_time"])
     a["events"] += 1
     if SEV_RANK.get(e["severity"], 0) > SEV_RANK.get(a["severity"], 0):
@@ -521,7 +530,9 @@ def summary_text(d, fmt_ts, identify=None):
     """Texto curto para explicar o ataque (cliente, equipe ou resposta de denuncia)."""
     k, a, fl = d["key"], d["attack"], d["flows"]
     sent = "recebido" if k["direction"] == "in" else "originado"
-    L = ["Ataque %s — regra %s" % (sent, k["rule"] or "?")]
+    operational = a and a["detection"] == "nat"
+    L = [("Uso de portas NAT — indicador operacional" if operational else "Ocorrência de segurança " + sent)
+         + " — regra " + (k["rule"] or "?")]
     who = SCOPE_PT.get(k["scope"], k["scope"])
     L.append("IP da rede: %s (%s)%s" % (k["entity"], who, (" — " + identify) if identify else ""))
     if a and a.get("publics_top") and k["entity_col"] == "subscriber_ip":
@@ -539,15 +550,15 @@ def summary_text(d, fmt_ts, identify=None):
         lbl = "porta de origem" if k["direction"] == "in" else "porta de destino"
         svc = p["servico"]
         L.append("Principal: %s %s %s%s" % (p["protocol"], lbl, port or "variável", (" (%s)" % svc) if svc else ""))
-        if k["direction"] == "in" and p["protocol"] == "udp" and int(p["remote_port"] or 0) in AMPLIFIERS:
-            L.append("Padrão de ataque de amplificação %s: servidores %s abertos na internet respondendo para o IP "
-                     "(os IPs de origem são refletores, não o atacante real)." % (svc, svc))
+        if not operational and k["direction"] == "in" and p["protocol"] == "udp" and int(p["remote_port"] or 0) in AMPLIFIERS:
+            L.append("Para investigar possível amplificação %s, verifique assimetria do tráfego, "
+                     "volume e diversidade de origens. A porta sozinha não confirma reflexão." % svc)
         if k["direction"] == "out" and int(p["remote_port"] or 0) in (22, 23, 2323):
-            L.append("Padrão de varredura %s para muitos destinos: típico de equipamento infectado (botnet)."
-                     % (svc or ""))
+            L.append("A porta de destino isolada não comprova varredura. Verifique SYN sem ACK, "
+                     "destinos distintos e persistência para a mesma origem.")
     if fl and fl["totais"].get("remotos"):
         L.append("IPs remotos distintos nos fluxos amostrados: %d" % int(fl["totais"]["remotos"]))
-    L.append("Valores estimados a partir de NetFlow amostrado (1:2048).")
+    L.append("Taxas de tráfego estimadas por amostragem.")
     return "\n".join(L)
 
 

@@ -52,7 +52,13 @@ class FormatTests(unittest.TestCase):
         nat = self.fmt.opened(event(detection="nat", rule_name="NAT taxa de alocacao de portas", direction="out",
                                     scope="cgnat_private", details=json.dumps({"allocs_per_min": 9000,
                                                                                "active_ports": 3000})))
-        self.assertIn("excesso de conexões", nat)
+        self.assertIn("Capacidade NAT", nat)
+        self.assertNotIn("malware", nat)
+        inc = dict(direction="out", peak_bps=0, peak_pps=0, rule_name="Capacidade", local_ip="100.64.0.1",
+                   subscriber_ip="", events=3, first_seen=datetime(2025, 12, 31), last_seen=datetime(2026, 1, 1))
+        for msg in (self.fmt.reminder(inc, inc["last_seen"]), self.fmt.closed(inc)):
+            self.assertIn("Ocorrência", msg)
+            self.assertNotIn("Ataque", msg)
         self.assertIn("9000/min", nat)
 
     def test_c2_open_reports_evidence_not_zero_rate(self):

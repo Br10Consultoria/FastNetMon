@@ -1,9 +1,8 @@
-"""Gera o dashboard "CGNAT - Assinantes (portas e abuso)" (grafana/dashboards/orbyflow-cgnat-assinantes.json).
+"""Gera o dashboard "CGNAT - Assinantes (capacidade e portas)" (grafana/dashboards/orbyflow-cgnat-assinantes.json).
 
 Separado do dashboard de capacidade dos IPs publicos: aqui o foco e o ASSINANTE (IP privado).
   - quem ocupa muitas portas e quanto do IP publico dele isso representa (sem cota no A10, esgota os vizinhos);
-  - rotatividade (alocacoes/min sobre portas abertas): alta = abre e fecha sem parar (bot, varredura);
-    baixa com muitas portas = conexoes longas (P2P, muitos dispositivos);
+  - rotatividade de portas como indicador de capacidade e ocupação.
   - alertas de NAT da deteccao;
   - um assinante escolhido no filtro: portas, alocacoes e para quais portas/destinos ele sai (fluxos amostrados).
 Fontes: orby_nat_heavy_minute, orby_nat_user_minute, orby_attack_events (detection='nat') e orby_flow_minute.
@@ -52,16 +51,13 @@ def build():
                  "FROM orby_nat_heavy_minute h LEFT JOIN orby_nat_user_minute u ON u.inside_ip=h.inside_ip AND "
                  "u.bucket_utc=h.bucket_utc WHERE h.%s ORDER BY GREATEST(h.tcp_ports,h.udp_ports) DESC LIMIT 50"
                  % LAST_H, 0, 10,
-                 "Rotatividade = portas novas por minuto sobre as portas abertas. Alta (dezenas de %) = abre e fecha "
-                 "sem parar: típico de bot/varredura. Baixa com muitas portas = conexões longas (P2P, muitos "
-                 "aparelhos). Para ver um assinante, digite o IP no filtro do topo.", "Ocupa do IP (%)"), 5, h=10),
+                 "Alocações por minuto em relação às portas abertas estimadas. A rotatividade varia com o uso de aplicações e a quantidade de dispositivos.", "Ocupa do IP (%)"), 5, h=10),
         at(table(6, "Pico no período por assinante",
                  "SELECT inside_ip AS 'Assinante (IP privado)',MAX(public_ip) AS 'IP público',"
                  "MAX(GREATEST(tcp_ports,udp_ports)) AS 'Portas (máx)',MAX(share_pct) AS 'Ocupa do IP (máx %%)',"
                  "SUM(GREATEST(tcp_ports,udp_ports)>=10000) AS 'Minutos com 10 mil+',COUNT(*) AS 'Minutos com 1.000+' "
                  "FROM orby_nat_heavy_minute WHERE $__timeFilter(bucket_utc) GROUP BY inside_ip ORDER BY 3 DESC LIMIT 50",
-                 0, 10, "Quem passa mais tempo com muitas portas: candidato a contato do suporte (equipamento "
-                 "infectado, P2P) ou a uma cota por assinante no A10.", "Ocupa do IP (máx %)"), 15, h=10),
+                 0, 10, "Compare o pico e a duração com a capacidade disponível no pool e as cotas configuradas no A10.", "Ocupa do IP (máx %)"), 15, h=10),
         series(7, "Portas abertas — 10 assinantes que mais ocupam",
                "SELECT $__timeGroupAlias(h.bucket_utc,'1m'),h.inside_ip AS metric,GREATEST(h.tcp_ports,h.udp_ports) "
                "AS value FROM orby_nat_heavy_minute h JOIN (SELECT inside_ip FROM orby_nat_heavy_minute WHERE "
@@ -72,8 +68,8 @@ def build():
                "orby_nat_user_minute u JOIN (SELECT inside_ip FROM orby_nat_user_minute WHERE $__timeFilter(bucket_utc) "
                "GROUP BY inside_ip ORDER BY SUM(allocs) DESC LIMIT 10) t ON t.inside_ip=u.inside_ip WHERE "
                "$__timeFilter(u.bucket_utc) ORDER BY 1", 33,
-               desc="Muitas alocações por minuto, sustentadas, indicam conexões novas em massa (varredura, bot)."),
-        at(table(9, "Alertas de NAT (detecção)",
+               desc="Alocações indicam demanda por portas. Confira liberações e sessões no equipamento."),
+        at(table(9, "Alertas operacionais de capacidade NAT",
                  "SELECT event_time AS 'Hora',rule_name AS 'Regra',severity AS 'Severidade',subscriber_ip AS "
                  "'Assinante',COALESCE(JSON_VALUE(details,'$.public_ips[0]'),'') AS 'IP público',"
                  "CAST(JSON_VALUE(details,'$.allocs_per_min') AS UNSIGNED) AS 'Alocações/min',"
@@ -98,8 +94,7 @@ def build():
                  "'Destinos distintos',SUM(packets) AS 'Pacotes (estim.)',SUM(bytes) AS 'Bytes (estim.)' FROM "
                  "orby_flow_minute WHERE subscriber_ip=%s AND direction='out' AND $__timeFilter(bucket_utc) "
                  "GROUP BY protocol,remote_port ORDER BY 3 DESC LIMIT 20" % SUB, 0, 9,
-                 "Muitos destinos distintos na mesma porta (23, 22, 445, 3389) = varredura. Portas altas e "
-                 "variadas com poucos destinos = P2P."), 58, 12, 12, 9),
+                 "A porta de destino identifica o serviço provável. Confira persistência, proporção SYN e diversidade de destinos antes de atribuir abuso."), 58, 12, 12, 9),
     ]
     for panel in p:
         if panel["type"] == "timeseries" and "Assinante selecionado" not in panel["title"]:
@@ -107,10 +102,8 @@ def build():
     var = {"type": "textbox", "name": "assinante", "label": "Assinante (IP privado)", "query": "",
            "current": {"text": "", "value": ""}, "hide": 0, "skipUrlSync": False,
            "description": "IP privado do assinante (100.64.x.x) para os painéis de baixo"}
-    return {"id": None, "uid": "orbyflow-cgnat-assinantes", "title": "CGNAT - Assinantes (portas e abuso)",
-            "description": "Uso de portas NAT por assinante (log do A10, sem amostragem): quem ocupa o IP público dos "
-                           "vizinhos, quem abre conexões em massa e os alertas de NAT. Capacidade dos IPs públicos: "
-                           "dashboard CGNAT - Portas por IP público.",
+    return {"id": None, "uid": "orbyflow-cgnat-assinantes", "title": "CGNAT - Assinantes (capacidade e portas)",
+            "description": "Uso de portas, rotatividade e capacidade NAT por assinante. Esses dados operacionais não comprovam ataque.",
             "tags": ["orbyflow", "cgnat", "a10", "assinantes"], "editable": True, "schemaVersion": 41, "version": 1,
             "graphTooltip": 1, "links": [], "liveNow": False, "timezone": "browser",
             "time": {"from": "now-6h", "to": "now"}, "refresh": "1m", "fiscalYearStartMonth": 0,

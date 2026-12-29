@@ -1,8 +1,8 @@
 {
   "id": null,
   "uid": "orbyflow-cgnat-assinantes",
-  "title": "CGNAT - Assinantes (portas e abuso)",
-  "description": "Uso de portas NAT por assinante (log do A10, sem amostragem): quem ocupa o IP público dos vizinhos, quem abre conexões em massa e os alertas de NAT. Capacidade dos IPs públicos: dashboard CGNAT - Portas por IP público.",
+  "title": "CGNAT - Assinantes (capacidade e portas)",
+  "description": "Uso de portas, rotatividade e capacidade NAT por assinante. Esses dados operacionais não comprovam ataque.",
   "tags": [
     "orbyflow",
     "cgnat",
@@ -315,7 +315,7 @@
       "id": 5,
       "type": "table",
       "title": "Assinantes que mais ocupam portas — agora",
-      "description": "Rotatividade = portas novas por minuto sobre as portas abertas. Alta (dezenas de %) = abre e fecha sem parar: típico de bot/varredura. Baixa com muitas portas = conexões longas (P2P, muitos aparelhos). Para ver um assinante, digite o IP no filtro do topo.",
+      "description": "Alocações por minuto em relação às portas abertas estimadas. A rotatividade varia com o uso de aplicações e a quantidade de dispositivos.",
       "datasource": {
         "type": "mysql",
         "uid": "orbyflow-mysql"
@@ -406,7 +406,7 @@
       "id": 6,
       "type": "table",
       "title": "Pico no período por assinante",
-      "description": "Quem passa mais tempo com muitas portas: candidato a contato do suporte (equipamento infectado, P2P) ou a uma cota por assinante no A10.",
+      "description": "Compare o pico e a duração com a capacidade disponível no pool e as cotas configuradas no A10.",
       "datasource": {
         "type": "mysql",
         "uid": "orbyflow-mysql"
@@ -554,7 +554,7 @@
       "id": 8,
       "type": "timeseries",
       "title": "Alocações de portas por minuto — 10 assinantes mais ativos",
-      "description": "Muitas alocações por minuto, sustentadas, indicam conexões novas em massa (varredura, bot).",
+      "description": "Alocações indicam demanda por portas. Confira liberações e sessões no equipamento.",
       "datasource": {
         "type": "mysql",
         "uid": "orbyflow-mysql"
@@ -610,7 +610,7 @@
     {
       "id": 9,
       "type": "table",
-      "title": "Alertas de NAT (detecção)",
+      "title": "Alertas operacionais de capacidade NAT",
       "description": "",
       "datasource": {
         "type": "mysql",
@@ -802,7 +802,7 @@
       "id": 12,
       "type": "table",
       "title": "Assinante selecionado: para onde ele sai (fluxos amostrados, últimos 2 dias)",
-      "description": "Muitos destinos distintos na mesma porta (23, 22, 445, 3389) = varredura. Portas altas e variadas com poucos destinos = P2P.",
+      "description": "A porta de destino identifica o serviço provável. Confira persistência, proporção SYN e diversidade de destinos antes de atribuir abuso.",
       "datasource": {
         "type": "mysql",
         "uid": "orbyflow-mysql"

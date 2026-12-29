@@ -539,8 +539,8 @@
     {
       "id": 10,
       "type": "table",
-      "title": "Clientes suspeitos (pontuação)",
-      "description": "Soma dos sinais de equipamento infectado ou abusivo por cliente (assinante do CGNAT ou IP dedicado): ataque originado vale 3, contato com C2 vale 5, alerta de NAT vale 2, IP de má reputação vale 1. Primeiros da lista = candidatos a contato do suporte.",
+      "title": "IPs para triagem (pontuação)",
+      "description": "Detecção de saída vale 3 pontos, contato C2 vale 5 e reputação vale 1. NAT é contexto operacional e vale zero. Um IP pode ser compartilhado. A pontuação orienta a investigação e não identifica um assinante.",
       "datasource": {
         "type": "mysql",
         "uid": "orbyflow-mysql"
@@ -561,7 +561,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT ent AS 'Cliente',SUM(o) AS 'Ataques originados',SUM(c) AS 'Contatos C2',SUM(r) AS 'Má reputação',SUM(n) AS 'Alertas NAT',SUM(o)*3+SUM(c)*5+SUM(r)+SUM(n)*2 AS 'Pontuação',MAX(t) AS 'Último (UTC)' FROM (SELECT IF(subscriber_ip<>'',subscriber_ip,local_ip) AS ent,COUNT(*) AS o,0 AS c,0 AS r,0 AS n,MAX(event_time) AS t FROM orby_attack_events WHERE direction='out' AND detection IN ('flow','filter') AND $__timeFilter(event_time) GROUP BY 1 UNION ALL SELECT IF(subscriber_ip<>'',subscriber_ip,local_ip),0,0,0,COUNT(*),MAX(event_time) FROM orby_attack_events WHERE detection='nat' AND $__timeFilter(event_time) GROUP BY 1 UNION ALL SELECT cpe_ip,0,COUNT(*),0,0,MAX(last_seen) FROM orby_threat_hits WHERE category='bot' AND last_seen>=$__timeFrom() GROUP BY 1 UNION ALL SELECT cpe_ip,0,0,COUNT(*),0,MAX(last_seen) FROM orby_threat_hits WHERE category='reputacao' AND last_seen>=$__timeFrom() GROUP BY 1) x GROUP BY ent ORDER BY 6 DESC LIMIT 50"
+          "rawSql": "SELECT ent AS 'Cliente',SUM(o) AS 'Ataques originados',SUM(c) AS 'Contatos C2',SUM(r) AS 'Má reputação',SUM(n) AS 'Alertas NAT',SUM(o)*3+SUM(c)*5+SUM(r) AS 'Pontuação',MAX(t) AS 'Último (UTC)' FROM (SELECT IF(subscriber_ip<>'',subscriber_ip,local_ip) AS ent,COUNT(*) AS o,0 AS c,0 AS r,0 AS n,MAX(event_time) AS t FROM orby_attack_events WHERE direction='out' AND detection IN ('flow','filter') AND $__timeFilter(event_time) GROUP BY 1 UNION ALL SELECT IF(subscriber_ip<>'',subscriber_ip,local_ip),0,0,0,COUNT(*),NULL FROM orby_attack_events WHERE detection='nat' AND $__timeFilter(event_time) GROUP BY 1 UNION ALL SELECT cpe_ip,0,COUNT(*),0,0,MAX(last_seen) FROM orby_threat_hits WHERE category='bot' AND $__timeFilter(last_seen) GROUP BY 1 UNION ALL SELECT cpe_ip,0,0,COUNT(*),0,MAX(last_seen) FROM orby_threat_hits WHERE category='reputacao' AND $__timeFilter(last_seen) GROUP BY 1) x GROUP BY ent HAVING SUM(o)+SUM(c)+SUM(r)>0 ORDER BY 6 DESC LIMIT 50"
         }
       ],
       "options": {

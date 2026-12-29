@@ -9,6 +9,10 @@ class Tests(unittest.TestCase):
         for ch in (False,True):
             d=build(ch,cfg,profile)
             self.assertEqual(len(d["panels"]),13)
+            for key in ("src_class","dst_class","src_family","dst_family"):
+                self.assertIn(key, [v["name"] for v in d["templating"]["list"]])
+                for panel in d["panels"][:6]:
+                    self.assertIn(key+":sqlstring",panel["targets"][0]["rawSql"])
             self.assertEqual([p["type"] for p in d["panels"]],["timeseries","timeseries","table","table","table","table","timeseries","table","timeseries","table","table","table","table"])
             self.assertEqual(len({p["id"] for p in d["panels"]}),13)
             for idx,table in ((6,"orby_scan_findings"),(7,"orby_scan_findings"),(8,"orby_udp_findings"),(9,"orby_udp_findings")):

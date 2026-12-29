@@ -62,6 +62,20 @@ def assess(event):
             label = "Anomalia de trafego — revisar evidencias"
             reason = ("Regra de fluxo/filtro acionada. Comparar com baseline, persistencia, "
                       "diversidade de origens e cobertura antes de confirmar ataque.")
+        criteria = {"min_pps": "pacotes/s", "min_mbps": "Mbps", "min_remote_ips": "IPs remotos",
+                    "min_syn_ratio": "proporção SYN", "min_zero_port_ratio": "proporção de porta zero"}
+        matched = event.get("matched_limits")
+        duration = _number(event.get("matched_minutes"))
+        if detection == "flow" and isinstance(matched, list) and duration and duration.is_integer():
+            names = [label for key, label in criteria.items() if key in matched]
+            if len(names) >= 2:
+                notes.append("Último evento F4 com " + " + ".join(names)
+                             + f" simultâneos em cada minuto da janela de {int(duration)} min.")
+                if (direction == "out" and protocol == "tcp" and duration >= 2
+                        and {"min_remote_ips", "min_syn_ratio", "min_pps"}.issubset(matched)):
+                    label = "SYN de saída persistente para múltiplos destinos"
+                    reason = ("Taxa, diversidade de destinos e proporção SYN atingiram os limites juntos. "
+                              "Investigue automações legítimas e possíveis varreduras antes de atribuir abuso.")
         if protocol == "tcp":
             notes.append("Flags TCP no NetStream podem representar flags agregadas do fluxo, nao pacotes individuais.")
         if event.get("remote_port") == 0 or event.get("local_port") == 0:

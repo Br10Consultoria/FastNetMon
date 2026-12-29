@@ -1238,7 +1238,8 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         from .. import port_investigation as pi
         from . import snmp_inventory as si
         end=datetime.now(timezone.utc).replace(tzinfo=None,second=0,microsecond=0)-timedelta(minutes=3)
-        form=dict(start=(end-timedelta(hours=1)).isoformat(timespec="minutes"),end=end.isoformat(timespec="minutes"),direction="out",protocol="both",src="",dst="",port="",asn="",country="",iface="",group="")
+        form=dict(start=(end-timedelta(hours=1)).isoformat(timespec="minutes"),end=end.isoformat(timespec="minutes"),direction="out",protocol="both",src="",dst="",port="",asn="",country="",iface="",group="",
+                  src_class="all",dst_class="all",src_family="all",dst_family="all")
         result,error,labels,names=None,None,[],{}
         try:
             cfg=config.bidir();profile=config.profile(cfg)
@@ -1252,14 +1253,18 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 opts=pi.parse(form,labels)
                 result=pi.report(store._q,cfg,profile,opts)
                 audit("consulta_portas","Consulta passiva %s a %s UTC, %s"%(opts["start"],opts["end"],opts["direction"]))
-                if request.form.get("action")=="csv":
-                    return Response(pi.export(result),content_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=orbyflow-evidencias-portas.csv","Cache-Control":"no-store"})
+                action = request.form.get("action")
+                if action in ("csv", "csv_src", "csv_dst"):
+                    side = {"csv_src":"src","csv_dst":"dst"}.get(action)
+                    name = {"src":"ips-origem","dst":"ips-destino"}.get(side,"evidencias-portas")
+                    return Response(pi.export(result, side),content_type="text/csv; charset=utf-8",
+                                    headers={"Content-Disposition":f"attachment; filename=orbyflow-{name}.csv","Cache-Control":"no-store"})
         except ValueError as exc:
             error=str(exc)
         except Exception:
             app.logger.exception("Investigação de portas indisponível")
             error="Consulta indisponível; confira coleta F2 ou reduza a janela."
-        return render_template("port_investigation.html",form=form,result=result,error=error,labels=labels,names=names)
+        return render_template("port_investigation.html",classes=pi.ip_class.CHOICES,families=pi.ip_class.FAMILIES,form=form,result=result,error=error,labels=labels,names=names)
 
     @app.route("/seguranca-bgp")
     def bgp_security_page():
@@ -2410,6 +2415,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         attacks, total, error, note, backend = [], 0, None, "", ""
         try:
             f = at.parse_filters(a, dt_now_utc(), parse_time, tz, customers)
+            f["security_only"] = not f["tipo"] and form["tipo"] != "all"
             click = click_flows(cfg["source"])
 
             def run(db):
@@ -2442,7 +2448,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             for x in attacks:                       # vetor da analise automatica mais recente dentro do ataque
                 found = [v for t_, v in by_target.get((x["direction"], x["rule"], x["entity"]), ())
                          if x["start"] - timedelta(minutes=1) <= t_ <= x["last"]]
-                x["vector"] = found[-1] if found else ""
+                x["vector"] = found[-1] if found and x["detection"] != "nat" else ""
             if f["remoto"] and remote_locals is None:
                 note = ("IP remoto procurado entre os principais IPs de cada ataque. Com o ClickHouse ligado, "
                         "a busca considera todos os fluxos.")

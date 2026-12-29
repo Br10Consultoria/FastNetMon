@@ -1567,6 +1567,21 @@ class PanelTests(unittest.TestCase):
         r = self.c.get("/relatorio?alvo=10.0.0.0/8")
         self.assertIn("amplo demais".encode(), r.data)
 
+    def test_ports_export_by_side(self):
+        self.login()
+        data = dict(start="2025-01-01T10:00", end="2025-01-01T11:00", protocol="tcp",
+                    direction="out", src_class="private", dst_class="public", src_family="4")
+        rows = [dict(src_ip="10.0.0.1", dst_ip="8.8.8.8", records=7)]
+        with mock.patch.object(self.db, "_q", create=True), mock.patch(
+                "fmn_filters.port_investigation.report", return_value={"rows":rows}) as report:
+            self.assertIn(b'name="src_class"', self.c.get("/trafego-portas").data)
+            for side, ip in [("src", "10.0.0.1"), ("dst", "8.8.8.8")]:
+                r = self.post("/trafego-portas", action="csv_"+side, **data)
+                self.assertIn("text/csv", r.content_type)
+                self.assertIn(ip.encode(),r.data)
+                self.assertEqual(report.call_args.args[-1]["src_class"],"private")
+                self.assertEqual(report.call_args.args[-1]["dst_class"],"public")
+
     def test_attacks_export_csv(self):
         from fmn_filters import attacks as at
         self.login()
@@ -1782,6 +1797,7 @@ class PanelTests(unittest.TestCase):
         with mock.patch.object(at, "fetch_events", return_value=events) as fe:
             r = self.c.get("/ataques?sentido=out&porta=23&tz=UTC")
         self.assertEqual(fe.call_args[0][1]["porta_n"], 23)
+        self.assertTrue(fe.call_args[0][1]["security_only"])
         self.assertIn(b"100.64.65.10 (p\xc3\xbablico 45.238.170.10)", r.data)
         self.assertIn(b"Telnet", r.data)
         self.assertIn(b"Triagem:", r.data)
@@ -1808,7 +1824,8 @@ class PanelTests(unittest.TestCase):
         self.assertIn(b"198.51.100.9", r.data)
         self.assertIn(b"AS64500", r.data)
         self.assertIn("Triagem preliminar".encode(), r.data)
-        self.assertIn("varredura Telnet".encode(), r.data)
+        self.assertIn("A porta de destino isolada não comprova varredura".encode(), r.data)
+        self.assertNotIn("típico de equipamento infectado".encode(), r.data)
         self.assertIn(b"<svg", r.data)
         self.assertEqual(self.db.audits[-1][1], "ataque")
         self.assertEqual(self.c.get("/ataques/detalhe?alvo=x").status_code, 400)

@@ -1,7 +1,7 @@
 """Resumo semanal de segurança no Telegram (segunda de manhã): o que a rede sofreu e o que os clientes fizeram.
 
   - ataques recebidos: detecções, IPs atingidos, maior ataque, vetores e redes de origem;
-  - ataques originados e clientes suspeitos (pontuação: ataque originado 3, C2 5, NAT 2, má reputação 1);
+  - ataques originados e clientes suspeitos (pontuação: ataque originado 3, C2 5, NAT 0, má reputação 1);
   - clientes falando com C2/botnet;
   - blocos do provedor em blacklist;
   - CGNAT: maior uso de portas por IP público e assinantes com 10 mil+ portas;
@@ -18,14 +18,14 @@ from html import escape as e
 from pathlib import Path
 import sys
 
-SCORE_SQL = """SELECT ent,SUM(o),SUM(c),SUM(r),SUM(n),SUM(o)*3+SUM(c)*5+SUM(r)+SUM(n)*2 AS score FROM (
+SCORE_SQL = """SELECT ent,SUM(o),SUM(c),SUM(r),SUM(n),SUM(o)*3+SUM(c)*5+SUM(r) AS score FROM (
 SELECT IF(subscriber_ip<>'',subscriber_ip,local_ip) AS ent,COUNT(*) AS o,0 AS c,0 AS r,0 AS n FROM orby_attack_events
  WHERE direction='out' AND detection IN ('flow','filter') AND event_time>=%(s)s GROUP BY 1
 UNION ALL SELECT IF(subscriber_ip<>'',subscriber_ip,local_ip),0,0,0,COUNT(*) FROM orby_attack_events
  WHERE detection='nat' AND event_time>=%(s)s GROUP BY 1
 UNION ALL SELECT cpe_ip,0,COUNT(*),0,0 FROM orby_threat_hits WHERE category='bot' AND last_seen>=%(s)s GROUP BY 1
 UNION ALL SELECT cpe_ip,0,0,COUNT(*),0 FROM orby_threat_hits WHERE category='reputacao' AND last_seen>=%(s)s GROUP BY 1
-) x GROUP BY ent ORDER BY score DESC LIMIT %(n)s"""
+) x GROUP BY ent HAVING score>0 ORDER BY score DESC LIMIT %(n)s"""
 
 
 def _q(cur, sql, params=None):
@@ -109,7 +109,7 @@ def render(d, start, end, site="", tzname="America/Sao_Paulo"):
         out.append("")
     if d.get("out") is not None:
         n, cl = d["out"][0] if d["out"] else (0, 0)
-        out.append("📤 <b>Ataques originados por clientes:</b> %d detecção(ões), %d cliente(s)" % (n or 0, cl or 0))
+        out.append("📤 <b>Detecções de saída:</b> %d detecção(ões), %d IP(s)" % (n or 0, cl or 0))
         if d.get("out_vectors"):
             out.append("Tipos: " + "; ".join("%s %d×" % (e(v), c) for v, c in d["out_vectors"]))
         out.append("")
@@ -122,7 +122,7 @@ def render(d, start, end, site="", tzname="America/Sao_Paulo"):
     if d.get("suspects"):
         top = [r for r in d["suspects"] if (r[5] or 0) > 0]
         if top:
-            out.append("🔎 <b>Clientes suspeitos</b> (originou ataque / C2 / NAT / má reputação):")
+            out.append("🔎 <b>IPs para triagem</b> (saída / C2 / NAT operacional / reputação). NAT vale zero pontos.")
             for ent, o, c, r, n_, score in top:
                 out.append("  • <code>%s</code> — pontos %d (%d/%d/%d/%d)" % (e(ent), score, o, c, n_, r))
             out.append("")

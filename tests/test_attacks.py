@@ -168,6 +168,34 @@ class MariaTests(unittest.TestCase):
         self.assertEqual(len(self.events(sev="critical")), 1)
         self.assertEqual(len(self.events(tipo="nat", sentido="in")), 0)
 
+    def test_combination_requires_recorded_joint_limits(self):
+        self.assertEqual(self.events(tipo="combined"), [])
+        cur = self.db.cursor()
+        try:
+            cur.execute("UPDATE orby_attack_events SET details=JSON_SET(details,'$.matched_limits',"
+                        "JSON_ARRAY('min_pps','min_remote_ips'))")
+            self.assertEqual([x["detection"] for x in self.events(tipo="combined")], ["flow"])
+            f = at.parse_filters({}, T0 + timedelta(hours=1), parse_time, timezone.utc)
+            f["security_only"] = True
+            self.assertEqual([x["detection"] for x in at.fetch_events(cur,f)], ["flow"])
+        finally:
+            cur.execute("UPDATE orby_attack_events SET details=JSON_REMOVE(details,'$.matched_limits')")
+
+    def test_nat_alone_never_scores(self):
+        from fmn_filters.weekly_report import SCORE_SQL
+        cur = self.db.cursor()
+        cur.execute("CREATE TEMPORARY TABLE orby_threat_hits (cpe_ip VARCHAR(45) CHARACTER SET ascii, "
+                    "category VARCHAR(30),last_seen DATETIME)")
+        try:
+            params = dict(s=T0, n=5)
+            cur.execute(SCORE_SQL, params)
+            self.assertEqual(cur.fetchall(), ())
+            cur.execute("INSERT INTO orby_threat_hits VALUES ('100.64.65.10','bot',%s)", (T0,))
+            cur.execute(SCORE_SQL, params)
+            self.assertEqual(cur.fetchone()[4:], (1,5))
+        finally:
+            cur.execute("DROP TEMPORARY TABLE orby_threat_hits")
+
     def test_detail_from_mariadb(self):
         a = at.group_events(self.events(sentido="in"))[0][0]
         k = at.parse_key({x: str(v) for x, v in at.key_params(a).items()})

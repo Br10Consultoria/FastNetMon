@@ -118,6 +118,20 @@ class RunTests(unittest.TestCase):
         cls.s.close()
         shutil.rmtree(cls.tmp)
 
+    def test_port_dashboard_traffic_types(self):
+        from build_port_investigation import build
+        cfg = dict(source="huawei",observation_ifindexes={"in":[10],"out":[10]})
+        dash = build(True, cfg, {"protected_cidrs":["45.238.170.0/23"]})
+        values = {v["name"]:v["current"]["value"] for v in dash["templating"]["list"]}
+        values.update(src_class="public", dst_class="public", dst_family="4")
+        for panel in dash["panels"][:6]:
+            sql = expand(panel["targets"][0]["rawSql"])
+            for choice in ("public", "private"):
+                query = sql
+                for key, val in dict(values,src_class=choice).items():
+                    query = query.replace("$"+"{"+key+":sqlstring}", "'"+val+"'")
+                self.assertEqual(bool(str(self.s.query(query))), choice == "public", panel["title"])
+
     def test_every_converted_query_runs(self):
         empty, total = [], 0
         for name in cs.DASHBOARDS:

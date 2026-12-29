@@ -155,6 +155,9 @@ def evaluate(rows, rule, start, exc=None, dyn=None):
                 "interfaces": [{"in": i, "out": o} for (i, o), _ in last.ifaces.most_common(3)],
                 "zero_port_ratio": round(max(c[5] for c in checks), 4),
                 "minutes": n,
+                # Todos os critérios registrados foram satisfeitos juntos em cada minuto.
+                # Não tentar reconstruir a conjunção a partir de picos de minutos diferentes.
+                "matched_limits": sorted(set.intersection(*(set(lim) for lim in used))),
                 "limits": {k: used[-1][k] for k in ("min_pps", "min_mbps") if k in used[-1]},
                 "dynamic_limit": dynamic, "limit_multiplier": mult},
         })
@@ -286,7 +289,7 @@ def insert_event(cur, source, rule, ev, cooldown):
         group["dst_port"] = ev["remote_port"]
     cur.execute(ALERT_SQL, alert_to_row({
         "action": "alert_only", "rule": "OrbyFlow F4: " + rule["name"], "severity": rule["severity"],
-        "kind": "flow", "time_unix": ev["bucket"].replace(tzinfo=timezone.utc).timestamp(),
+        "kind": "nat_operational" if ev["detection"] == "nat" else "flow", "time_unix": ev["bucket"].replace(tzinfo=timezone.utc).timestamp(),
         "group": group, "context": {},
         "metrics_estimated": {"pps": ev["pps"], "mbps": ev["mbps"],
                               "unique_sources": ev["remote_ips"], "rps": 0}}))
