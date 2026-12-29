@@ -68,6 +68,8 @@ Cada janela tem cinco minutos UTC e fim exclusivo. `casou=1` indica que a condi�
 
 Para a expressão padrão Telnet de saída por origem em pps, a revisão compara também os registros dos minutos que atingiram o limite nos dois leitores. O resumo mostra fluxos por porta, destinos distintos e concentração máxima por destino, sem endereços. A conferência exige até 5.000 fluxos por origem e minuto e a mesma contagem de fluxos e pacotes do ranking. A amostragem limita os destinos observados. Um IP compartilhado por CGNAT pode representar vários assinantes.
 
+Para comparar as 18 regras na mesma janela estimada, execute `python3 -IB scripts/pilot-soc-passive.py --review-all`. A revisão exige uma janela única. Compara as medições, chaves de agregação e decisões minuto a minuto, inclusive após uma abertura simulada. Cada limite relativo indisponível representa uma condição sem referência naquele minuto. A equivalência sem fluxo ou sem histórico suficiente não valida o disparo real. A revisão não habilita o timer e não substitui a primeira carga.
+
 ## Comportamento e alarmes
 
 - O produtor certificado fecha a hora às HH:14 UTC. A correlação de 6h e 24h roda às HH:18 UTC e espera até 30 segundos adicionais pelo registro horário. A saúde verifica a hora às HH:17 e a correlação às HH:21. Lacunas continuam visíveis. O primeiro ciclo completo de 24h exige 24 amostras horárias consecutivas.

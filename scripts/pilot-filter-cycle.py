@@ -164,7 +164,67 @@ def print_telnet(records, aliases):
                   f"destinos distintos={len(destinations)}, máximo de fluxos por destino={max(destinations.values())}.")
 
 
+def review_all(db, cfg, profile, folder, start, finish):
+    ends = candidates(start, finish)
+    if len(ends) != 1:
+        raise Stop("Janela ambígua. Preserve a referência da rodada anterior.")
+    end = ends[0]
+    with db.cursor() as cur:
+        rules = filters.load_rules(cur)
+        cur.execute("SELECT COUNT(*) FROM orby_filter_rules WHERE enabled=1 AND "
+                    "(updated_at IS NULL OR UNIX_TIMESTAMP(updated_at)>=%s)", (start - 2,))
+        if len(rules) != RULE_COUNT or cur.fetchone()[0]:
+            raise Stop("Quantidade ou versão das regras incompatível com a rodada.")
+    db.rollback()
+    table = filters.fq.macros(cfg, profile)
+    before = capture(folder, end)
+    if any(identity[-1] >= (finish + 1) * 10**9 for identity in before[1]):
+        raise Stop("Metadados dos arquivos alterados após a rodada.")
+    if nf.version(COMPARISON) != (1, 8, 1):
+        raise Stop("Leitor de comparação diferente de 1.8.1.")
+    other = nf.reader_identity(COMPARISON)
+    print(f"Janela estimada UTC {end - timedelta(minutes=MINUTES)} até {end} (exclusivo).")
+    print("Simulação sem histórico anterior. Aberturas teóricas, sem gravar.")
+    equal = active = openings = 0
+    for rule in rules:
+        rid, d = rule["id"], rule["definition"]
+        filters.validate(rule["name"], rule["expr"], d, rule["severity"], rule["direction"], table)
+        results = []
+        try:
+            for binary in (READER, COMPARISON):
+                filters.fq.NFDUMP = binary
+                points = filters.simulate(folder, rule["expr"], d, table, end, MINUTES,
+                                          direction=rule["direction"], cfg=cfg, available_minutes=before[0])
+                if [p["t"] for p in points] != list(before[0]):
+                    raise Stop(f"Regra {rid} incompleta.")
+                results.append(points)
+        finally:
+            filters.fq.NFDUMP = READER
+        old, new = results
+        if old != new:
+            print(f"Regra {rid} DIVERGÊNCIA em", *(a["t"].strftime("%H:%M")
+                                                  for a, b in zip(old, new) if a != b))
+            continue
+        equal += 1
+        count = sum(p["flows"] > 0 for p in old)
+        active += int(count > 0)
+        opens = [p["t"].strftime("%H:%M") for p in old if p["opens"]]
+        openings += len(opens)
+        relative = [c for c in d["conditions"] if c["op"] in filters.AVG_OPS or c["op"] in filters.USUAL_OPS]
+        missing = sum(filters._bound(c, old[:i], None, p["t"]) is None
+                      for i, p in enumerate(old) for c in relative)
+        print(f"Regra {rid} equivalente, minutos com fluxo={count}, condição={sum(p['matched'] for p in old)}, "
+              f"abertura UTC={','.join(opens) or '-'}, limites relativos indisponíveis={missing}.")
+    if capture(folder, end) != before or nf.reader_identity(COMPARISON) != other:
+        raise Stop("Arquivos ou leitores mudaram. Descarte a comparação.")
+    print(f"Equivalentes={equal}/{RULE_COUNT}, com fluxo entre equivalentes={active}, aberturas simuladas={openings}.")
+    if equal != RULE_COUNT or not active:
+        raise Stop("Comparação inconclusiva.")
+
+
 def review(db, cfg, profile, folder, rid, start, finish):
+    if rid is None:
+        return review_all(db, cfg, profile, folder, start, finish)
     with db.cursor() as cur:
         cur.execute("SELECT COUNT(*) FROM orby_filter_rule_samples WHERE rule_id=%s", (rid,))
         samples = cur.fetchone()[0]
@@ -276,10 +336,12 @@ def main():
             user, now = cur.fetchone()
             if user != "orbymon_writer@127.0.0.1":
                 raise Stop("Identidade SQL inesperada.")
-            if len(sys.argv) == 6 and sys.argv[2] == "--review-rule":
+            if ((len(sys.argv) == 6 and sys.argv[2] == "--review-rule") or
+                    (len(sys.argv) == 5 and sys.argv[2] == "--review-all")):
                 if abs((datetime.now(timezone.utc).replace(tzinfo=None) - now).total_seconds()) > 2:
                     raise Stop("Relógio do banco divergente.")
-                rid, start, finish = map(int, sys.argv[3:])
+                start, finish = map(int, sys.argv[-2:])
+                rid = None if sys.argv[2] == "--review-all" else int(sys.argv[3])
                 for path in (Path("/etc/orbymon/bidir.json"), Path(cfg["cgnat_profile_path"])):
                     if path.stat().st_ctime >= start - 2:
                         raise Stop("Configuração local possivelmente alterada desde a rodada.")

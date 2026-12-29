@@ -145,6 +145,32 @@ class ReviewTest(unittest.TestCase):
                          definition={"conditions": [{"metric": "pps", "op": "gt", "value": 200}],
                                      "consecutive": 3, "per": "srcip", "logic": "and"})
 
+    def test_all_keeps_processing_after_opening_and_rejects_mismatch(self):
+        db = MagicMock()
+        db.cursor.return_value.__enter__.return_value.fetchone.return_value = (0,)
+        start = self.base + 5
+        end = worker.candidates(start, start + 10)[0]
+        files = {end - timedelta(minutes=i): ["a", "b"] for i in range(5, 0, -1)}
+        rules = [dict(self.rule, id=i) for i in range(1, 19)]
+        output = io.StringIO()
+        with patch.object(worker.filters, "load_rules", return_value=rules), \
+             patch.object(worker.filters.fq, "macros", return_value={}), \
+             patch.object(worker, "capture", return_value=(files, [], "production")), \
+             patch.object(worker.nf, "reader_identity", return_value="comparison"), \
+             patch.object(worker.nf, "version", return_value=(1, 8, 1)), \
+             patch.object(worker.filters, "measure") as measure, redirect_stdout(output):
+            measure.return_value = dict(pps=201, flows=12, key="192.0.2.1")
+            worker.review(db, {}, {}, None, None, start, start + 10)
+            self.assertEqual(measure.call_count, 180)
+            self.assertIn("Equivalentes=18/18", output.getvalue())
+            self.assertIn("aberturas simuladas=18", output.getvalue())
+            self.assertNotIn("192.0.2.1", output.getvalue())
+            measure.side_effect = lambda *a, **kw: dict(pps=201, flows=12, key=worker.filters.fq.NFDUMP)
+            with self.assertRaisesRegex(worker.Stop, "inconclusiva"):
+                worker.review(db, {}, {}, None, None, start, start + 10)
+            self.assertIn("Regra 18 DIVERGÊNCIA", output.getvalue())
+            db.commit.assert_not_called()
+
     def test_time_ambiguity(self):
         start = self.base
         self.assertEqual(len(worker.candidates(start + 5, start + 12)), 1)
@@ -162,6 +188,10 @@ class ReviewTest(unittest.TestCase):
             runtime.stat.return_value.st_mtime = 125
             pilot.main()
             cycle.assert_called_once_with(("--review-rule", "39", "123", "125"))
+            ctl.assert_not_called()
+            with patch("sys.argv", ["pilot", "--review-all"]):
+                pilot.main()
+            cycle.assert_called_with(("--review-all", "123", "125"))
             ctl.assert_not_called()
 
     def test_previous_run_bounded_when_journal_missing(self):
