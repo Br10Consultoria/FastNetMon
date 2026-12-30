@@ -39,3 +39,33 @@ Arquivos editados depois da publicação precisam de conferência manual.
 Guarde /root/orbyflow-ui-4b10611-backup e /opt/orbyflow-ui-4b10611
 para inspeção. A publicação é de uso único. Em caso de erro confira a saída,
 o login e o estado do Admin antes de novas intervenções.
+
+## Segunda etapa do piloto 3f061cf
+
+Execute na cópia da revisão com ao menos 40 commits de histórico.
+O observador deve continuar ativo. Use a referência Huawei declarada
+pelo operador apenas quando conhecida. Sem a opção, o Admin usa
+ORBYMON_SAMPLING_HUAWEI se disponível ou informa a ausência do fator.
+
+```bash
+/opt/orbymon/.venv/bin/python -IB scripts/pilot-ui-review.py check --sampling 1024
+/opt/orbymon/.venv/bin/python -IB scripts/pilot-ui-review.py apply --sampling 1024
+```
+
+A referência é informativa e não mede o fator de cada exportador.
+O nfdump e os contadores continuam intactos. A troca reinicia somente
+o Admin e persiste após reinicialização. O pacote antigo fica preservado.
+A reversão desta etapa volta à primeira interface. Execute antes da
+reversão da primeira etapa ou da atualização geral.
+
+```bash
+/opt/orbymon/.venv/bin/python -IB scripts/pilot-ui-review.py rollback
+```
+
+Confira as ocorrências C2, a taxa ausente e o CSV com horários UTC.
+Os níveis representam evidências disponíveis para revisão humana.
+A navegação entre páginas de portas refaz a consulta e mantém os filtros.
+O histórico de sete dias de CGNAT exige autorização NAT e 2FA.
+Um endereço de origem fora dos prefixos monitorados não pode aparecer
+na consulta de saída. A interface não amplia esses prefixos nem associa
+um assinante automaticamente.
