@@ -93,3 +93,17 @@ border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,
 @media print{.top,.actions,form.card{display:none}main{max-width:none}}
 .pill.warn{color:var(--warn)}
 .stats div.bad b{color:var(--bad)}.stats div.warn b{color:var(--warn)}
+
+/* Endereços IPv6 e tabelas de investigação */
+.scroll td code,#evidencias td a {overflow-wrap:anywhere}
+#evidencias .scroll {max-height:68vh}
+#evidencias th {position:sticky;top:0;background:#19232c}
+@media print {
+  @page {size:landscape;margin:10mm}
+  body,main,.card,table,td,th,small,.muted,a,code,.pill,#evidencias th {color:#111!important;background:white!important}
+  .scroll,#evidencias .scroll {overflow:visible;max-height:none}
+  .scroll table {width:100%;table-layout:fixed;font-size:9pt}
+  .scroll td,.scroll th {overflow-wrap:anywhere;white-space:normal;padding:3px}
+  tr {break-inside:avoid}
+  form,button {display:none}
+}

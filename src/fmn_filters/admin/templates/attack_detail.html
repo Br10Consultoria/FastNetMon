@@ -15,10 +15,11 @@ Preparar relatório de IP público/porta na Análise Avançada</a>
       {% if a and k.entity_col=='subscriber_ip' and a.publics_top %}<br>IP público (CGNAT): {% for p in a.publics_top[:3] %}<code>{{ p }}</code> {% endfor %}{% endif %}
       {% if fl and fl.outros %}<br>{{ 'IPs públicos usados' if k.entity_col=='subscriber_ip' else 'Assinantes (IP privado) por trás deste IP' }}:
         {% for o in fl.outros[:6] %}<a href="{{ url_for('attacks_page', ip=o.ip, tz=tzname) }}"><code>{{ o.ip }}</code></a> {% endfor %}{% endif %}</div>
-    <div><b>Período</b><br>{{ ts(k.start, tz) }}<br>até {{ ts(k.end, tz) }}{% if a %}<br><small class="muted">{{ a.minutes }} min · {{ a.events }} evento(s)</small>{% endif %}</div>
+    <div><b>Período · {{tzname}}</b><br>{{ ts(k.start, tz) }}<br>até {{ ts(k.end, tz) }}{% if a %}<br><small class="muted">{{ a.minutes }} min · {{ a.events }} evento(s)</small>{% endif %}</div>
     <div><b>Regra</b><br>{{ k.rule }}{% if a %} <span class="pill sev-{{ a.severity }}">{{ a.severity }}</span>{% endif %}
       <br>{{ k.protocol or 'todos os protocolos' }}{% if k.local_port %} · porta nossa {{ k.local_port }}{% endif %}{% if k.remote_port %} · porta remota {{ k.remote_port }}{% endif %}</div>
     <div><b>Pico</b><br>{% if a and a.detection=='nat' %}{{ a.allocs }} alocações NAT/min · {{ a.active_ports }} portas ativas
+      {% elif a and a.detection=='c2' %}Taxa não medida
       {% elif a %}{{ human(a.pps) }} pacotes/s · {{ mbps(a.mbps) }} Mbps<br>{{ a.remote_ips }} IPs remotos{% else %}—{% endif %}</div>
   </div>
 </section>
@@ -27,6 +28,10 @@ Preparar relatório de IP público/porta na Análise Avançada</a>
 <section class="card">
   <h2>Triagem preliminar — sem confirmacao automatica</h2>
   <p><strong>{{ d.triage.label }}</strong></p>
+  <p>Confiança na evidência · {{d.confidence}}. {{sampling}}.</p>
+  {% if a and a.detection=='c2' %}
+  <p>O nível mais específico usa IP, porta e recorrência do mesmo contato. Repetições do mesmo feed não são confirmações independentes. Verifique os registros do equipamento e a tradução NAT.</p>
+  {% endif %}
   <p>{{ d.triage.reason }}</p>
   {% for note in d.triage.notes %}<p class="muted">{{ note }}</p>{% endfor %}
   <p class="muted">A severidade historica da regra e mantida. Esta triagem nao altera alertas, NAT ou mitigacao.</p>
@@ -117,7 +122,7 @@ Preparar relatório de IP público/porta na Análise Avançada</a>
   {% if fl.minutos %}
   <div class="chartbox">{{ chart|safe }}</div>
   <div class="chartbox">{{ chart_mbps|safe }}</div>
-  {% else %}<p class="muted">Nenhum fluxo amostrado desse alvo no período (ataque curto ou amostragem 1:2048 não pegou pacotes).</p>{% endif %}
+  {% else %}<p class="muted">Nenhum fluxo amostrado desse alvo no período (verifique a cobertura, a amostragem e a retenção).</p>{% endif %}
 </section>
 
 <section class="card">
@@ -176,9 +181,13 @@ Preparar relatório de IP público/porta na Análise Avançada</a>
 
 {% if d.events %}
 <section class="card"><h2>Eventos ({{ d.events|length }})</h2>
-  <div class="scroll"><table><tr><th>Hora</th><th class="num">pps</th><th class="num">Mbps</th><th class="num">IPs remotos</th><th>Principais remotos</th></tr>
-  {% for e in d.events %}<tr><td>{{ ts(e.event_time, tz) }}</td><td class="num">{{ human(e.pps) }}</td><td class="num">{{ mbps(e.mbps) }}</td><td class="num">{{ e.remote_ips }}</td>
-    <td><small>{% for ip in e.details.top_remote_ips or [] %}<code>{{ ip }}</code> {% endfor %}</small></td></tr>{% endfor %}
+  <div class="scroll"><table><tr><th>Hora · {{tzname}}</th><th class="num">pps</th><th class="num">Mbps</th><th class="num">IPs remotos</th><th>Principais remotos</th></tr>
+  {% for e in d.events %}<tr><td>{{ ts(e.event_time, tz) }}</td>{% if e.detection=='c2' %}<td colspan="2">Taxa não medida</td>{% else %}<td class="num">{{ human(e.pps) }}</td><td class="num">{{ mbps(e.mbps) }}</td>{% endif %}<td class="num">{{ e.remote_ips }}</td>
+    <td><small>{% if e.detection=='c2' %}
+      <code>{{e.details.remote_ip or '—'}}</code> · {{e.details.listas or 'Lista indisponível'}}
+      {% set info = e.details.evidencia_contato or {} %}
+      <br>Porta observada {{e.remote_port or 'indisponível'}} · portas da lista {{info.portas_indicadores|default([],true)|join(', ') or 'indisponíveis'}}
+      {% else %}{% for ip in e.details.top_remote_ips or [] %}<code>{{ ip }}</code> {% endfor %}{% endif %}</small></td></tr>{% endfor %}
   </table></div></section>
 {% endif %}
 {% endblock %}

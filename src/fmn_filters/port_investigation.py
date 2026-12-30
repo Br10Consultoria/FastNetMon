@@ -104,7 +104,7 @@ def report(q,cfg,profile,o):
     raw=q(sql,a)
     if len(raw)>CAP: raise ValueError("Mais de 5000 grupos; refine os filtros. Nenhum total parcial exibido.")
     rows=[dict(zip(FIELDS,r)) for r in raw]
-    rows.sort(key=lambda r:-float(r["bytes"]))
+    rows.sort(key=lambda r:(-float(r["bytes"]), *(str(r[k]) for k in FIELDS[:8])))
     side="dst" if o["direction"]=="in" else "src"
     remote="src" if side=="dst" else "dst"
     pairs=list(dict.fromkeys((r["src_ip"],r["dst_ip"],r["protocol"]) for r in rows))
@@ -170,3 +170,19 @@ def export(result, side=None):
         return "'"+s if s.lstrip().startswith(("=","+","-","@","\t","\r")) else s
     for r in result["rows"]: w.writerow([safe(r.get(c)) for c in cols])
     return "\ufeff"+out.getvalue()
+
+
+def scope_context(cfg, profile, opts):
+    """Explica a interseção com a rede local sem ampliar o escopo SQL."""
+    side = "src" if opts["direction"] == "out" else "dst"
+    net = opts[side]
+    if net is None or net.num_addresses != 1:
+        return None
+    address = net.network_address
+    kind = ip_class.classify(str(address))
+    covered = any(address in subnet for subnet, label in networks(cfg, profile)
+                  if not opts["group"] or label == opts["group"])
+    compatible = (opts[side+"_class"] in ("all", kind)
+                  and opts[side+"_family"] in ("all", str(address.version)))
+    return dict(kind=kind, covered=covered, compatible=compatible,
+                lookup=address.version == 4 and kind in ("shared", "private"), ip=str(address))

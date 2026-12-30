@@ -85,3 +85,25 @@ def assess(event):
         reason = "Tipo de evento sem classificacao especifica; nenhuma confirmacao automatica."
 
     return {"label": label, "reason": reason, "notes": notes}
+
+
+def confidence(event, correlation=None):
+    """Gradua evidência disponível, sem inferir autoria ou infecção."""
+    correlation = correlation or {}
+    event = event or {}
+    detection = event.get("detection")
+    if detection == "nat":
+        return "Capacidade operacional"
+    if detection == "c2":
+        return event.get("contact_level", "Contexto · IP listado")
+    if detection not in ("flow", "filter"):
+        return "Dados insuficientes"
+    if correlation.get("corroborated") and not correlation.get("missing"):
+        return "Sinais concordantes · revisar"
+    limits = event.get("matched_limits")
+    minutes = _number(event.get("matched_minutes"))
+    if detection == "flow" and isinstance(limits, list) and minutes and minutes.is_integer() and minutes >= 2:
+        known = ("min_pps","min_mbps","min_remote_ips","min_syn_ratio","min_zero_port_ratio")
+        if sum(key in limits for key in known) >= 2:
+            return "Critérios simultâneos persistentes"
+    return "Sinal de regra · revisar"

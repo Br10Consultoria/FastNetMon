@@ -124,12 +124,12 @@ def fetch_events(cur, f, remote_locals=None):
     """Eventos do periodo. remote_locals: IPs nossos que falaram com o remoto filtrado (do backend de fluxos)."""
     where, params = _event_where(f)
     if f["remoto"]:
-        cond = "JSON_CONTAINS(details,%s,'$.top_remote_ips')"
-        params.append(json.dumps(f["remoto"]))
+        cond = "(JSON_CONTAINS(details,%s,'$.top_remote_ips') OR (detection='c2' AND JSON_UNQUOTE(JSON_EXTRACT(details,'$.remote_ip'))=%s))"
+        params.extend((json.dumps(f["remoto"]), f["remoto"]))
         if remote_locals:
             locals_ = sorted(remote_locals)[:2000]
             ph = ",".join(["%s"] * len(locals_))
-            cond = "(%s OR local_ip IN (%s) OR subscriber_ip IN (%s))" % (cond, ph, ph)
+            cond = "(%s OR (detection<>'c2' AND (local_ip IN (%s) OR subscriber_ip IN (%s))))" % (cond, ph, ph)
             params += locals_ + locals_
         where.append(cond)
     cur.execute("SELECT " + ",".join(EVENT_COLS) + " FROM orby_attack_events WHERE " + " AND ".join(where) +
@@ -192,6 +192,27 @@ def _new(k, e):
 
 def _merge(a, e):
     d = e["details"]
+    if e["detection"] == "c2":
+        # Exigir os sinais no mesmo contato. Nunca somar eventos de destinos distintos.
+        evidence = d.get("evidencia_contato")
+        evidence = evidence if isinstance(evidence, dict) else {}
+        port = e.get("remote_port")
+        ports = evidence.get("portas_indicadores")
+        matches = (type(port) is int and 1 <= port <= 65535
+                   and evidence.get("porta_observada") == port
+                   and isinstance(ports, list) and port in ports
+                   and evidence.get("situacao_porta") == "correspondente")
+        span = evidence.get("intervalo_observado_segundos")
+        recurring = (evidence.get("recorrencia_observada") is True
+                     and type(span) is int and span >= 60
+                     and type(d.get("fluxos")) is int and d["fluxos"] >= 2)
+        level = 2 if matches and recurring else int(matches)
+        if level > a.get("contact_rank", -1):
+            a["contact_rank"] = level
+            a["contact_level"] = ("Contexto · IP listado", "IP e porta da lista",
+                                  "IP e porta da lista · recorrência observada")[level]
+        if d.get("remote_ip"):
+            a["remotes"][str(d["remote_ip"])] += 1
     if e["detection"] == "flow":
         # Preserva a combinação de um único evento, sem unir condições de janelas distintas.
         a["matched_limits"] = d.get("matched_limits") or []
@@ -542,6 +563,8 @@ def summary_text(d, fmt_ts, identify=None):
         if a["detection"] == "nat":
             L.append("Detecção: alocação de portas NAT (pico %d/min, %d portas ativas)" % (a["allocs"],
                                                                                          a["active_ports"]))
+        elif a["detection"] == "c2":
+            L.append(a.get("contact_level", "Contato C2") + ". Taxa não medida. Infecção não confirmada.")
         else:
             L.append("Pico: %.0f pacotes/s · %.1f Mbps · %d IPs remotos" % (a["pps"], a["mbps"], a["remote_ips"]))
     if fl and fl["portas"]:

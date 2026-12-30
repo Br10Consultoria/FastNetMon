@@ -1567,6 +1567,53 @@ class PanelTests(unittest.TestCase):
         r = self.c.get("/relatorio?alvo=10.0.0.0/8")
         self.assertIn("amplo demais".encode(), r.data)
 
+    def test_pilot_scope_and_pagination(self):
+        import ipaddress
+        self.login()
+        data = dict(start="2025-01-01T10:00", end="2025-01-01T11:00", protocol="tcp",
+                    direction="out", src="100.64.70.184", src_class="shared")
+        from fmn_filters import port_investigation as pi
+        rows = [("100.64.70.184","8.8.8.8","tcp",i,1,2,1,2,"a","b","BR","US",
+                 1,100*i,10,None,None) for i in range(1,52)]
+        with mock.patch.object(self.db, "_q", create=True), mock.patch(
+                "fmn_filters.f2_investigation_guard.guarded", return_value=mock.Mock(side_effect=[[],[],rows,[],[]])), mock.patch.object(
+                pi, "face", return_value="1=1"), mock.patch.object(pi, "networks",
+                return_value=[(ipaddress.ip_network("192.0.2.0/24"),"Rede")]):
+            page = self.post("/trafego-portas", **data).get_data(as_text=True)
+            self.assertIn("fora dos prefixos", page)
+            self.assertNotIn("cgnat-portas-investigar", page)
+            with mock.patch("fmn_filters.admin.nat_view.permitted",return_value=True):
+                page = self.post("/trafego-portas", page="2", **data).get_data(as_text=True)
+            self.assertIn("Página 2 de 2", page)
+            self.assertIn("tcp/1 ", page)
+            self.assertIn("cgnat-portas-investigar", page)
+            self.assertNotIn("cgnat-portas-investigar?ip=", page)
+
+    def test_sampling_and_c2_evidence(self):
+        self.login()
+        from fmn_filters import attacks as at
+        e = dict(event_time=datetime(2025,1,1),rule_name="C2",severity="warning",detection="c2",
+                 direction="out",scope="dedicated",pool="",local_ip="192.0.2.4",subscriber_ip="",
+                 protocol="tcp",local_port=0,remote_port=443,pps=0,mbps=0,remote_ips=1,
+                 details=dict(remote_ip="203.0.113.7",fluxos=2,evidencia_contato=dict(
+                     porta_observada=443,portas_indicadores=[443],situacao_porta="correspondente",
+                     recorrencia_observada=True,intervalo_observado_segundos=60)))
+        with mock.patch.object(at,"fetch_events",return_value=[e]):
+            self.assertNotIn(b"1:2048",self.c.get("/ataques").data)
+            self.env["ORBYMON_SAMPLING_HUAWEI"]="1024"
+            text=self.c.get("/ataques").get_data(as_text=True)
+            self.assertIn("1:1024",text)
+            self.assertIn("Taxa não medida",text)
+            self.assertIn("recorrência observada",text)
+            csv=self.c.get("/ataques?export=csv").get_data(as_text=True)
+            self.assertIn("203.0.113.7",csv)
+            self.assertIn("recorrência observada",csv)
+            self.assertEqual(csv.splitlines()[1].split(";")[13:15],["",""])
+            e["details"]["fluxos"]=1
+            self.assertNotIn("recorrência observada",at.group_events([e])[0][0]["contact_level"])
+            e["remote_port"]=80
+            self.assertEqual(at.group_events([e])[0][0]["contact_rank"],0)
+
     def test_ports_export_by_side(self):
         self.login()
         data = dict(start="2025-01-01T10:00", end="2025-01-01T11:00", protocol="tcp",

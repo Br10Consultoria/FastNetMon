@@ -88,3 +88,16 @@ class TriagemSocTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConfidenceTests(unittest.TestCase):
+    def test_limits_and_missing(self):
+        from fmn_filters.soc_triage import confidence
+        a=dict(detection="flow", matched_limits=["min_pps","min_pps"],matched_minutes=3)
+        self.assertIn("Sinal",confidence(a))
+        a["matched_limits"].append("min_mbps")
+        self.assertIn("simultâneos",confidence(a))
+        self.assertNotIn("concordantes",confidence(a,dict(corroborated=True,missing=["scan"])))
+        self.assertIn("concordantes",confidence(a,dict(corroborated=True)))
+        for kind in ("nat","c2"):
+            self.assertNotIn("concordantes",confidence(dict(detection=kind),dict(corroborated=True)))

@@ -57,6 +57,14 @@ def create_app(store: Store | None = None, config: ConfigStore | None = None, en
     app.jinja_env.globals.update(SCOPE_PT=SCOPE_PT, METRICS=METRICS, SCOPES=SCOPES,
                                  public_evidence_link=evidence_link)
 
+    def sampling_label(cfg):
+        # Referência administrativa por fonte. Não multiplica valores do nfdump.
+        source = str(cfg.get("source", "")).upper()
+        value = str(env.get("ORBYMON_SAMPLING_" + source, ""))
+        if re.fullmatch(r"[1-9][0-9]{0,8}", value):
+            return "Amostragem de referência " + source + " 1:" + value + " (declarada, sem validação por fluxo)"
+        return "Fator de amostragem não informado para esta fonte"
+
     def client_ip():
         return request.remote_addr or "?"
 
@@ -1240,7 +1248,10 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         end=datetime.now(timezone.utc).replace(tzinfo=None,second=0,microsecond=0)-timedelta(minutes=3)
         form=dict(start=(end-timedelta(hours=1)).isoformat(timespec="minutes"),end=end.isoformat(timespec="minutes"),direction="out",protocol="both",src="",dst="",port="",asn="",country="",iface="",group="",
                   src_class="all",dst_class="all",src_family="all",dst_family="all")
+        from ..attacks import service
+        from zoneinfo import ZoneInfo
         result,error,labels,names=None,None,[],{}
+        context, local_range, cfg, page, pages = None, "", {}, 1, 1
         try:
             cfg=config.bidir();profile=config.profile(cfg)
             labels=pi.options(cfg,profile)
@@ -1251,7 +1262,12 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             else:
                 form.update({k:request.form.get(k,"")[:128] for k in form})
                 opts=pi.parse(form,labels)
+                context = pi.scope_context(cfg,profile,opts)
+                local_range = " a ".join(opts[k].replace(tzinfo=timezone.utc).astimezone(
+                    ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y %H:%M") for k in ("start","end"))
                 result=pi.report(store._q,cfg,profile,opts)
+                pages = max(1, (len(result["rows"])+49)//50)
+                page = min(pages, max(1, request.form.get("page", 1, type=int)))
                 audit("consulta_portas","Consulta passiva %s a %s UTC, %s"%(opts["start"],opts["end"],opts["direction"]))
                 action = request.form.get("action")
                 if action in ("csv", "csv_src", "csv_dst"):
@@ -1264,7 +1280,8 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         except Exception:
             app.logger.exception("Investigação de portas indisponível")
             error="Consulta indisponível; confira coleta F2 ou reduza a janela."
-        return render_template("port_investigation.html",classes=pi.ip_class.CHOICES,families=pi.ip_class.FAMILIES,form=form,result=result,error=error,labels=labels,names=names)
+        return render_template("port_investigation.html", context=context, local_range=local_range,
+                               page=page, pages=pages, service=service, sampling=sampling_label(cfg), classes=pi.ip_class.CHOICES,families=pi.ip_class.FAMILIES,form=form,result=result,error=error,labels=labels,names=names)
 
     @app.route("/seguranca-bgp")
     def bgp_security_page():
@@ -2319,7 +2336,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         w = csv.writer(out, delimiter=";", lineterminator="\r\n")
         w.writerow(["inicio (%s)" % tzname, "fim (%s)" % tzname, "duracao_min", "eventos", "sentido", "origem", "destino",
                     "protocolo", "portas_top", "tipo_ip", "pool", "assinantes_top", "ips_remotos_top", "pico_pps",
-                    "pico_mbps", "alocacoes_por_min", "portas_ativas", "regra", "severidade", "deteccao"])
+                    "pico_mbps", "alocacoes_por_min", "portas_ativas", "regra", "severidade", "deteccao", "evidencia", "inicio_utc", "fim_utc"])
         for x in attacks:
             ports = ", ".join("%s/%s (%s)" % (p.get("protocolo"), p.get("porta"), p.get("destinos"))
                               for p in (x.get("ports_top") or [])[:5])
@@ -2328,8 +2345,9 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 "recebido" if x["direction"] == "in" else "originado", x["origem"], x["destino"],
                 x.get("protocol") or "", ports, at.SCOPE_PT.get(x["scope"], x["scope"]), x.get("pool") or "",
                 " ".join(x.get("subs_top") or []), " ".join(x.get("remotes_top") or []),
-                round(x["pps"]), round(x["mbps"], 2), x["allocs"], x["active_ports"], x["rule"], x["severity"],
-                x["detection"])])
+                "" if x["detection"]=="c2" else round(x["pps"]),
+                "" if x["detection"]=="c2" else round(x["mbps"], 2), x["allocs"], x["active_ports"], x["rule"], x["severity"],
+                x["detection"], x["confidence"], fmt_ts(x["start"]), fmt_ts(x["end"]))])
         name = "ataques-%s.csv" % dt_now_utc().strftime("%Y%m%d-%H%M%S")
         return Response("\ufeff" + out.getvalue(), mimetype="text/csv; charset=utf-8",
                         headers={"Content-Disposition": "attachment; filename=" + name})
@@ -2458,8 +2476,9 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             backend = "ClickHouse" if click is not None else "MariaDB"
         except at.AttackError as exc:
             error = str(exc)
-        from ..soc_triage import assess as assess_soc
+        from ..soc_triage import assess as assess_soc, confidence
         for x in attacks:
+            x["confidence"] = confidence(x)
             x["triage"] = assess_soc(x)
             x["link"] = url_for("attack_detail", tz=tzname, **at.key_params(x))
         if a.get("export") == "csv" and not error:
@@ -2500,7 +2519,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             except Exception:
                 app.logger.exception("Falha ao consultar casos SOC")
                 soc_cases_error = "Casos SOC indisponiveis: confira migracao e acesso ao banco."
-        return render_template("attacks.html", form=form, attacks=attacks, total=total, error=error, note=note,
+        return render_template("attacks.html", sampling=sampling_label(cfg), form=form, attacks=attacks, total=total, error=error, note=note,
                                customers=customers, rules=rules, tz=tz, tz_choices=TZ_CHOICES, ts=fmt_ts,
                                human=at.human, mbps=at.mbps, scope_pt=at.SCOPE_PT, backend=backend,
                                soc_requested=soc_requested, soc_end=soc_end, soc_items=soc_items,
@@ -2561,6 +2580,8 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 }
             # Prioridade apenas visual, calculada dos resultados ja consultados:
             # sem SQL adicional, alteracao de incidentes ou novos alertas.
+            from ..soc_triage import confidence
+            d["confidence"] = confidence(d.get("attack"), d["correlation"])
             from ..soc_priority import assess_priority
             d["priority"] = assess_priority(k, d.get("attack"), d["correlation"], d["triage"])
             d["analyses"] = []
@@ -2596,7 +2617,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         report_link = url_for("report_page", alvo=k["entity"], inicio=(k["start"] - timedelta(hours=1))
                               .strftime("%Y-%m-%d %H:%M"), fim=(k["end"] + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M"),
                               tz="UTC")
-        return render_template("attack_detail.html", d=d, k=k, who=who, text=text, chart=chart, chart_mbps=chart_mbps,
+        return render_template("attack_detail.html", sampling=sampling_label(cfg), d=d, k=k, who=who, text=text, chart=chart, chart_mbps=chart_mbps,
                                tz=tz, tzname=tzname, ts=fmt_ts, human=at.human, mbps=at.mbps, human_bytes=human_bytes,
                                scope_pt=at.SCOPE_PT, remote=remote, report_link=report_link,
                                back=url_for("attacks_page", ip=k["entity"], tz=tzname),

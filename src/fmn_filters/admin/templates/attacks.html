@@ -205,10 +205,10 @@ Eventos antigos sem esse registro continuam na consulta geral. Acompanhe uso de 
 <section class="card">
   <div class="titlebar"><h2>{{ total }} ocorrência(s){% if total > attacks|length %} — mostrando os {{ attacks|length }} mais recentes{% endif %}</h2>
   {% if attacks %}<span class="actions"><a class="button" href="{{ url_for('attacks_page', export='csv', **request.args.to_dict()) }}">Exportar CSV</a>
-  <button type="button" class="secondary" onclick="window.print()">Imprimir / PDF</button></span>{% endif %}</div>
+  <small>Imprimir / PDF · Ctrl+P</small></span>{% endif %}</div>
   {% if attacks %}
   <div class="scroll"><table>
-    <tr><th>Quando</th><th>Sentido</th><th>Origem</th><th>Destino</th><th>Proto · portas</th><th>Tipo de IP</th><th class="num">Pico</th><th>Regra · vetor</th><th></th></tr>
+    <tr><th>Quando · {{form.tz}}</th><th>Sentido</th><th>Origem</th><th>Destino</th><th>Proto · portas</th><th>Tipo de IP</th><th class="num">Pico</th><th>Regra · vetor</th><th></th></tr>
     {% for x in attacks %}
     <tr>
       <td>{{ ts(x.start, tz) }}<br><small class="muted">{{ x.minutes }} min{% if x.events > 1 %} · {{ x.events }} eventos{% endif %}</small></td>
@@ -225,8 +225,10 @@ Eventos antigos sem esse registro continuam na consulta geral. Acompanhe uso de 
       <td>{{ scope_pt.get(x.scope, x.scope) }}{% if x.pool %}<br><small class="muted">{{ x.pool }}</small>{% endif %}
           {% if x.entity_col=='local_ip' and x.subs_top %}<br><small>assinante: {% for s in x.subs_top[:2] %}<code>{{ s }}</code> {% endfor %}</small>{% endif %}</td>
       <td class="num">{% if x.detection == 'nat' %}{{ x.allocs }} aloc./min<br><small>{{ x.active_ports }} portas</small>
+          {% elif x.detection == 'c2' %}Taxa não medida<br><small>{{x.events}} evento(s)</small>
           {% else %}{{ human(x.pps) }} pps<br><small>{{ mbps(x.mbps) }} Mbps · {{ x.remote_ips }} IPs</small>{% endif %}</td>
       <td><span class="pill sev-{{ x.severity }}">{{ x.severity }}</span><br><small>{{ x.rule }}</small>
+          <br><strong>{{x.confidence}}</strong>
           {% if x.triage %}<br><small class="muted">Triagem: {{ x.triage.label }}</small>{% endif %}
           {% if x.vector %}<br><b><small>{{ x.vector }}</small></b>{% endif %}</td>
       <td><a href="{{ x.link }}">detalhe</a></td>
@@ -235,7 +237,7 @@ Eventos antigos sem esse registro continuam na consulta geral. Acompanhe uso de 
   </table></div>
   {% else %}<p class="muted">Nenhuma ocorrência com esses filtros no período.</p>{% endif %}
 </section>
-<p class="muted">Detalhe dos fluxos: {{ backend or 'MariaDB' }}. Pico estimado a partir do NetStream amostrado (1:2048); detecção por portas NAT usa
-o log do A10 (não amostrado).</p>
+<p class="muted">Detalhe dos fluxos: {{ backend or 'MariaDB' }}. {{sampling}}. Picos de tráfego são estimativas. A capacidade NAT usa o log A10.
+A evidência C2 mais específica de cada grupo se refere a um único contato. A coincidência de IP e porta e a recorrência na mesma coleta não comprovam infecção.</p>
 {% endif %}
 {% endblock %}
