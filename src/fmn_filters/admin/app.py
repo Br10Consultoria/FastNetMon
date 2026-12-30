@@ -1172,9 +1172,34 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                 error="Consulta indisponível ou limite atingido. Reduza a janela ou confira o serviço."
         return render_template("mikrotik_nat.html",form=form,result=result,error=error,identity=identity,radius_enabled=env.get("ORBYMON_NAT_RADIUS_ENABLED")=="1")
 
+    @app.route("/simulador-soc", methods=["GET","POST"])
+    def simulator_page():
+        from .. import soc_simulation as sim
+        result = error = None
+        form = request.form
+        if request.method == "POST":
+            try:
+                if "%" in form.get("ip",""):
+                    raise ValueError("Informe IP sem interface.")
+                address = str(ipaddress.ip_address(form.get("ip","").strip()))
+                hours = form.get("hours",type=int)
+                if hours not in (1,6,24):
+                    raise ValueError("Janela inválida.")
+                mode, rules = sim.conditions(form)
+                end = dt_now_utc().replace(second=0)
+                audit("simulacao_soc",f"{hours}h {mode} {len(rules)} critérios")
+                result = sim.replay(store._q,address,end-timedelta(hours=hours),end,mode,rules)
+            except ValueError as exc:
+                error = str(exc)
+            except Exception as exc:
+                app.logger.warning("Simulador SOC indisponível %s",type(exc).__name__)
+                error = "Consulta indisponível. Confira o banco ou reduza o período."
+        return render_template("soc_simulation.html",form=form,fields=sim.FIELDS,
+                               defaults={"1":"listed_port","2":"repeated"},result=result,error=error)
+
     @app.route("/evidencias-ip", methods=["GET","POST"])
     def ip_evidence_page():
-        from .. import ip_evidence as ie
+        from .. import ip_evidence as ie, ip_class, investigation_reports as reports
         from . import ptr_lookup
         from ipaddress import ip_address
         form=request.form if request.method=="POST" else request.args
@@ -1184,15 +1209,25 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         try:
             hours=int(form.get("hours","24"))
             if ip:
+                if "%" in ip:
+                    raise ValueError("Informe IP sem interface.")
                 ip=str(ip_address(ip))
                 cfg=config.bidir()
-                result=ie.collect(store._q,cfg,config.profile(cfg),ip,hours)
+                result=ie.collect(store._q,cfg,config.profile(cfg),ip,hours,nat_access=g.nat_access)
+                result["rates"] = reports.overview(result)
+                result["ip_type"] = ip_class.CHOICES[ip_class.classify(ip)]
+                result["lookup"] = ip_class.classify(ip) in ("private","shared") and ":" not in ip
                 try:
                     ptr=ptr_lookup.lookup(ip,config.p.backups.parent,refresh=request.method=="POST" and form.get("action")=="ptr")
                 except (OSError,ValueError):
                     ptr=dict(status="Cache PTR indisponível",names=[])
                 if request.method=="POST":
-                    audit("evidencias_ip",ip+" "+str(hours)+"h")
+                    action = form.get("action")
+                    audit("evidencias_ip",str(hours)+"h "+(action if action in ("soc","client","ptr","report") else "consulta"))
+                    if action in ("soc","client"):
+                        body = reports.pdf(result,client=action=="client")
+                        return Response(body,content_type="application/pdf",
+                                        headers={"Content-Disposition":f"attachment; filename=orbyflow-{action}.pdf"})
                     if form.get("action")=="report":
                         return Response(ie.render_report(result,ptr),content_type="text/plain; charset=utf-8",headers={"Content-Disposition":"attachment; filename=orbyflow-evidencias-ip.txt","Cache-Control":"no-store"})
         except ValueError as exc:
@@ -2329,25 +2364,27 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
         import csv
         import io
 
-        def safe(v):
-            v = "" if v is None else str(v)
-            return "'" + v if v[:1] in ("=", "+", "-", "@") else v
+        from ..investigation_reports import safe
         out = io.StringIO()
         w = csv.writer(out, delimiter=";", lineterminator="\r\n")
         w.writerow(["inicio (%s)" % tzname, "fim (%s)" % tzname, "duracao_min", "eventos", "sentido", "origem", "destino",
                     "protocolo", "portas_top", "tipo_ip", "pool", "assinantes_top", "ips_remotos_top", "pico_pps",
-                    "pico_mbps", "alocacoes_por_min", "portas_ativas", "regra", "severidade", "deteccao", "evidencia", "inicio_utc", "fim_utc"])
+                    "pico_mbps", "alocacoes_por_min", "portas_ativas", "regra", "severidade", "deteccao", "evidencia", "inicio_utc", "fim_utc",
+                    "porta_origem","porta_destino","servico_provavel","ip_publico_pool","ip_interno_pool"])
         for x in attacks:
             ports = ", ".join("%s/%s (%s)" % (p.get("protocolo"), p.get("porta"), p.get("destinos"))
                               for p in (x.get("ports_top") or [])[:5])
             w.writerow([safe(v) for v in (
                 fmt_ts(x["start"], tz), fmt_ts(x["end"], tz), x["minutes"], x["events"],
-                "recebido" if x["direction"] == "in" else "originado", x["origem"], x["destino"],
+                "recebido" if x["direction"] == "in" else "originado", (" ".join(x["remotes_top"]) if x["direction"]=="in" and x["remotes_top"] else x["origem"]),
+                (" ".join(x["remotes_top"]) if x["direction"]=="out" and x["remotes_top"] else x["destino"]),
                 x.get("protocol") or "", ports, at.SCOPE_PT.get(x["scope"], x["scope"]), x.get("pool") or "",
-                " ".join(x.get("subs_top") or []), " ".join(x.get("remotes_top") or []),
+                " ".join(x.get("subs_top") or []) if g.nat_access else "", " ".join(x.get("remotes_top") or []),
                 "" if x["detection"]=="c2" else round(x["pps"]),
                 "" if x["detection"]=="c2" else round(x["mbps"], 2), x["allocs"], x["active_ports"], x["rule"], x["severity"],
-                x["detection"], x["confidence"], fmt_ts(x["start"]), fmt_ts(x["end"]))])
+                x["detection"], x["confidence"], fmt_ts(x["start"]), fmt_ts(x["end"]), x["porta_origem"],
+                x["porta_destino"], x["service"], x["entity"] if x["scope"]=="cgnat_pool" else "",
+                x.get("pool_sub","") if g.nat_access else "")])
         name = "ataques-%s.csv" % dt_now_utc().strftime("%Y%m%d-%H%M%S")
         return Response("\ufeff" + out.getvalue(), mimetype="text/csv; charset=utf-8",
                         headers={"Content-Disposition": "attachment; filename=" + name})
@@ -2458,6 +2495,14 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
                     pass
                 return at.fetch_events(cur, f, remote_locals), remote_locals, analyses
             events, remote_locals, analyses = store.with_connection(run)
+            if a.get("export")=="events":
+                if len(events)>=at.MAX_EVENTS:
+                    raise at.AttackError("Limite de eventos atingido. Reduza o período antes de exportar.")
+                from ..investigation_reports import events_csv
+                audit("exportar_eventos",f"{len(events)} eventos")
+                return Response(events_csv(events,tz,tzname,g.nat_access),
+                                content_type="text/csv; charset=utf-8",
+                                headers={"Content-Disposition":"attachment; filename=orbyflow-eventos.csv"})
             attacks, total = at.group_events(events)
             by_target = {}
             for d_, rule_, lip, sip, t_, vec in analyses:
@@ -2466,7 +2511,7 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             for x in attacks:                       # vetor da analise automatica mais recente dentro do ataque
                 found = [v for t_, v in by_target.get((x["direction"], x["rule"], x["entity"]), ())
                          if x["start"] - timedelta(minutes=1) <= t_ <= x["last"]]
-                x["vector"] = found[-1] if found and x["detection"] != "nat" else ""
+                x["vector"] = found[-1] if found and x["detection"] != "nat" and x["scope"] != "cgnat_pool" else ""
             if f["remoto"] and remote_locals is None:
                 note = ("IP remoto procurado entre os principais IPs de cada ataque. Com o ClickHouse ligado, "
                         "a busca considera todos os fluxos.")
@@ -2482,6 +2527,9 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             x["triage"] = assess_soc(x)
             x["link"] = url_for("attack_detail", tz=tzname, **at.key_params(x))
         if a.get("export") == "csv" and not error:
+            if len(events)>=at.MAX_EVENTS or total>len(attacks):
+                return render_template("message.html",title="Exportação",text="Reduza o período para exportar todos os grupos."), 422
+            audit("exportar_ocorrencias",f"{total} grupos")
             return attacks_csv(attacks, tz, tzname, fmt_ts, at)
         # Consulta opt-in na pagina JA existente. Sem novas rotas, eventos,
         # agendamentos ou Telegram. Nao executa em cada carregamento normal.
@@ -2519,7 +2567,10 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             except Exception:
                 app.logger.exception("Falha ao consultar casos SOC")
                 soc_cases_error = "Casos SOC indisponiveis: confira migracao e acesso ao banco."
-        return render_template("attacks.html", sampling=sampling_label(cfg), form=form, attacks=attacks, total=total, error=error, note=note,
+        pages = max(1,(len(attacks)+49)//50)
+        page = min(pages,max(1,a.get("pagina",1,type=int)))
+        visible = attacks if a.get("pagina")=="todas" else attacks[(page-1)*50:page*50]
+        return render_template("attacks.html", visible=visible,page=page,pages=pages,sampling=sampling_label(cfg), form=form, attacks=attacks, total=total, error=error, note=note,
                                customers=customers, rules=rules, tz=tz, tz_choices=TZ_CHOICES, ts=fmt_ts,
                                human=at.human, mbps=at.mbps, scope_pt=at.SCOPE_PT, backend=backend,
                                soc_requested=soc_requested, soc_end=soc_end, soc_items=soc_items,
@@ -2563,7 +2614,16 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             except Exception:
                 pass
             d = at.build_detail(cur, k, at.MariaFlows(cur, cfg["source"]), click, geo(), remote)
-            from ..soc_triage import assess as assess_soc
+            from ..soc_triage import assess as assess_soc, confidence as confidence_pool
+            if k["scope"] == "cgnat_pool":
+                # Não ampliar um recorte individual para vetores, RADIUS ou sinais de todo o pool.
+                d.update(triage=assess_soc(d["attack"]),analyses=[],correlation=None,
+                         confidence=confidence_pool(d["attack"]))
+                if d["flows"] and not g.nat_access:
+                    d["flows"]["outros"] = []
+                    for conversation in d["flows"]["conversas"]:
+                        conversation["subscriber_ip"] = ""
+                return d, ""
             d["triage"] = assess_soc(d.get("attack"))
             # Correlacao somente leitura: F4 + scans + BGP + indicadores C2.
             # Dados incompletos nunca sao apresentados como ausência de ataques.
@@ -2608,7 +2668,10 @@ ORDER BY bucket_end DESC,distinct_ports DESC LIMIT 200
             except Exception:
                 who = ""
             return d, who
-        d, who = store.with_connection(run)
+        try:
+            d, who = store.with_connection(run)
+        except at.AttackError as exc:
+            return render_template("message.html",title="Ocorrência",text=str(exc)),400
         text = at.summary_text(d, lambda t: fmt_ts(t, tz) + (" (%s)" % tzname), who)
         audit("ataque", "%s %s %s a %s" % (k["direction"], k["entity"], k["start"], k["end"]))
         chart = at.svg_series(d["flows"]["minutos"], tz=tz) if d["flows"] else ""

@@ -107,3 +107,17 @@ border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,
   tr {break-inside:avoid}
   form,button {display:none}
 }
+
+@media screen {
+  main.investigation{max-width:1600px;padding:clamp(12px,2vw,32px)}
+  .investigation .scroll{max-height:70vh}
+  .investigation .scroll th{position:sticky;top:0;background:var(--card);z-index:1}
+  .investigation .scroll td code{white-space:nowrap;overflow-wrap:normal}
+  .investigation .scroll tbody tr:hover{background:var(--bg)}
+  .investigation .occurrences td{padding:12px 9px}
+  .investigation .occurrences td:nth-child(8){min-width:220px}
+  .investigation .occurrences td:first-child{min-width:140px}
+  .overview .card{border-top:3px solid var(--accent);padding:18px}
+  .overview small,.overview span{color:var(--muted)}
+  .overview h2{margin:8px 0;font-size:19px}
+}

@@ -20,6 +20,7 @@
         ('health_page','Saúde dos detectores',('health_page',))
       ]),
       ('Detecção', [
+        ('simulator_page','Simulador SOC',('simulator_page',)),
         ('rules','Regras bidirecionais (F4)',('rules',)),
         ('alarms','Alarmes por filtro',('alarms','alarm_edit')),
         ('scan_watch_page','Varreduras TCP',('scan_watch_page',)),
@@ -32,7 +33,7 @@
       ('Investigação', [
         ('analysis','Análise avançada / filtros',('analysis',)),
         ('quick_analysis_page','Modelos e consultas rápidas',('quick_analysis_page',)),
-        ('ip_evidence_page','Evidências por IP',('ip_evidence_page',)),
+        ('ip_evidence_page','Central por IP · evidências',('ip_evidence_page',)),
         ('investigation_center','Central de investigação',('investigation_center',)),
         ('investigate','Investigar denúncia',('investigate',)),
         ('ports_investigation','Tráfego por portas',('ports_investigation',)),
@@ -91,7 +92,7 @@
   </form>
   {% endif %}
 </header>
-<main>
+<main class="{{'investigation' if request.endpoint in ('attacks_page','attack_detail','ip_evidence_page','ports_investigation','simulator_page') else ''}}">
   {% with msgs = get_flashed_messages() %}{% for m in msgs %}<p class="flash">{{ m }}</p>{% endfor %}{% endwith %}
   {% block body %}{% endblock %}
 </main>

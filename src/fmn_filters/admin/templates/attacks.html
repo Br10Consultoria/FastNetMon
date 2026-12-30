@@ -1,6 +1,7 @@
 {% extends "base.html" %}{% block title %}Ataques{% endblock %}
 {% block body %}
-<h1>Ocorrências de segurança — recebidas e originadas</h1>
+<div class="titlebar"><h1>Ocorrências de segurança — recebidas e originadas</h1>
+<div class="actions"><a href="{{url_for('ip_evidence_page')}}">Central por IP</a> · <a href="{{url_for('simulator_page')}}">Simulador SOC</a></div></div>
 <p class="muted">Sinais de segurança <b>recebidos</b> (contra a rede) e <b>originados</b> (saindo de clientes), num só lugar.
 Eventos repetidos da mesma regra/alvo são agrupados em uma ocorrência com início, fim e pico. Combine os filtros e clique numa ocorrência para ver
 origem, destino, portas, IP privado do assinante e os IPs remotos.</p>
@@ -204,12 +205,22 @@ Eventos antigos sem esse registro continuam na consulta geral. Acompanhe uso de 
 {% if not error %}
 <section class="card">
   <div class="titlebar"><h2>{{ total }} ocorrência(s){% if total > attacks|length %} — mostrando os {{ attacks|length }} mais recentes{% endif %}</h2>
-  {% if attacks %}<span class="actions"><a class="button" href="{{ url_for('attacks_page', export='csv', **request.args.to_dict()) }}">Exportar CSV</a>
+  {% if attacks %}<span class="actions"><a class="button" href="{{ url_for('attacks_page', export='csv', **form) }}">Exportar CSV · grupos</a>
+  <a class="button secondary" href="{{url_for('attacks_page',export='events',**form)}}">CSV · eventos individuais</a>
   <small>Imprimir / PDF · Ctrl+P</small></span>{% endif %}</div>
   {% if attacks %}
-  <div class="scroll"><table>
+  {% if attacks|selectattr('scope','eq','cgnat_pool')|list %}
+  <p class="flash">CGNAT · As ocorrências do pool estão separadas pelo IP interno registrado. Sem mapeamento, o evento permanece associado apenas ao pool. Atribuição pessoal exige validação do horário, protocolo e porta pública.</p>
+  {% endif %}
+  {% if pages>1 %}<p class="actions">
+    {% if page>1 %}<a href="{{url_for('attacks_page',pagina=page-1,**form)}}">← Anterior</a>{% endif %}
+    {% for num in range(1,pages+1) %}<a href="{{url_for('attacks_page',pagina=num,**form)}}">{{num}}</a>{% endfor %}
+    {% if page<pages %}<a href="{{url_for('attacks_page',pagina=page+1,**form)}}">Próxima →</a>{% endif %}
+    <a href="{{url_for('attacks_page',pagina='todas',**form)}}">Todas para impressão</a>
+  </p>{% endif %}
+  <div class="scroll"><table class="occurrences">
     <tr><th>Quando · {{form.tz}}</th><th>Sentido</th><th>Origem</th><th>Destino</th><th>Proto · portas</th><th>Tipo de IP</th><th class="num">Pico</th><th>Regra · vetor</th><th></th></tr>
-    {% for x in attacks %}
+    {% for x in visible %}
     <tr>
       <td>{{ ts(x.start, tz) }}<br><small class="muted">{{ x.minutes }} min{% if x.events > 1 %} · {{ x.events }} eventos{% endif %}</small></td>
       <td>{{ 'Operacional NAT' if x.detection=='nat' else 'recebido' if x.direction=='in' else 'originado' }}</td>
@@ -223,7 +234,10 @@ Eventos antigos sem esse registro continuam na consulta geral. Acompanhe uso de 
           {% endif %}
           {% if x.service %}<br><small class="muted">{{ x.service }}</small>{% endif %}</td>
       <td>{{ scope_pt.get(x.scope, x.scope) }}{% if x.pool %}<br><small class="muted">{{ x.pool }}</small>{% endif %}
-          {% if x.entity_col=='local_ip' and x.subs_top %}<br><small>assinante: {% for s in x.subs_top[:2] %}<code>{{ s }}</code> {% endfor %}</small>{% endif %}</td>
+          {% if x.scope=='cgnat_pool' %}
+          <br><small>{{('IP interno registrado' if x.pool_sub else 'Sem vínculo individual')}}</small>
+          {% if g.nat_access and x.pool_sub %}<br><code>{{x.pool_sub}}</code>{% endif %}
+          {% elif g.nat_access and x.entity_col=='local_ip' and x.subs_top %}<br><small>assinante: {% for s in x.subs_top[:2] %}<code>{{ s }}</code> {% endfor %}</small>{% endif %}</td>
       <td class="num">{% if x.detection == 'nat' %}{{ x.allocs }} aloc./min<br><small>{{ x.active_ports }} portas</small>
           {% elif x.detection == 'c2' %}Taxa não medida<br><small>{{x.events}} evento(s)</small>
           {% else %}{{ human(x.pps) }} pps<br><small>{{ mbps(x.mbps) }} Mbps · {{ x.remote_ips }} IPs</small>{% endif %}</td>

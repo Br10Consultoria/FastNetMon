@@ -1614,6 +1614,52 @@ class PanelTests(unittest.TestCase):
             e["remote_port"]=80
             self.assertEqual(at.group_events([e])[0][0]["contact_rank"],0)
 
+    def test_ip_center_and_simulator(self):
+        self.assertEqual(self.c.get("/simulador-soc").status_code,302)
+        self.login()
+        with mock.patch.object(self.db,"_q",create=True,return_value=[]) as q:
+            page=self.post("/evidencias-ip",ip="100.64.70.184",hours="6")
+            self.assertIn(b"PDF de atendimento",page.data)
+            self.assertNotIn(b"cgnat-portas-investigar",page.data)
+            for action in ("soc","client"):
+                doc=self.post("/evidencias-ip",ip="100.64.70.184",hours="6",action=action)
+                self.assertEqual(doc.content_type,"application/pdf")
+                self.assertTrue(doc.data.startswith(b"%PDF-1.4"))
+                self.assertEqual(b"100.64.70.184".hex().encode() in doc.data, action=="soc")
+            self.assertEqual(self.c.post("/simulador-soc",data={}).status_code,400)
+            page=self.post("/simulador-soc",ip="192.0.2.1",hours="6",field1="listed_port",
+                           field2="repeated",mode="all")
+            self.assertIn(b"0 de 0 eventos",page.data)
+            self.assertIn("max_statement_time=4",q.call_args.args[0])
+            self.assertEqual(self.sent,[])
+
+    def test_pool_detail_never_uses_public_correlation(self):
+        from fmn_filters import attacks as at
+        self.login()
+        e=dict(event_id="a"*64,event_time=datetime(2026,1,1),rule_name="C2",severity="warning",
+               detection="c2",direction="out",scope="cgnat_pool",pool="p",local_ip="8.8.8.8",
+               subscriber_ip="100.64.2.1",protocol="tcp",local_port=0,remote_port=443,
+               pps=0,mbps=0,remote_ips=1,details={"remote_ip":"192.0.2.1"})
+        with mock.patch.object(at,"fetch_events",return_value=[e]):
+            page=self.c.get("/ataques")
+            self.assertNotIn(b"100.64.2.1",page.data)
+            self.assertIn(b"CSV",page.data)
+            csv=self.c.get("/ataques?export=events")
+            self.assertNotIn(b"100.64.2.1",csv.data)
+            self.assertIn(b"192.0.2.1",csv.data)
+            with mock.patch("fmn_filters.admin.nat_view.permitted",return_value=True):
+                self.assertIn(b"100.64.2.1",self.c.get("/ataques?export=events").data)
+        a=at.group_events([e])[0][0]
+        params=at.key_params(a)
+        detail=dict(key=at.parse_key({k:str(v) for k,v in params.items()}),attack=a,events=[e],backend="MariaDB",flows=None,error="Sem fluxos",partial=False)
+        with mock.patch.object(at,"build_detail",return_value=detail),mock.patch(
+                "fmn_filters.attack_correlation.correlate") as corr:
+            page=self.c.get("/ataques/detalhe",query_string=params)
+            self.assertIn(b"Recorte CGNAT",page.data)
+            corr.assert_not_called()
+            del params["ref"]
+            self.assertEqual(self.c.get("/ataques/detalhe",query_string=params).status_code,400)
+
     def test_ports_export_by_side(self):
         self.login()
         data = dict(start="2025-01-01T10:00", end="2025-01-01T11:00", protocol="tcp",

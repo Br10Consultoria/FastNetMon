@@ -29,6 +29,8 @@ def classify(ip,sections):
             kind=r[kind_index]
             if kind=="persistent": add("origin",source,"Persistência comportamental observada; períodos podem se sobrepor.")
             if kind=="distributed": add("target",target,"Concentração de múltiplas origens; pode ser serviço legítimo.")
+    if rows("Contatos C2 registrados — sem confirmação de infecção"):
+        add("local","IP local / assinante","Contato C2 registrado no período. Validar porta, destino e mapeamento.")
     for r in rows("DDoS BGP — IP como destino"):
         add("target",target,"Sinal de DDoS BGP como destino; possível vítima.")
         roles["target"]["priority"]="Revisão prioritária"

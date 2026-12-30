@@ -196,6 +196,36 @@ class MariaTests(unittest.TestCase):
         finally:
             cur.execute("DROP TEMPORARY TABLE orby_threat_hits")
 
+    def test_two_subscribers_one_pool(self):
+        cur = self.db.cursor()
+        try:
+            for n,sub in enumerate(("100.64.1.1","100.64.1.2","")):
+                cur.execute("""INSERT INTO orby_attack_events
+                    (event_id,event_time,rule_name,severity,detection,direction,scope,pool,local_ip,
+                     subscriber_ip,protocol,remote_port,details)
+                    VALUES (%s,%s,'C2','warning','c2','out','cgnat_pool','pool','8.8.8.8',%s,'tcp',443,'{}')""",
+                    ("testpool"+str(n),T0,sub))
+                cur.execute("""INSERT INTO orby_flow_minute
+                    (source,bucket_utc,direction,scope,pool,local_ip,subscriber_ip,remote_ip,protocol,
+                     local_port,remote_port,input_if,output_if,packets,bytes,syn_packets,zero_port_packets,flows)
+                    VALUES ('huawei',%s,'out','cgnat_pool','pool','8.8.8.8',%s,%s,'tcp',0,443,1,2,25,1000,0,0,1)""",
+                    (T0,sub,"192.0.2."+str(n+1)))
+            groups,total=at.group_events(self.events(ip="8.8.8.8"))
+            self.assertEqual(total,3)
+            for a in groups:
+                k=at.parse_key({x:str(v) for x,v in at.key_params(a).items()})
+                d=at.build_detail(cur,k,at.MariaFlows(cur))
+                self.assertEqual(len(d["events"]),1)
+                self.assertEqual(d["events"][0]["subscriber_ip"],a["pool_sub"])
+                self.assertEqual(d["flows"]["totais"]["remotos"],1)
+                self.assertEqual(d["flows"]["conversas"][0]["subscriber_ip"],a["pool_sub"])
+                where,args=at.ClickFlows(type("Client",(),{"database":"test"})())._where(k,T0,T0)
+                self.assertIn("subscriber_ip={sub:String}",where)
+                self.assertEqual(args["sub"],a["pool_sub"])
+        finally:
+            cur.execute("DELETE FROM orby_attack_events WHERE rule_name='C2'")
+            cur.execute("DELETE FROM orby_flow_minute WHERE scope='cgnat_pool'")
+
     def test_detail_from_mariadb(self):
         a = at.group_events(self.events(sentido="in"))[0][0]
         k = at.parse_key({x: str(v) for x, v in at.key_params(a).items()})

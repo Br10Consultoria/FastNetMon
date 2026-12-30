@@ -1,13 +1,38 @@
 {% extends "base.html" %}{% block title %}Análise consolidada de IP{% endblock %}{% block body %}
-<h1>Análise consolidada de IP</h1><p>Somente leitura da telemetria local; PTR público opcional por ação do operador. Nenhum bloqueio, teste de portas ou conclusão automática de abuso.</p>
-<section class="card"><form method="get"><label>IP exato IPv4/IPv6<input name="ip" value="{{ip}}" required></label><label>Período<select name="hours">{% for h in [1,6,24] %}<option value="{{h}}" {{'selected' if hours==h}}>{{h}}h</option>{% endfor %}</select></label><button>Consultar</button></form></section>
+<div class="titlebar"><h1>Central por IP</h1><a href="{{url_for('simulator_page')}}">Simulador SOC</a></div><p>Somente leitura da telemetria local; PTR público opcional por ação do operador. Nenhum bloqueio, teste de portas ou conclusão automática de abuso.</p>
+<section class="card"><form method="post" class="inline">{% include "_csrf.html" %}<label>IP exato IPv4/IPv6<input name="ip" value="{{ip}}" required></label><label>Período<select name="hours">{% for h in [1,6,24] %}<option value="{{h}}" {{'selected' if hours==h}}>{{h}}h</option>{% endfor %}</select></label><button>Consultar</button></form></section>
 {% if error %}<p class="flash">{{error}}</p>{% endif %}
-{% if result %}<section class="card"><h2>{{result.ip}} — {{result.priority}}</h2><p>Período {{result.start}} a {{result.end}} UTC; fluxos até {{result.traffic_end}} UTC. Cadastro atual: {% for net,label in result.owner %}{{net}} — {{label}}; {% else %}fora dos prefixos monitorados cadastrados{% endfor %}</p>
+{% if result %}
+<section class="grid overview">
+<article class="card"><small>Escopo do endereço</small><h2>{{ result.ip_type }}</h2><span>IPv{{6 if ':' in ip else 4}}</span></article>
+{% for side, rate in result.rates %}<article class="card"><small>Média de {{side}} na borda</small><h2>{{rate}}</h2><span>Janela F2 · estimativa</span></article>{% endfor %}
+<article class="card"><small>Cobertura</small><h2>{{'Revisar fontes' if result.incomplete else 'Consultas concluídas'}}</h2><span>{{result.sections|length}} seções · {{hours}} h</span></article>
+</section>
+<section class="card">
+<div class="titlebar"><h2>Relatórios por IP</h2>
+<form method="post" class="actions">{% include "_csrf.html" %}
+<input type="hidden" name="ip" value="{{ip}}"><input type="hidden" name="hours" value="{{hours}}">
+<button name="action" value="soc">PDF técnico · SOC</button>
+<button class="secondary" name="action" value="client">PDF de atendimento</button>
+</form></div>
+<p class="muted">A exportação refaz a consulta. O PDF de atendimento contém apenas período, cobertura e taxas agregadas. Confira a titularidade antes de compartilhar. Um IP público pode reunir vários assinantes.</p>
+{% if result.lookup %}
+<p>Endereço interno. Após NAT, a borda pode ver apenas o IP público. Valide protocolo, porta pública, horário e mapeamento vigente.</p>
+{% if g.nat_access %}<form method="post" action="{{url_for('cgnat_ports_investigate')}}">{% include "_csrf.html" %}
+<input type="hidden" name="ip" value="{{ip}}"><button>Histórico CGNAT · 7 dias</button></form>{% endif %}
+{% endif %}
+</section>
+<section class="card"><h2>{{result.ip}} — {{result.priority}}</h2><p>Período {{result.start}} a {{result.end}} UTC; fluxos até {{result.traffic_end}} UTC. Cadastro atual: {% for net,label in result.owner %}{{net}} — {{label}}; {% else %}fora dos prefixos monitorados cadastrados{% endfor %}</p>
 {% if result.incomplete %}<p>Há fontes indisponíveis ou resultados limitados; não conclua ausência de ameaça.</p>{% endif %}
 {% if result.source_warnings %}<p>Fontes sem sucesso atual: {{result.source_warnings|join(", ")}}. Consulte a saúde das fontes.</p>{% endif %}{% for role in result.roles %}<h3>{{role.label}} — {{role.priority}}</h3>{% for r in role.indicators %}<p>{{r}}</p>{% endfor %}{% endfor %}
 <p>Prioridade é triagem humana, não um veredito. Um destino de DDoS pode ser vítima. Comunicação com IP listado não comprova infecção. Registros amostrados não são conexões; ASN e país podem faltar ou variar.</p>
 <p><a href="{{url_for('ports_investigation',src=ip,direction='out',protocol='both',start=result.start.isoformat(timespec='minutes'),end=result.traffic_end.isoformat(timespec='minutes'))}}">Fluxos de saída por origem</a> · <a href="{{url_for('ports_investigation',dst=ip,direction='in',protocol='both',start=result.start.isoformat(timespec='minutes'),end=result.traffic_end.isoformat(timespec='minutes'))}}">Fluxos de entrada por destino</a> · <a href="{{url_for('ports_investigation',src=ip,direction='in',protocol='both',start=result.start.isoformat(timespec='minutes'),end=result.traffic_end.isoformat(timespec='minutes'))}}">Origem remota recebida</a> · <a href="{{url_for('ports_investigation',dst=ip,direction='out',protocol='both',start=result.start.isoformat(timespec='minutes'),end=result.traffic_end.isoformat(timespec='minutes'))}}">Destino remoto enviado</a></p>
 </section><section class="card"><h2>DNS reverso (PTR)</h2>{% if ptr %}<p>{{ptr.status}}{% if ptr.cached %} (cache de até 6 horas){% endif %}: {{ptr.names|join(', ')}}</p>{% endif %}<form method="post">{% include "_csrf.html" %}<input type="hidden" name="ip" value="{{ip}}"><input type="hidden" name="hours" value="{{hours}}"><button name="action" value="ptr">Consultar PTR público</button> <button name="action" value="report">Baixar relatório técnico TXT</button></form><p class="muted">Revise o relatório e retire dados de terceiros antes de encaminhar. Consulta ao resolvedor DNS local; o IP pode ser revelado ao resolvedor. Nome PTR não autentica proprietário, aplicação ou legitimidade. Sem PTR não é evidência de abuso.</p></section>
+{% if result.recurrence %}
+<section class="card"><h2>Recorrência por fonte</h2><p class="muted">Horários distintos do IP consultado. Um IP de pool pode reunir clientes diferentes.</p>
+<div class="scroll"><table><tr><th>Fonte</th><th>Horários</th><th>Primeiro UTC</th><th>Último UTC</th></tr>
+{% for label,n,first,last,limited in result.recurrence %}<tr><td>{{label}}</td><td>{{n}}{{' (parcial)' if limited}}</td><td>{{first}}</td><td>{{last}}</td></tr>{% endfor %}
+</table></div></section>{% endif %}
 {% for title,s in result.sections.items() %}<section class="card"><h2>{{title}}</h2>{% if s.error %}<p>Fonte indisponível: {{s.reason or "motivo não informado"}}. Ausência de dados não é ausência de atividade.</p>{% else %}{% if s.limited %}<p>Exibindo até 100 registros/grupos; resultado limitado.</p>{% endif %}<div class="scroll"><table><tr>{% for c in s.cols %}<th>{{c}}</th>{% endfor %}</tr>{% for row in s.rows %}<tr>{% for value in row %}<td>{{value if value is not none else '—'}}</td>{% endfor %}</tr>{% else %}<tr><td colspan="{{s.cols|length}}">Nenhuma correspondência na fonte consultada.</td></tr>{% endfor %}</table></div>{% endif %}</section>{% endfor %}
 <p class="muted">Históricos C2 representam agregados cujo primeiro/último registro cruza o período; não comprovam atividade dentro de cada minuto. Blacklists e saúde das fontes mostram o estado atual. Seções podem se sobrepor; não some eventos entre fontes.</p>
 {% endif %}{% endblock %}

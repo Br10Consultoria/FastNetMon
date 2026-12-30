@@ -117,7 +117,7 @@ def _event_where(f):
 
 EVENT_COLS = ("event_time", "rule_name", "severity", "detection", "direction", "scope", "pool", "local_ip",
               "subscriber_ip", "protocol", "local_port", "remote_port", "pps", "mbps", "remote_ips", "syn_ratio",
-              "details")
+              "details", "event_id")
 
 
 def fetch_events(cur, f, remote_locals=None):
@@ -133,16 +133,20 @@ def fetch_events(cur, f, remote_locals=None):
             params += locals_ + locals_
         where.append(cond)
     cur.execute("SELECT " + ",".join(EVENT_COLS) + " FROM orby_attack_events WHERE " + " AND ".join(where) +
-                " ORDER BY event_time LIMIT %d" % MAX_EVENTS, params)
-    out = []
-    for row in cur.fetchall():
-        e = dict(zip(EVENT_COLS, row))
+                " ORDER BY event_time,event_id LIMIT %d" % MAX_EVENTS, params)
+    return [decode_event(row) for row in cur.fetchall()]
+
+
+def decode_event(row):
+    event = dict(zip(EVENT_COLS,row))
+    data = event.get("details")
+    if isinstance(data,(str,bytes)):
         try:
-            e["details"] = json.loads(e["details"]) if isinstance(e["details"], (str, bytes)) else (e["details"] or {})
+            data = json.loads(data)
         except ValueError:
-            e["details"] = {}
-        out.append(e)
-    return out
+            data = {}
+    event["details"] = data if isinstance(data,dict) else {}
+    return event
 
 
 # ------------------------------------------------------------------ agrupamento
@@ -164,7 +168,9 @@ def group_events(events, gap_minutes=GROUP_GAP_MIN, limit=MAX_ATTACKS):
     by_key = {}
     for e in sorted(events, key=lambda x: x["event_time"]):
         k = group_key(e)
-        lst = by_key.setdefault(k, [])
+        # Separar associação registrada, inclusive quando ausente. Não juntar pessoas no pool.
+        pool_key = (e["local_ip"], e.get("subscriber_ip") or "") if e["scope"] == "cgnat_pool" else ()
+        lst = by_key.setdefault((k, pool_key, e["detection"]), [])
         if lst and e["event_time"] - lst[-1]["last"] <= timedelta(minutes=gap_minutes):
             _merge(lst[-1], e)
         else:
@@ -186,6 +192,9 @@ def _new(k, e):
          "syn_ratio": None,
          "allocs": 0, "active_ports": 0, "remotes": Counter(), "publics": Counter(), "subs": Counter(),
          "ports": {}, "local_ips": Counter()}
+    if e["scope"] == "cgnat_pool":
+        a["anchor"] = e.get("event_id")
+        a["pool_sub"] = e.get("subscriber_ip") or ""
     _merge(a, e)
     return a
 
@@ -281,7 +290,7 @@ def endpoints(a):
 
 def key_params(a):
     """Parametros de URL que identificam um ataque (para o detalhe)."""
-    return {"sentido": a["direction"], "regra": a["rule"], "escopo": a["scope"], "col": a["entity_col"],
+    return {**({"ref": a["anchor"]} if a.get("anchor") else {}), "sentido": a["direction"], "regra": a["rule"], "escopo": a["scope"], "col": a["entity_col"],
             "alvo": a["entity"], "proto": a["protocol"], "pl": a["local_port"], "pr": a["remote_port"],
             "de": a["start"].strftime("%Y-%m-%dT%H:%M"), "ate": a["end"].strftime("%Y-%m-%dT%H:%M")}
 
@@ -296,6 +305,11 @@ def parse_key(args):
              "end": datetime.strptime(args["ate"], "%Y-%m-%dT%H:%M")}
     except (KeyError, ValueError):
         raise AttackError("ataque não identificado (link incompleto)")
+    if k["scope"] == "cgnat_pool":
+        ref = args.get("ref", "")
+        if (k["entity_col"] != "local_ip" or not ref.isascii() or not ref.isalnum() or len(ref)>64):
+            raise AttackError("Reabra a ocorrência do pool na lista atualizada.")
+        k["anchor"] = ref
     if k["direction"] not in ("in", "out") or k["entity_col"] not in ("local_ip", "subscriber_ip"):
         raise AttackError("ataque não identificado")
     if k["protocol"] and not k["protocol"].isalnum():
@@ -323,6 +337,9 @@ class MariaFlows:
     def _where(self, k, start, end, remote=None):
         w = ["source=%s", "bucket_utc>=%s", "bucket_utc<%s", "direction=%s", k["entity_col"] + "=%s"]
         p = [self.source, start, end, k["direction"], k["entity"]]
+        if "pool_sub" in k:
+            w.extend(["scope='cgnat_pool'", "subscriber_ip=%s"])
+            p.append(k["pool_sub"])
         if k["protocol"]:
             w.append("protocol=%s")
             p.append(k["protocol"])
@@ -390,6 +407,9 @@ class ClickFlows:
         w = ["source={s:String}", "bucket>={a:DateTime('UTC')}", "bucket<{b:DateTime('UTC')}",
              "direction={d:String}", "%s={e:String}" % k["entity_col"]]
         p = {"s": self.source, "a": start, "b": end, "d": k["direction"], "e": k["entity"]}
+        if "pool_sub" in k:
+            w.extend(["scope='cgnat_pool'", "subscriber_ip={sub:String}"])
+            p["sub"] = k["pool_sub"]
         if k["protocol"]:
             w.append("protocol={pr:String}")
             p["pr"] = k["protocol"]
@@ -479,22 +499,32 @@ def pick_backend(maria, click, start):
 # ------------------------------------------------------------------ detalhe
 def build_detail(cur, k, maria, click=None, geo=None, remote=None, limit=50):
     """Eventos do ataque + fluxos do periodo (com folga de 2 min antes) + resumo em texto."""
-    cur.execute("SELECT " + ",".join(EVENT_COLS) + " FROM orby_attack_events WHERE event_time>=%s AND event_time<%s "
-                "AND direction=%s AND rule_name=%s AND " + k["entity_col"] + "=%s ORDER BY event_time LIMIT 500",
-                (k["start"], k["end"], k["direction"], k["rule"], k["entity"]))
+    args = [k["start"], k["end"], k["direction"], k["rule"], k["entity"], k["scope"],
+            k["protocol"], k["local_port"], k["remote_port"]]
+    where = ("event_time>=%s AND event_time<%s AND direction=%s AND rule_name=%s AND "
+             + k["entity_col"] + "=%s AND scope=%s AND protocol=%s AND local_port=%s AND remote_port=%s")
+    if k["scope"] == "cgnat_pool":
+        cur.execute("SELECT subscriber_ip,detection FROM orby_attack_events WHERE " + where +
+                    " AND event_id=%s", args + [k["anchor"]])
+        row = cur.fetchone()
+        if not row:
+            raise AttackError("Referência do pool ausente ou incompatível. Refaça a consulta.")
+        k["pool_sub"] = row[0] or ""
+        where += " AND subscriber_ip=%s AND detection=%s"
+        args.extend([k["pool_sub"], row[1]])
+    cur.execute("SELECT " + ",".join(EVENT_COLS) + " FROM orby_attack_events WHERE " + where +
+                " ORDER BY event_time,event_id LIMIT 501", args)
     events = []
     for row in cur.fetchall():
-        e = dict(zip(EVENT_COLS, row))
-        try:
-            e["details"] = json.loads(e["details"]) if isinstance(e["details"], (str, bytes)) else (e["details"] or {})
-        except ValueError:
-            e["details"] = {}
+        e = decode_event(row)
         if group_key(e)[5:] == (k["protocol"], k["local_port"], k["remote_port"]) and e["scope"] == k["scope"]:
             events.append(e)
-    attack = None
-    if events:
-        groups, _ = group_events(events, gap_minutes=10 ** 6)
-        attack = groups[0]
+    if len(events) > 500:
+        raise AttackError("Mais de 500 eventos no detalhe. Reduza o período.")
+    if not events:
+        raise AttackError("Sem eventos para o escopo solicitado.")
+    groups, _ = group_events(events, gap_minutes=10 ** 6)
+    attack = groups[0]
     start = k["start"] - timedelta(minutes=2)
     end = k["end"]
     backend, since = pick_backend(maria, click, start)

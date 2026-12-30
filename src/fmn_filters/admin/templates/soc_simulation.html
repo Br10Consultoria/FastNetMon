@@ -1,0 +1,28 @@
+{% extends "base.html" %}{% block title %}Simulador SOC{% endblock %}
+{% block body %}
+<h1>Simulador de critérios SOC</h1>
+<p>Teste de dois a quatro critérios nos eventos registrados de um IP local ou de assinante. Cada linha é avaliada isoladamente. O teste não grava regras, não envia alertas e não aciona bloqueios.</p>
+<form class="card" method="post">{% include "_csrf.html" %}
+<div class="grid">
+<label>IPv4 ou IPv6 exato<input required name="ip" value="{{form.get('ip','')}}"></label>
+<label>Últimas horas<select name="hours">{% for n in ['1','6','24'] %}<option {{'selected' if form.get('hours','6')==n}}>{{n}}</option>{% endfor %}</select></label>
+<label>Combinar condições<select name="mode"><option value="all">E · todas</option><option value="any" {{'selected' if form.get('mode')=='any'}}>OU · qualquer uma</option></select></label>
+</div>
+{% for i in ['1','2','3','4'] %}
+<div class="grid">
+<label>Critério {{i}}<select name="field{{i}}"><option value="">Não usar</option>
+{% for key,title in fields.items() %}<option value="{{key}}" {{'selected' if form.get('field'~i,defaults.get(i))==key}}>{{title}}</option>{% endfor %}</select></label>
+<label>Valor · deixe vazio para C2<input name="value{{i}}" value="{{form.get('value'~i,'')}}" maxlength="24"></label>
+<label class="check"><input type="checkbox" name="not{{i}}" value="1" {{'checked' if form.get('not'~i)=='1'}}> NÃO · inverter critério {{i}}</label>
+</div>
+{% endfor %}
+<button>Simular no histórico</button></form>
+<p class="muted">Eventos F4, filtros e C2. A simulação não busca ataques perdidos. Picos do mesmo evento podem ocorrer em minutos diferentes. Somente o campo de critérios simultâneos usa a combinação gravada pelo F4. Dados ausentes continuam desconhecidos mesmo com NÃO. Capacidade NAT fica fora do teste.</p>
+{% if error %}<p class="flash">{{error}}</p>{% endif %}
+{% if result %}<section class="card"><h2>{{result.hits|length}} de {{result.total}} eventos correspondem</h2>
+<p>{{result.begin}} a {{result.end}} UTC · {{result.unknown}} inconclusivos · {{result.total-result.unknown-result.hits|length}} sem correspondência.</p>
+<p>Até 100 resultados recentes. Um endereço público compartilhado pode representar vários assinantes.</p>
+<div class="scroll"><table><tr><th>UTC</th><th>Sentido</th><th>Origem do sinal</th><th>Regra</th><th>Protocolo</th><th>Escopo</th></tr>
+{% for e in result.hits[:100] %}<tr><td>{{e.event_time}}</td><td>{{e.direction}}</td><td>{{e.detection}}</td><td>{{e.rule_name}}</td><td>{{e.protocol}}</td><td>{{e.scope}}</td></tr>{% endfor %}
+</table></div></section>{% endif %}
+{% endblock %}
