@@ -1,4 +1,4 @@
-"""Atualiza a Central e Portas ou os cinco dashboards NOC/SOC no piloto com observação SOC ativa."""
+"""Atualiza um pacote de dashboards do piloto com observação SOC ativa."""
 import argparse
 import fcntl
 import importlib.util
@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "grafana"))
 from organize_dashboards import validated_admin_url
 import noc_soc_layout as noc
+import capacity_layout as capacity
 from operations_layout import HOME, PORTS, TAG, layout
 
 spec = importlib.util.spec_from_file_location("pilot_ui", HERE / "pilot-ui.py")
@@ -28,6 +29,46 @@ def health():
                       "https://127.0.0.1:3000/api/health")
     require(json.loads(data)["database"] == "ok", "Verifique a saúde do Grafana.")
     return ui.observer()
+
+
+def plan_capacity(admin):
+    originals = {}
+    uids = set()
+    for name, uid in capacity.FILES.items():
+        path = ui.BOARDS / name
+        if not path.exists() and not path.is_symlink() and uid != HOME:
+            print("Ausente, preservando catálogo local", name)
+            continue
+        data, owner = ui.regular(path)
+        board = json.loads(data)
+        require(board["uid"] == uid and capacity.TAG not in board.get("tags", []),
+                f"Confira a versão de {name}.")
+        if uid == HOME:
+            require(TAG in board.get("tags", []), "Confirme a atualização anterior da Central.")
+        originals[name] = data, owner, board
+        uids.add(uid)
+    port_board = json.loads(ui.regular(ui.BOARDS / (PORTS+".json"))[0])
+    require(port_board["uid"] == PORTS and TAG in port_board.get("tags", []),
+            "Confirme o painel de cobertura TCP/UDP do piloto.")
+    uids.add(PORTS)
+    changes = {}
+    for name, (data, owner, board) in originals.items():
+        updated = capacity.update(board, uids, admin)
+        if updated == board:
+            print("Sem configuração de redes, mantido", name)
+            continue
+        new = (json.dumps(updated, ensure_ascii=False, indent=2)+"\n").encode()
+        changes[name] = data, new, owner
+        print(name, len(updated["panels"]), "painéis previstos")
+    return changes
+
+
+def capacity_files():
+    names = json.loads(ui.regular(STATE / "status")[0])["files"]
+    require(isinstance(names, list) and HOME+".json" in names and
+            len(set(names)) == len(names) and set(names) <= set(capacity.FILES),
+            "Lista de arquivos do backup inválida.")
+    return tuple(names)
 
 
 def plan_noc(admin):
@@ -104,7 +145,7 @@ def apply(changes, token):
             path = STATE / (prefix+name)
             path.write_bytes(data)
             require(ui.regular(path)[0] == data, "Falha ao conferir backup.")
-    (STATE / "status").write_text(json.dumps(dict(observer=token, since=int(time.time()))))
+    (STATE / "status").write_text(json.dumps(dict(observer=token, since=int(time.time()), files=list(changes))))
     written = []
     try:
         require(health() == token, "Observador mudou antes da instalação.")
@@ -127,23 +168,31 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["check", "apply", "verify", "rollback"])
     global STATE, FILES
-    parser.add_argument("--noc-soc", action="store_true", help="pacote independente NOC e SOC")
+    packages = parser.add_mutually_exclusive_group()
+    packages.add_argument("--capacity", action="store_true", help="CGNAT, trânsito e cobertura")
+    packages.add_argument("--noc-soc", action="store_true", help="pacote independente NOC e SOC")
     parser.add_argument("--admin-url", default="")
     args = parser.parse_args()
     if args.noc_soc:
         STATE = Path("/root/orbyflow-grafana-noc-soc-v1-backup")
         FILES = tuple(noc.FILES)
+    if args.capacity:
+        STATE = Path("/root/orbyflow-grafana-capacidade-v1-backup")
     require(os.geteuid() == 0, "Execute como root.")
     require(ui.BOARDS.resolve() == ui.BOARDS and STATE.resolve() == STATE, "Diretório inesperado.")
     with open("/run/orbyflow-ui.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.capacity and args.mode in ("rollback", "verify"):
+            FILES = capacity_files()
         if args.mode == "rollback":
             return restore()
         if args.mode == "verify":
             return verify()
         require(not STATE.exists(), "Já existe backup. Use verify ou confira a instalação.")
         token = health()
-        changes = (plan_noc if args.noc_soc else plan)(validated_admin_url(args.admin_url))
+        planner = plan_capacity if args.capacity else plan_noc if args.noc_soc else plan
+        changes = planner(validated_admin_url(args.admin_url))
+        FILES = tuple(changes)
         if args.mode == "apply":
             apply(changes, token)
         else:

@@ -4,9 +4,11 @@ from urllib.parse import urlsplit
 from pathlib import Path
 from html import escape
 if __package__:
+    from . import capacity_layout
     from .operations_layout import layout
     from .noc_soc_layout import modernize
 else:
+    import capacity_layout
     from operations_layout import layout
     from noc_soc_layout import modernize
 ROOT=Path(__file__).resolve().parents[1]
@@ -129,7 +131,10 @@ def organize(directory,output,ch,vendor,admin_url="",mikrotik_active=True):
     available["orbyflow-huawei-consolidado.json"]=consolidate(ch)
     available["orbyflow-huawei-consolidado.json"]["links"]=[{"type":"link","title":"Central OrbyFlow","url":"/d/orbyflow-central","keepTime":True}]
     uids = {d["uid"] for d in available.values()}
-    for name,d in available.items(): write(output/name,modernize(layout(d, uids, admin_url), uids, admin_url))
+    visible = {d["uid"] for name,d in available.items() if name not in A10 or vendor=="a10"}
+    for name,d in available.items():
+        updated = modernize(layout(d, uids, admin_url), uids, admin_url)
+        write(output/name,capacity_layout.update(updated, visible, admin_url))
     home={"id":None,"uid":"orbyflow-central","title":"00 — Central OrbyFlow","tags":["orbyflow","central"],"schemaVersion":39,"version":1,"editable":False,"timezone":"browser","time":{"from":"now-1h","to":"now"},"refresh":"","panels":[]}
     y=0
     for group,files in GROUPS:
@@ -158,7 +163,7 @@ def organize(directory,output,ch,vendor,admin_url="",mikrotik_active=True):
             lines.append("\nFabricante não definido: painéis exclusivos A10 ocultos até confirmar o equipamento CGNAT.")
         if lines:
             home["panels"].append({"id":len(home["panels"])+1,"type":"text","title":group,"gridPos":{"x":0,"y":y,"w":24,"h":max(4,len(lines)+2)},"options":{"mode":"markdown","content":"\n".join(lines)}});y+=max(4,len(lines)+2)
-    write(output/"orbyflow-central.json",layout(home, uids, admin_url))
+    write(output/"orbyflow-central.json",capacity_layout.update(layout(home, uids, admin_url), visible, admin_url))
     return available
 
 def main():

@@ -144,3 +144,54 @@ class Operations(unittest.TestCase):
         board["panels"].append({"id": 999})
         with self.assertRaises(ValueError):
             noc.modernize(board, set())
+
+    def test_capacity_pilot(self):
+        from build_transit_networks import build as transit
+        from operations_layout import TAG
+        cap = pilot.capacity
+        cfg = {"source":"huawei", "observation_ifindexes":{"in":[1],"out":[2]},
+               "transit_customers":[{"name":"Cliente","asn":268341,"cidrs":["45.238.170.0/23"]}]}
+        for name, uid in cap.FILES.items():
+            if uid == HOME:
+                board = dict(uid=HOME, tags=[TAG], panels=[dict(id=1, type="text",
+                             gridPos=dict(x=0,y=0,w=24,h=4), options={"content":"local"})])
+            elif uid in (cap.BGP, cap.ASN):
+                board = transit(True, cfg, {"protected_cidrs":[]}, uid==cap.ASN)
+            else:
+                board = json.loads((ROOT/"grafana/dashboards"/name).read_text())
+            (self.folder/name).write_text(json.dumps(board))
+        (self.folder/(PORTS+".json")).write_text(json.dumps(layout(ports(True), {PORTS})))
+        changes = pilot.plan_capacity(ADMIN)
+        self.assertEqual(set(changes), set(cap.FILES))
+        for name, (old, new, _) in changes.items():
+            before, after = json.loads(old), json.loads(new)
+            self.assertEqual(after, cap.update(after, set(cap.FILES.values()), ADMIN))
+            self.assertEqual(before.get("templating"), after.get("templating"))
+            panels = {p["id"]:p for p in after["panels"]}
+            self.assertEqual(len(panels), len(after["panels"]))
+            cells = set()
+            for p in panels.values():
+                g = p["gridPos"]
+                area = {(x,y) for x in range(g["x"], g["x"]+g["w"])
+                        for y in range(g["y"], g["y"]+g["h"])}
+                self.assertFalse(area & cells)
+                cells.update(area)
+            for p in before["panels"]:
+                for key in ("targets", "datasource", "links"):
+                    self.assertEqual(p.get(key), panels[p["id"]].get(key))
+            if 101 in panels:
+                query = panels[101]["targets"][0]["rawSql"]
+                self.assertTrue(query.startswith("SELECT "))
+                self.assertNotIn("orby_health", query)
+                self.assertNotIn("orbymon_private", query)
+                self.assertNotIn(";", query)
+        with patch.object(pilot, "FILES", tuple(changes)):
+            pilot.apply(changes, "same")
+            self.assertEqual(pilot.capacity_files(), tuple(changes))
+            pilot.restore()
+            for name,(old,_,_) in changes.items():
+                self.assertEqual((self.folder/name).read_bytes(), old)
+        (self.folder/(cap.PORTS+".json")).unlink()
+        partial = pilot.plan_capacity(ADMIN)
+        self.assertNotIn(cap.PORTS+".json", partial)
+        self.assertNotIn("/d/"+cap.PORTS, partial[cap.USERS+".json"][1].decode())
