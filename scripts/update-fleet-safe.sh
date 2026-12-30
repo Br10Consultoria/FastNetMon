@@ -7,6 +7,7 @@ set -euo pipefail
 umask 077
 BASE=/opt/orbymon
 MODE=check
+EXPECTED=""
 DASHBOARDS=0
 RESTRICT_DB=0
 ADMIN_URL=""
@@ -14,11 +15,12 @@ for arg in "$@"; do
   case "$arg" in
     --check) MODE=check ;;
     --apply) MODE=apply ;;
+    --expected=*) EXPECTED="${arg#*=}" ;;
     --dashboards) DASHBOARDS=1 ;;
     --restrict-db) RESTRICT_DB=1 ;;
     --admin-url=*) ADMIN_URL=$(printf '%s' "$arg" | cut -d= -f2-) ;;
     --help|-h)
-      echo "Uso: bash update-fleet-safe.sh [--check|--apply] [--dashboards] [--restrict-db] [--admin-url=https://HOST:8443]"
+      echo "Uso: bash update-fleet-safe.sh [--check|--apply] [--expected=SHA] [--dashboards] [--restrict-db] [--admin-url=https://HOST:8443]"
       exit 0 ;;
     *) echo "Opcao desconhecida: $arg" >&2; exit 2 ;;
   esac
@@ -39,6 +41,10 @@ BRANCH=$(git branch --show-current)
 LOCAL=$(git rev-parse HEAD)
 REMOTE=$(git ls-remote origin refs/heads/main | awk 'NR==1 {print $1}')
 [[ "$REMOTE" =~ ^[0-9a-f]{40}$ ]] || { echo "origin/main nao acessivel" >&2; exit 1; }
+if [[ -n "$EXPECTED" && "$REMOTE" != "$EXPECTED" ]]; then
+  echo "A main não corresponde ao commit aprovado. Atualização interrompida." >&2
+  exit 1
+fi
 echo "=== ORBYFLOW — ATUALIZACAO PADRAO ==="
 echo "Servidor: $(hostname)"
 echo "Local: $LOCAL"
@@ -60,8 +66,10 @@ if [[ "$MODE" == check ]]; then
   exit 0
 fi
 [[ "$EUID" -eq 0 ]] || { echo "--apply requer root" >&2; exit 1; }
-if [[ -e /etc/systemd/system/orbymon-admin.service.d/95-orbyflow-ui.conf ]]; then
-  echo "Reverta a interface piloto com pilot-ui.py rollback antes de atualizar." >&2
+# Uma instalação geral substituiria arquivos usados pelo observador temporário.
+if [[ -e /etc/systemd/system/orbymon-admin.service.d/95-orbyflow-ui.conf ]] ||
+   systemctl is-active --quiet orbyflow-soc-observer.service; then
+  echo "Piloto ativo. Conclua a observação e reverta as interfaces piloto antes da instalação geral." >&2
   exit 1
 fi
 [[ -x "$BASE/.venv/bin/python" ]] || { echo "Venv nao existe" >&2; exit 1; }
@@ -158,6 +166,16 @@ done
 if [[ -n "$SOC_BACKUP_TABLES" ]]; then
   mariadb-dump --single-transaction orbymon $SOC_BACKUP_TABLES > "$ARCHIVE/orby_soc_cases.sql"
 fi
+# Preserva o código usado antes da atualização, sem tocar nos dados históricos.
+git archive --format=tar.gz -o "$ARCHIVE/previous-code.tar.gz" "$LOCAL"
+(
+  cd "$ARCHIVE"
+  sha256sum -- *.txt *.tar.gz > SHA256SUMS
+  for dump in *.sql; do
+    if [[ -f "$dump" ]]; then sha256sum -- "$dump" >> SHA256SUMS; fi
+  done
+  sha256sum --check SHA256SUMS
+)
 echo "Backup: $ARCHIVE"
 
 echo "=== ATUALIZAR MAIN SEM REBASE OU RESET ==="

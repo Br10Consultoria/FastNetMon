@@ -51,6 +51,12 @@ while [[ $# -gt 0 ]]; do
     *) echo "opcao desconhecida: $1 (use --help)" >&2; exit 1 ;;
   esac
 done
+# Uma instalação geral substituiria arquivos usados pelo observador temporário.
+if [[ -e /etc/systemd/system/orbymon-admin.service.d/95-orbyflow-ui.conf ]] ||
+   systemctl is-active --quiet orbyflow-soc-observer.service; then
+  echo "Piloto ativo. Conclua a observação e reverta as interfaces piloto antes da instalação geral." >&2
+  exit 1
+fi
 [[ -t 0 ]] || ASK=0
 
 # ------------------------------------------------------------------ verificacoes

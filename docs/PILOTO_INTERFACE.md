@@ -69,3 +69,53 @@ O histórico de sete dias de CGNAT exige autorização NAT e 2FA.
 Um endereço de origem fora dos prefixos monitorados não pode aparecer
 na consulta de saída. A interface não amplia esses prefixos nem associa
 um assinante automaticamente.
+
+## Central por IP sobre a revisão 018eca0
+
+Esta etapa exige os dois pacotes anteriores preservados, a referência
+Huawei 1024 e o observador em execução. Use um clone limpo com histórico
+de pelo menos 60 commits. Execute como root no piloto.
+
+```bash
+/opt/orbymon/.venv/bin/python -IB scripts/pilot-center.py check
+/opt/orbymon/.venv/bin/python -IB scripts/pilot-center.py apply
+```
+
+A publicação monta c6aba1e apenas no Admin. Verifica a identidade do
+observador antes e depois, o login e o redirecionamento das rotas sem sessão.
+Salve os formulários antes do reinício breve. Reabra os detalhes antigos de
+pool pela lista de ocorrências para obter a referência do evento.
+
+Confira as exportações em Investigação → Central por IP. A versão de
+atendimento reúne taxas da borda sem IPs ou dados de terceiros identificados.
+Valide a titularidade antes de entregar um resumo. O relatório SOC é interno.
+O simulador aplica E, OU e NÃO em eventos gravados, até 1.000 por consulta.
+O teste não reproduz a coleta nem comprova infecção. O CSV de eventos respeita
+a seleção atual, com no máximo 4.999 eventos para evitar exportação truncada.
+A coluna de IP interno de pool exige a permissão NAT do painel.
+
+### Acompanhamento e reversão
+
+```bash
+python3 -IB scripts/pilot-observation-report.py --invocation ID_DA_EXECUCAO
+```
+
+Retorno 2 indica acompanhamento pendente, 1 exige verificar o journal e 0
+indica os 11.520 ciclos presentes com cobertura completa observada e limites
+disponíveis no fim. Retenção insuficiente do journal impede comprovar a série.
+Preserve os registros durante oito dias. Não reinicie o observador.
+
+Para voltar à revisão 018eca0 execute na mesma cópia
+
+```bash
+/opt/orbymon/.venv/bin/python -IB scripts/pilot-center.py rollback
+```
+
+O backup fica em /root/orbyflow-ui-c6aba1e-backup. Cada etapa é de uso único.
+Para remover todo o piloto, reverta em ordem inversa (Central, revisão, primeira
+interface). A atualização geral e a instalação ficam bloqueadas durante o piloto.
+O atualizador da frota aceita --expected=SHA para conferir a main aprovada e
+preserva uma cópia do código anterior e somas de verificação no backup privado.
+Isso não automatiza reversão de migrações SQL. Antes de replicar, validar em
+máquina isolada instalação limpa, migração, restauração, políticas de acesso,
+paridade de relatórios, alertas e rollback. Revisar os resultados antes do merge.
