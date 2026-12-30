@@ -3,6 +3,10 @@ import argparse,copy,json,os,re
 from urllib.parse import urlsplit
 from pathlib import Path
 from html import escape
+if __package__:
+    from .operations_layout import layout
+else:
+    from operations_layout import layout
 ROOT=Path(__file__).resolve().parents[1]
 A10={"orbyflow-cgnat-portas.json","orbyflow-cgnat-assinantes.json"}
 DETAIL={"orbyflow-huawei-live.json","orbyflow-ip-analytics.json"}
@@ -122,7 +126,8 @@ def organize(directory,output,ch,vendor,admin_url="",mikrotik_active=True):
                                           "keepTime":True,"includeVars":False})
     available["orbyflow-huawei-consolidado.json"]=consolidate(ch)
     available["orbyflow-huawei-consolidado.json"]["links"]=[{"type":"link","title":"Central OrbyFlow","url":"/d/orbyflow-central","keepTime":True}]
-    for name,d in available.items(): write(output/name,d)
+    uids = {d["uid"] for d in available.values()}
+    for name,d in available.items(): write(output/name,layout(d, uids, admin_url))
     home={"id":None,"uid":"orbyflow-central","title":"00 — Central OrbyFlow","tags":["orbyflow","central"],"schemaVersion":39,"version":1,"editable":False,"timezone":"browser","time":{"from":"now-1h","to":"now"},"refresh":"","panels":[]}
     y=0
     for group,files in GROUPS:
@@ -151,7 +156,7 @@ def organize(directory,output,ch,vendor,admin_url="",mikrotik_active=True):
             lines.append("\nFabricante não definido: painéis exclusivos A10 ocultos até confirmar o equipamento CGNAT.")
         if lines:
             home["panels"].append({"id":len(home["panels"])+1,"type":"text","title":group,"gridPos":{"x":0,"y":y,"w":24,"h":max(4,len(lines)+2)},"options":{"mode":"markdown","content":"\n".join(lines)}});y+=max(4,len(lines)+2)
-    write(output/"orbyflow-central.json",home)
+    write(output/"orbyflow-central.json",layout(home, uids, admin_url))
     return available
 
 def main():

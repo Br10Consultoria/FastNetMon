@@ -1,0 +1,98 @@
+import importlib.util
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "grafana"))
+from build_port_investigation import build
+from operations_layout import layout, PORTS, HOME
+
+spec = importlib.util.spec_from_file_location("grafana_pilot", ROOT/"scripts/pilot-grafana.py")
+pilot = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pilot)
+ADMIN = "https://flow.example.org:8443"
+
+
+def ports(ch):
+    cfg = {"source": "huawei", "observation_ifindexes": {"in": [175], "out": [175]},
+           "transit_customers": []}
+    return build(ch, cfg, {"protected_cidrs": ["192.0.2.0/24"]}, ADMIN)
+
+
+class Operations(unittest.TestCase):
+    def test_catalog(self):
+        from organize_dashboards import organize
+        out = self.folder/"catalog"
+        organize(ROOT/"grafana/dashboards", out, True, "a10", ADMIN)
+        home = json.loads((out/"orbyflow-central.json").read_text())
+        self.assertEqual([p["id"] for p in home["panels"]], list(range(1, 9)))
+        self.assertIn(ADMIN+"/saude", home["panels"][-1]["options"]["content"])
+
+    def test_layout(self):
+        for ch in (True, False):
+            old = ports(ch)
+            new = layout(old, {PORTS})
+            self.assertEqual(new, layout(new, {PORTS}))
+            self.assertEqual(old["templating"], new["templating"])
+            self.assertEqual(old.get("links"), new.get("links"))
+            cells = set()
+            for panel in new["panels"]:
+                g = panel["gridPos"]
+                for x in range(g["x"], g["x"]+g["w"]):
+                    for y in range(g["y"], g["y"]+g["h"]):
+                        self.assertLess(x, 24)
+                        self.assertNotIn((x, y), cells)
+                        cells.add((x, y))
+                if panel["type"] == "text":
+                    continue
+                original = old["panels"][panel["id"]-1]
+                for key in ("targets", "datasource", "title"):
+                    self.assertEqual(panel[key], original[key])
+                for rule in original["fieldConfig"]["overrides"]:
+                    self.assertIn(rule, panel["fieldConfig"]["overrides"])
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        for obj, key, value in ((pilot, "STATE", self.folder/"backup"),
+                                (pilot.ui, "BOARDS", self.folder),
+                                (pilot, "health", lambda: "same"),
+                                (pilot.ui, "command", lambda *args: b"")):
+            mock = patch.object(obj, key, value)
+            mock.start()
+            self.addCleanup(mock.stop)
+        home = dict(uid=HOME, panels=[dict(type="text", title="Segurança e investigação",
+                    options=dict(content="- [C2](/d/orbyflow-c2-botnets)"))])
+        for board in (home, ports(True)):
+            (self.folder/(board["uid"]+".json")).write_text(json.dumps(board))
+
+    def test_reversible(self):
+        changes = pilot.plan(ADMIN)
+        pilot.apply(changes, "same")
+        pilot.verify()
+        central = self.folder/(HOME+".json")
+        self.assertIn(ADMIN+"/evidencias-ip", central.read_text())
+        self.assertIn("/d/orbyflow-c2-botnets", central.read_text())
+        central.write_text("local")
+        with self.assertRaises(pilot.ui.Stop):
+            pilot.restore()
+        for name, (old, new, _) in changes.items():
+            if name != central.name:
+                self.assertEqual((self.folder/name).read_bytes(), new)
+        central.write_bytes(changes[central.name][1])
+        pilot.restore()
+        for name, (old, new, _) in changes.items():
+            self.assertEqual((self.folder/name).read_bytes(), old)
+
+    def test_auto_restore(self):
+        changes = pilot.plan(ADMIN)
+        with patch.object(pilot, "health", side_effect=["same", "different"]):
+            with self.assertRaises(pilot.ui.Stop):
+                pilot.apply(changes, "same")
+        for name, (old, new, _) in changes.items():
+            self.assertEqual((self.folder/name).read_bytes(), old)
