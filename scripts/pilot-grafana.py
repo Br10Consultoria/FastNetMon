@@ -1,4 +1,4 @@
-"""Atualiza somente a Central e Portas no piloto com observação SOC ativa."""
+"""Atualiza a Central e Portas ou os cinco dashboards NOC/SOC no piloto com observação SOC ativa."""
 import argparse
 import fcntl
 import importlib.util
@@ -11,6 +11,7 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "grafana"))
 from organize_dashboards import validated_admin_url
+import noc_soc_layout as noc
 from operations_layout import HOME, PORTS, TAG, layout
 
 spec = importlib.util.spec_from_file_location("pilot_ui", HERE / "pilot-ui.py")
@@ -27,6 +28,20 @@ def health():
                       "https://127.0.0.1:3000/api/health")
     require(json.loads(data)["database"] == "ok", "Verifique a saúde do Grafana.")
     return ui.observer()
+
+
+def plan_noc(admin):
+    changes = {}
+    for name, uid in noc.FILES.items():
+        data, owner = ui.regular(ui.BOARDS / name)
+        board = json.loads(data)
+        require(board["uid"] == uid and noc.TAG not in board.get("tags", []),
+                f"Confira a versão de {name}.")
+        updated = noc.modernize(board, set(noc.FILES.values()), admin)
+        new = (json.dumps(updated, ensure_ascii=False, indent=2)+"\n").encode()
+        changes[name] = data, new, owner
+        print(name, len(updated["panels"]), "painéis previstos")
+    return changes
 
 
 def plan(admin):
@@ -111,8 +126,13 @@ def apply(changes, token):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["check", "apply", "verify", "rollback"])
+    global STATE, FILES
+    parser.add_argument("--noc-soc", action="store_true", help="pacote independente NOC e SOC")
     parser.add_argument("--admin-url", default="")
     args = parser.parse_args()
+    if args.noc_soc:
+        STATE = Path("/root/orbyflow-grafana-noc-soc-v1-backup")
+        FILES = tuple(noc.FILES)
     require(os.geteuid() == 0, "Execute como root.")
     require(ui.BOARDS.resolve() == ui.BOARDS and STATE.resolve() == STATE, "Diretório inesperado.")
     with open("/run/orbyflow-ui.lock", "a") as lock:
@@ -123,7 +143,7 @@ def main():
             return verify()
         require(not STATE.exists(), "Já existe backup. Use verify ou confira a instalação.")
         token = health()
-        changes = plan(validated_admin_url(args.admin_url))
+        changes = (plan_noc if args.noc_soc else plan)(validated_admin_url(args.admin_url))
         if args.mode == "apply":
             apply(changes, token)
         else:

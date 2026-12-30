@@ -5,8 +5,10 @@ from pathlib import Path
 from html import escape
 if __package__:
     from .operations_layout import layout
+    from .noc_soc_layout import modernize
 else:
     from operations_layout import layout
+    from noc_soc_layout import modernize
 ROOT=Path(__file__).resolve().parents[1]
 A10={"orbyflow-cgnat-portas.json","orbyflow-cgnat-assinantes.json"}
 DETAIL={"orbyflow-huawei-live.json","orbyflow-ip-analytics.json"}
@@ -127,7 +129,7 @@ def organize(directory,output,ch,vendor,admin_url="",mikrotik_active=True):
     available["orbyflow-huawei-consolidado.json"]=consolidate(ch)
     available["orbyflow-huawei-consolidado.json"]["links"]=[{"type":"link","title":"Central OrbyFlow","url":"/d/orbyflow-central","keepTime":True}]
     uids = {d["uid"] for d in available.values()}
-    for name,d in available.items(): write(output/name,layout(d, uids, admin_url))
+    for name,d in available.items(): write(output/name,modernize(layout(d, uids, admin_url), uids, admin_url))
     home={"id":None,"uid":"orbyflow-central","title":"00 — Central OrbyFlow","tags":["orbyflow","central"],"schemaVersion":39,"version":1,"editable":False,"timezone":"browser","time":{"from":"now-1h","to":"now"},"refresh":"","panels":[]}
     y=0
     for group,files in GROUPS:

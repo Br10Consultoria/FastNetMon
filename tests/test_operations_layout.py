@@ -96,3 +96,51 @@ class Operations(unittest.TestCase):
                 pilot.apply(changes, "same")
         for name, (old, new, _) in changes.items():
             self.assertEqual((self.folder/name).read_bytes(), old)
+
+    def test_noc_soc_preserves_queries_and_rollback(self):
+        noc = pilot.noc
+        for name in noc.FILES:
+            data = (ROOT/"grafana/dashboards"/name).read_bytes()
+            (self.folder/name).write_bytes(data)
+        changes = pilot.plan_noc(ADMIN)
+        self.assertEqual(set(changes), set(noc.FILES))
+        for name, (old, new, _) in changes.items():
+            before = json.loads(old)
+            after = json.loads(new)
+            self.assertEqual(after, noc.modernize(after, set(), ADMIN))
+            self.assertEqual(before.get("templating"), after.get("templating"))
+            self.assertEqual(before["uid"], after["uid"])
+            self.assertIn(ADMIN+"/evidencias-ip", [x["url"] for x in after["links"]])
+            panels = {p["id"]: p for p in after["panels"]}
+            self.assertEqual(len(panels), len(before["panels"])+1)
+            for original in before["panels"]:
+                updated = panels[original["id"]]
+                for key in ("datasource", "targets", "links", "transformations"):
+                    self.assertEqual(original.get(key), updated.get(key))
+            cells = set()
+            for panel in panels.values():
+                g = panel["gridPos"]
+                self.assertLessEqual(g["x"]+g["w"], 24)
+                area = {(x,y) for x in range(g["x"], g["x"]+g["w"])
+                        for y in range(g["y"], g["y"]+g["h"])}
+                self.assertFalse(area & cells)
+                cells.update(area)
+            if before["uid"] == noc.F4:
+                self.assertNotIn("1:2048", panels[1]["options"]["content"])
+            if before["uid"] == noc.NOC:
+                self.assertEqual(panels[6]["type"], "timeseries")
+                self.assertEqual(panels[5]["gridPos"]["y"], panels[22]["gridPos"]["y"])
+        with patch.object(pilot, "FILES", tuple(noc.FILES)):
+            pilot.apply(changes, "same")
+            pilot.verify()
+            pilot.restore()
+            for name, (old, _, _) in changes.items():
+                self.assertEqual((self.folder/name).read_bytes(), old)
+
+    def test_noc_custom_panel_is_preserved(self):
+        noc = pilot.noc
+        board = json.loads((ROOT/"grafana/dashboards-clickhouse/orbyflow-overview.json").read_text())
+        self.assertEqual(noc.modernize(board, set())["uid"], noc.NOC)
+        board["panels"].append({"id": 999})
+        with self.assertRaises(ValueError):
+            noc.modernize(board, set())

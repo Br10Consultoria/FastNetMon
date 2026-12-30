@@ -12,7 +12,7 @@ LINE = re.compile(r"SOC UTC=(\S+) ciclo=(\d+) equivalentes=18/18 com_fluxo=(\d+)
 
 
 def inspect(lines):
-    first = None
+    first = first_limit = None
     ready = full = cycle = 0
     for line in lines:
         match = LINE.fullmatch(line)
@@ -28,12 +28,23 @@ def inspect(lines):
         missing = {int(x) for x in pending.split(",")} if pending else set()
         if int(count)!=expected or (expected<40 and 36 not in missing):
             raise ValueError("Cobertura incompatível no ciclo "+str(cycle))
+        if 36 not in missing and first_limit is None:
+            first_limit = when
         ready += 36 not in missing
         full += expected==147 and not missing
     if not cycle:
         raise ValueError("Sem ciclos no journal desta execução.")
     print(f"UTC {first} até {when}. Ciclos contínuos com paridade 18/18: {cycle}/{TOTAL}.")
     print(f"Regra 36: {count}/147. Ciclos com limite: {ready}. Cobertura plena e todos os limites: {full}.")
+    print("Regras sem limite no último ciclo:", sorted(missing) or "nenhuma")
+    if first_limit:
+        print("Primeiro limite observado da regra 36 em UTC:", first_limit)
+    elif expected < 40:
+        print("Regra 36 aguarda 40 referências e média positiva. Primeiro minuto elegível em UTC:",
+              first + timedelta(minutes=2*1440+8))
+    else:
+        print("Regra 36 sem limite apesar da quantidade de referências. Confira a média e a cobertura.")
+    print("Último minuto previsto em UTC:", first + timedelta(minutes=TOTAL-1))
     return cycle==TOTAL and full>0 and not missing
 
 
