@@ -43,7 +43,7 @@ def clickhouse(sql):
         con.close()
 
 
-def read(db, kind, minute):
+def read(db, kind, minute, *, diagnose=False):
     maria, ch, bucket, keys, attrs, metrics = TABLES[kind]
     cols = ",".join((keys + " " + attrs + " " + metrics).split())
     stamp = minute.strftime("%Y-%m-%d %H:%M:%S")
@@ -51,8 +51,17 @@ def read(db, kind, minute):
         cur.execute("SET SESSION max_statement_time=6")
         cur.execute("START TRANSACTION READ ONLY")
         try:
-            cur.execute(f"SELECT {cols} FROM {maria} WHERE source='huawei' "
-                        f"AND bucket_utc=%s LIMIT {LIMIT+1}", (stamp,))
+            sql = f"SELECT {cols} FROM {maria} WHERE source='huawei' AND bucket_utc=%s"
+            if diagnose:
+                forced = sql.replace(" WHERE ", " FORCE INDEX (PRIMARY) WHERE ")
+                plans = []
+                for query in (sql, forced):
+                    cur.execute("EXPLAIN "+query+f" LIMIT {LIMIT+1}", (stamp,))
+                    plan = dict(zip((d[0].lower() for d in cur.description),cur.fetchone()))
+                    plans.append(f"{plan['type']}/{plan['key']}/{plan['rows']}")
+                print("EXPLAIN tipo/índice/estimativa padrão e dirigido", *plans, flush=True)
+                sql = forced
+            cur.execute(sql+f" LIMIT {LIMIT+1}", (stamp,))
             rows = cur.fetchall()
         finally:
             db.rollback()

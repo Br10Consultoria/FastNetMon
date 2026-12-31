@@ -29,3 +29,28 @@ class Projection(TestCase):
         other = flow.copy()
         other[10] = "B"
         self.assertEqual(p["assess"]("F4",[flow],[other])["atributos"],1)
+
+
+class Resume(TestCase):
+    def test_original_minutes(self):
+        jobs = p["schedule"](None,True)
+        self.assertEqual(len(jobs),9)
+        self.assertEqual([m.strftime("%F %R")+kind for m,kind in jobs],
+                         ["2026-12-31 18:16F4"] +
+                         ["2026-12-31 "+h+":16"+kind for h in ("14","10","06","02") for kind in ("F2","F4")])
+
+    def test_timeout_keeps_pending(self):
+        from unittest.mock import patch
+        jobs = p["schedule"](None,True)
+        with patch.object(p["time"],"sleep"), patch.dict(p["parity"],read=lambda *a,**k:([row],[row])):
+            self.assertTrue(p["review"](None,jobs[1:2]))
+            with patch.dict(p["parity"]):
+                from unittest.mock import Mock
+                read = Mock(side_effect=[Exception(1969),([row],[row]),Exception(1969)])
+                p["parity"]["read"] = read
+                self.assertFalse(p["review"](None,jobs))
+                self.assertEqual(read.call_count,3)
+                read.side_effect = Exception(2013)
+                with self.assertRaises(Exception) as err:
+                    p["review"](None,jobs)
+                self.assertEqual(err.exception.args,(2013,))

@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+import argparse
 import runpy
 import time
 
@@ -54,8 +55,49 @@ def assess(kind, maria, ch):
                 arredondadas=rounding)
 
 
+def schedule(now, resume):
+    anchor = datetime(2026,12,31,22,46,tzinfo=timezone.utc) if resume else now
+    jobs = [((anchor-timedelta(minutes=age)).replace(second=0,microsecond=0), kind)
+            for age in (30,270,510,750,990,1230) for kind in ("F2","F4")]
+    return jobs[3:] if resume else jobs
+
+
+def review(db, jobs):
+    complete = compatible = timeouts = 0
+    for minute,kind in jobs:
+        label = minute.strftime("%F %R UTC")+" "+kind
+        print(label,flush=True)
+        started = time.monotonic()
+        try:
+            result = assess(kind,*parity["read"](db,kind,minute,diagnose=True))
+        except Exception as exc:
+            if not exc.args or exc.args[0] != 1969:
+                raise
+            timeouts += 1
+            print(label,"INCOMPLETO MariaDB 1969, limite local de 6s",flush=True)
+            if timeouts >= 2:
+                print("Duas consultas excederam o limite. Encerrando para poupar o servidor.")
+                break
+            time.sleep(5)
+            continue
+        print(label,result or "INCOMPLETO (vazio ou >20000 linhas)",
+              f"{time.monotonic()-started:.2f}s",flush=True)
+        if result:
+            complete += 1
+            if not any(n for k,n in result.items() if k not in ("chaves","arredondadas")):
+                compatible += 1
+        time.sleep(1)
+    print(f"Comparações desta execução: completas={complete}/{len(jobs)} compatíveis={compatible}/{len(jobs)} "
+          f"timeouts={timeouts} incompletas={len(jobs)-complete}")
+    return compatible == len(jobs)
+
+
 def main():
     import pymysql
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--resume-2246", action="store_true",
+                        help="nove amostras pendentes de 31/12/2026, a partir da F4 18:16 UTC")
+    args = parser.parse_args()
     if not pack["policy"]["disks"]():
         return 3
     now = datetime.now(timezone.utc)
@@ -68,14 +110,7 @@ def main():
             good = pack["audit"](c)
         db.rollback()
         print("Amostras Huawei. Somar todas as contribuições por chave e arredondar coordenadas CH a 6 casas.")
-        for age in (30,270,510,750,990,1230):
-            minute = (now-timedelta(minutes=age)).replace(second=0,microsecond=0)
-            for kind in ("F2","F4"):
-                result = assess(kind,*parity["read"](db,kind,minute))
-                print(minute.strftime("%F %R UTC"),kind,result or "INCOMPLETO (vazio ou >20000 linhas)",flush=True)
-                if not result or any(n for k,n in result.items() if k not in ("chaves","arredondadas")):
-                    good = False
-                time.sleep(1)
+        good &= review(db, schedule(now, args.resume_2246))
     finally:
         db.close()
     print("Amostras compatíveis após projeção." if good else "Revisar cobertura ou diferenças.")
