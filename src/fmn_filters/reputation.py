@@ -213,6 +213,28 @@ def check_abuseipdb(key, blocks, opener=urllib.request.urlopen, max_calls=64):
 
 
 # ------------------------------------------------------------------ responsavel (CGNAT)
+class _EvidenceCursor:
+    """Registra a etapa sem incluir parâmetros, endereços ou texto SQL."""
+    def __init__(self, cursor):
+        self.cursor = cursor
+
+    def execute(self, sql, params):
+        stage = "fluxos" if "orby_flow_minute" in sql else "eventos"
+        start = time.monotonic()
+        failed = True
+        try:
+            self.cursor.execute(sql, params)
+            failed = False
+        finally:
+            elapsed = time.monotonic() - start
+            if failed or elapsed >= 10:
+                print("reputacao SQL etapa=%s duracao=%.2fs falha=%d" %
+                      (stage, elapsed, failed), file=sys.stderr)
+
+    def fetchall(self):
+        return self.cursor.fetchall()
+
+
 def suspects(cur, source, ip, ports, scope, hours=48):
     """Assinantes que, pelos fluxos e eventos, mais provavelmente causaram a listagem de ``ip``."""
     since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)
@@ -261,6 +283,7 @@ class Listing:
 def store(db, listings, ok_sources, status, scopes, source_name, run_at, mark_notified=False):
     """Grava listagens e estado das fontes. Avisos pendentes ficam com notified_at NULL."""
     cur = db.cursor()
+    evidence = {}  # apenas nesta rodada e nesta conexão
     for l in listings:
         scope, pool, _ = scopes.classify(l.entry) if "/" not in l.entry else ("bloco", "", 0)
         detail = dict(l.extra)
@@ -268,7 +291,10 @@ def store(db, listings, ok_sources, status, scopes, source_name, run_at, mark_no
             scope = "customer_bgp"
             pool = ", ".join("AS%d" % c["asn"] for c in detail["bgp_customers"])[:64]
         if scope in ("cgnat_pool", "dedicated") and "/" not in l.entry and l.entry.count(".") == 3:
-            detail.update(suspects(cur, source_name, l.entry, l.ports, scope))
+            key = (l.entry, tuple(l.ports), scope)
+            if key not in evidence:
+                evidence[key] = suspects(_EvidenceCursor(cur), source_name, l.entry, l.ports, scope)
+            detail.update(evidence[key])
         notified = run_at if mark_notified else None    # nova ou que voltou a lista: avisar
         cur.execute("""INSERT INTO orby_reputation_listings
  (entry,source,source_label,category,scope,pool,first_seen,last_seen,removed_at,removal_hint,detail,notified_at)
