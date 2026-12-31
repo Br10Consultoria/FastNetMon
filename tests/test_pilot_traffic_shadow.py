@@ -24,3 +24,20 @@ class TrafficShadow(TestCase):
     def test_incomplete(self):
         for ch in ([], [row]*(p["LIMIT"]+1)):
             self.assertFalse(p["compare"]([row], ch)[1])
+
+    def test_country_only(self):
+        raw = row.copy()
+        raw[1] = ""
+        raw[7:] = [4,200,2]
+        report, ok = p["compare"]([raw],[row,row],True)
+        self.assertFalse(ok)
+        self.assertIn("ambos ASN comuns=1 só Maria=0 só CH=0", report)
+        self.assertIn("país origem comuns=0 só Maria=1 só CH=1", report)
+        self.assertIn("=2/0/0/2/0/0", report)
+        self.assertNotIn(row[6], report)
+
+    def test_counters_and_no_relaxation(self):
+        report, ok = p["compare"]([row],[row,row],True)
+        self.assertFalse(ok)
+        self.assertIn("comuns com divergência=1", report)
+        self.assertTrue(p["compare"]([row],[row],True)[1])
