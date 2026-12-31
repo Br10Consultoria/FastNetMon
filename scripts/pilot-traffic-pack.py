@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from shutil import disk_usage
 
 HERE = Path(__file__).resolve().parent
@@ -273,7 +273,7 @@ def action(db, mode):
                     publish(DROP, CONFIG)
                     ctl("daemon-reload")
                     verify(c,start,ident,200)
-                    print("Compactação temporária até",datetime.utcfromtimestamp(until),"UTC ou reboot")
+                    print("Compactação temporária até",datetime.fromtimestamp(until, timezone.utc),"UTC ou reboot")
                 except BaseException:
                     uninstall()
                     grants(c, False)
