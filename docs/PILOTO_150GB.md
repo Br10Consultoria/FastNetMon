@@ -1,0 +1,22 @@
+# Piloto com limite de 150 GB
+
+O teto de 150 bilhões de bytes corresponde a 139,7 GiB. Com um volume único e reserva de 20%, sobram no máximo 111,8 GiB antes de descontar metadados, blocos reservados, sistema, temporários, backups e picos de escrita. Com volumes separados, calcular a proteção em cada filesystem. Contar os bind mounts uma vez.
+
+## Ensaio local de compressão
+
+MariaDB 11.8.9 isolado, 100 mil linhas sintéticas por tabela, IPv4 e IPv6, com os índices de sql/ip_analytics.sql e sql/bidir.sql. Tabelas novas sem partições, carga por INSERT SELECT em ordem de minuto. Comparação de todas as colunas após ordenar pela chave primária. O tamanho em MiB corresponde ao comprimento do arquivo .ibd, incluindo índices e folga interna. Os dados têm padrões repetitivos e a distribuição do piloto pode diferir.
+
+| Tabela | DYNAMIC | COMPRESSED KEY_BLOCK_SIZE=8 | Linhas iguais |
+| --- | ---: | ---: | ---: |
+| orby_ip_pairs_minute | 104 | 52 | 100000 |
+| orby_flow_minute | 76 | 40 | 100000 |
+
+Em uma rodada os tempos de carga passaram de 1,70 para 4,61 s e de 1,41 para 3,52 s respectivamente. O ensaio de leitura com chDB 4.6.0 usou as definições MergeTree do projeto e as mesmas linhas em lotes de 10000. Os 13 minutos de cada tabela coincidiram. Esta comparação verifica a representação dos dados. A ingestão real usa filas e pode ter atrasos ou reenvios.
+
+## Leitura do piloto
+
+Executar scripts/pilot-storage-parity.py com o Python do ambiente do OrbyFlow e acesso local ao socket MariaDB e à configuração do leitor ClickHouse. A amostra usa três minutos separados do Huawei, há 30 minutos, 6 horas e 24 horas. Cada leitura é limitada a 20000 linhas mais uma sentinela. O teste compara cada tabela com sua correspondente no outro banco. F2 e F4 têm granularidades diferentes.
+
+Uma chave pode receber contribuições de arquivos distintos. O comparador soma contadores por chave e exige igualdade dos atributos, incluindo pool, coordenadas e ASN quando presentes. Linhas integralmente repetidas no ClickHouse pedem revisão mesmo se as somas coincidirem. Não permitem inferir a causa sem conferir a origem dos lotes. A compressão Gzip mede a exportação JSON em memória sem as colunas constantes de origem e minuto. Não estima o espaço de índices ou páginas InnoDB. O inventário A10 mede blocos alocados por hora de arquivo, sem certificar completude dos eventos.
+
+Código 0 indica equivalência da amostra, 2 requer revisão por diferença, repetição ou cobertura incompleta, 1 indica interrupção. Nenhum resultado autoriza por si só exclusão de histórico. Antes de migrar leituras, validar janelas maiores, atraso, falhas de reenvio, relatórios CGNAT, consumidores SOC e restauração. Medir dias completos já compactados e acompanhar a estabilização após os prazos de retenção.
