@@ -36,3 +36,30 @@ Use `check` para validar a configuração. O modo `apply` inclui o ensaio. Quand
 Use `verify` para confirmar a configuração e confira o resultado de orbymon-retention.service após o próximo disparo. Para retirar a configuração, execute `python3 -IB scripts/pilot-a10-compression.py rollback` na mesma cópia. Os arquivos já compactados continuam em gzip. A configuração desaparece ao reiniciar a máquina. Retire o piloto antes de atualizar o script de retenção instalado para evitar que a cópia temporária oculte uma versão mais nova.
 
 Se o ensaio anterior concluiu e a instalação foi interrompida, use `resume --utc AAAAMMDDHH` com a hora do gzip original. Essa opção refaz apenas a medição e a restauração do Gzip 6 e exige economia frente ao arquivo existente. A prévia compara a cópia temporária com o conteúdo visto pelo serviço e usa Bash em modo de verificação de sintaxe. A unidade temporária de retenção invoca o Bash explicitamente. O procedimento mantém o mesmo agendamento e não inicia a limpeza. Se o piloto já estiver presente, confira com `verify` antes de qualquer nova instalação.
+
+## Diagnóstico antes de mudar a gravação
+
+No clone validado do piloto, como root, use `bash scripts/pilot-storage-check.sh --compare`.
+Sem a opção, omite as amostras Huawei. Para acompanhar só a margem, execute
+`python3 -IB scripts/pilot-storage-review.py --disk-only` em dois horários e divida
+a queda da margem em GiB pelo intervalo em dias. O cálculo supõe a política do
+piloto, sem crescimento do volume nem alteração da reserva do sistema de arquivos.
+Os cenários de 25, 35 e 45 GiB/dia são hipóteses. A previsão SOC termina em
+06/01/2027 20h19 UTC. O roteiro não executa a proteção nem a retenção.
+
+O código SOC 2 indica cobertura pendente. O código final 2 indica inventário
+incompleto ou amostra que exige revisão, 3 indica pressão de disco, 4 indica
+mudança do observador durante o diagnóstico e 124 indica timeout. O comparador
+mantém a exigência estrita mesmo com chaves e contadores equivalentes.
+Nunca remova contribuições iguais com DISTINCT. Um resultado positivo em
+três minutos não comprova a equivalência de todo o histórico ou das consultas.
+
+Na base 5b3770e, 26 arquivos Python mencionam orby_ip_pairs_minute e 16 mencionam
+orby_flow_minute. Isso inclui suporte ClickHouse e manutenção. ip_evidence usa
+índices de origem e destino e scan_subscribers exige ix_flow_local_time.
+orby_traffic_minute aparece em mysql_sink.py, fora de BUCKET_TABLES. O script
+deploy/modern-flow/bin/orbyflow-retencao-extra.sh prevê sete dias, mas sua
+presença no repositório não garante agendamento. Não executá-lo para diagnóstico.
+O inventário pesquisa referências literais em disco, sem resolver sobreposições
+de serviços, consultas externas ou SQL construído em tempo de execução. As datas
+extremas não demonstram cobertura contínua nem confirmam que a limpeza funciona.

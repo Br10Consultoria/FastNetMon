@@ -88,3 +88,15 @@ class StorageParity(TestCase):
             self.assertEqual(path.read_bytes(), data)
             self.assertIn("restauração OK", output.getvalue())
             self.assertNotIn("private", output.getvalue())
+
+
+class StorageMetrics(TestCase):
+    def test_labels_do_not_relax_strict_comparison(self):
+        other = PAIR.copy()
+        other[17] = 1.2500001
+        report, ok = compare("F2", [PAIR], [other])
+        self.assertFalse(ok)
+        self.assertIn("chaves+contadores=OK", report)
+        self.assertIn("restritas ao arredondamento", report)
+        other[0] = "other"
+        self.assertIn("chaves+contadores=REVISAR", compare("F2", [PAIR], [other])[0])

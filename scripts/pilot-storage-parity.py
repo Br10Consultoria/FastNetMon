@@ -118,8 +118,13 @@ def compare(kind, maria, ch):
     report = (f"linhas Maria/CH={len(maria)}/{len(ch)} extras por chave CH={len(ch)-len(b)} "
               f"linhas idênticas extras CH={repeats} equivalentes={same} só Maria={len(a)-len(common)} "
               f"só CH={len(b)-len(common)} contadores divergentes={counters} atributos divergentes={attrs}")
+    keys_ok = len(common) == len(a) == len(b) and len(maria) == len(a)
+    report += " chaves+contadores=" + ("OK" if keys_ok and not counters else "REVISAR")
     if attrs:
-        report += " campos: " + differences(kind, a, b, common)
+        detail = differences(kind, a, b, common)
+        report += " campos: " + detail
+        if detail and all("/arredondamento_6=" in token for token in detail.split()):
+            report += " diferenças de atributos restritas ao arredondamento"
     if repeats:
         distinct = group(kind, set(map(tuple, ch)))
         changed = sum(a[k][0] == b[k][0] and a[k][0] != distinct[k][0] for k in common)
