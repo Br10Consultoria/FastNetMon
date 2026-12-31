@@ -63,3 +63,35 @@ presença no repositório não garante agendamento. Não executá-lo para diagn�
 O inventário pesquisa referências literais em disco, sem resolver sobreposições
 de serviços, consultas externas ou SQL construído em tempo de execução. As datas
 extremas não demonstram cobertura contínua nem confirmam que a limpeza funciona.
+
+## Compactação de novos lotes de orby_traffic_minute
+
+Piloto exclusivo para o importador Huawei fb35af2. Execute na cópia conferida
+com `/opt/orbymon/.venv/bin/python -IB scripts/pilot-traffic-pack.py` e uma ação.
+
+* `check` valida o perfil e testa a restauração em memória de um minuto antigo.
+* `apply` cria orby_traffic_pack_v1 e concede INSERT nessa tabela à conta
+  orbymon_writer@127.0.0.1. Reserva esse privilégio para o piloto. Publica um
+  bind temporário em /run apenas para orbymon-traffic-huawei.service. Aguarda
+  até 200 segundos pelo timer normal. Se a confirmação falhar tenta remover
+  a sobreposição e o INSERT. Não interrompa o terminal durante essa etapa.
+* `verify` confere um lote recente e informa o volume de JSON e zlib. A razão
+  entre esses valores não representa a redução física do InnoDB. Use também
+  `python3 -IB scripts/pilot-storage-review.py --disk-only` em horários distintos.
+* `rollback` retira a sobreposição e revoga o INSERT dedicado. Também deve ser
+  usado para finalizar o piloto após reinício ou após sete dias, quando o código
+  já volta à escrita original. Mantém a tabela compacta e o histórico.
+* `restore` é opcional após rollback. Reaplica até dez arquivos por execução,
+  com transação e marca de restauração por arquivo. Exige espaço e o checkpoint
+  original, que expira em 16 dias. Respeite a retenção de sete dias do agregado.
+  Não restaure sob pressão de disco. Não há expurgo automático da nova tabela.
+  Inclua a tabela nos backups e revise sua destinação ao encerrar o piloto.
+
+As consultas diretas a orby_traffic_minute ficam incompletas durante o piloto
+e até a restauração ou expiração da janela consultada. Não use se houver
+leitores externos que dependam dela. O catálogo em disco não cobre SQL
+dinâmico nem painéis externos. F2, F4, nfdump e o observador não são alterados.
+O piloto guarda lotes originais, inclusive os campos ausentes, em uma linha
+por arquivo no mesmo commit do checkpoint. Nomes de ASN preenchidos e somas
+fracionárias permanecem no fluxo original. A falha de compactação provoca
+rollback e nova tentativa no formato original. Não remova os checkpoints.
