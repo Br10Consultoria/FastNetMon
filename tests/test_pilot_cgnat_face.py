@@ -13,7 +13,7 @@ pilot = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts/pilot-cg
 
 
 class PilotFace(unittest.TestCase):
-    def simulate(self, missing=False, sport=12345, resolve=None):
+    def simulate(self, missing=False, sport=12345, resolve=None, review=False, volume=100):
         cfg = c.validate(dict(interfaces=[pilot["FACE"]], cgnat_pools=["45.238.170.0/24"]))
         end = datetime(2026, 12, 30, 23, 48)
         begin = end-timedelta(minutes=5)
@@ -22,7 +22,7 @@ class PilotFace(unittest.TestCase):
             t = (begin+timedelta(seconds=files.index(path.name)*30)).isoformat()
             raw = dict(type="FLOW",first=t,last=t,src4_addr="45.238.170.3",dst4_addr="198.51.100.1",
                        proto=17,src_port=sport,dst_port=53,input_snmp=16,output_snmp=334,
-                       direction=1,in_bytes=100,in_packets=1)
+                       direction=1,in_bytes=volume,in_packets=1)
             return None, [raw, dict(raw,output_snmp=368),dict(raw,input_snmp=334),
                           dict(raw,direction=0),dict(raw,src4_addr="192.0.2.9")], 5
         with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as output:
@@ -30,7 +30,7 @@ class PilotFace(unittest.TestCase):
                 path = Path(folder)/name
                 path.write_text("x")
                 os.utime(path,(100,100))
-            result = pilot["preview"](cfg, end, folder, decode, now=200, resolve=resolve)
+            result = pilot["preview"](cfg, end, folder, decode, now=200, resolve=resolve, review=review)
             return result, output.getvalue()
 
     def test_two_exits_and_pool_scope(self):
@@ -77,3 +77,25 @@ class PilotFace(unittest.TestCase):
             self.assertIn(status+"=1", output.getvalue())
             self.assertNotIn("100.64.", output.getvalue())
             self.assertNotIn("45.238.", output.getvalue())
+
+    def test_historical_review(self):
+        rc, text = self.simulate(review=True, volume=300000000)
+        self.assertEqual(rc, 0)
+        self.assertIn("nos pools 1\n", text)
+        self.assertIn("volume de saida elevado", text)
+        self.assertIn("Registros 20", text)
+        for value in ("45.238.", "198.51.", "192.0.", "12345"):
+            self.assertNotIn(value, text)
+        self.assertEqual(self.simulate(review=True)[0], 2)
+        rc, text = self.simulate(review=True, missing=True, volume=300000000)
+        self.assertEqual(rc, 2)
+        self.assertNotIn("Critérios", text)
+        with self.assertRaises(ValueError):
+            self.simulate(review=True, resolve=lambda keys: self.fail())
+
+    def test_review_end(self):
+        latest = datetime(2026, 12, 31, 2, 20)
+        self.assertEqual(pilot["review_end"]("2026-12-31T02:13Z", latest), latest-timedelta(minutes=7))
+        for stamp in ("2026-12-31T02:21Z", "2026-12-29T02:20Z", "2026-12-31T02:13"):
+            with self.assertRaises(ValueError):
+                pilot["review_end"](stamp, latest)

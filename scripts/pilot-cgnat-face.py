@@ -2,7 +2,7 @@
 import argparse
 from collections import Counter
 from random import Random
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from ipaddress import ip_address, ip_network
 import os
 from pathlib import Path
@@ -60,7 +60,36 @@ def check_a10(samples, resolve):
     return 2 if pending else 0
 
 
-def preview(cfg, end, folder, decoder, now=None, resolve=None):
+def review_end(value, latest):
+    end = datetime.strptime(value, "%Y-%m-%dT%H:%MZ")
+    if not latest-timedelta(hours=48) < end <= latest:
+        raise ValueError("janela fora das últimas 48 horas")
+    return end
+
+
+def describe(report):
+    """Somente indicadores do motor e contagens. Nunca imprimir rank ou evidências brutas."""
+    findings = [f for f in report["rank"] if f["signals"]]
+    print("Grupos sinalizados disponíveis", len(findings), "de", report["signals"])
+    for number, f in enumerate(findings, 1):
+        print("Grupo", number, f["protocol"], f["severity"], f["classification"])
+        print("  Critérios", " | ".join(f["signals"]))
+        print("  Indicadores fortes", ", ".join(f["strong_indicators"]) or "nenhum")
+        print("  Pico Mbps", f["peak"]["mbps"], "em UTC", f["peak"]["at"])
+        print("  Pico PPS", f["peak_pps"]["pps"], "em UTC", f["peak_pps"]["at"],
+              "bytes/pacote nesse minuto", f["peak_pps"]["bytes_per_packet"])
+        print("  Registros", f["records"], "destinos", f["destinations"],
+              "portas de destino", f["ports"])
+        print("  Máximo de destinos na mesma porta", f["horizontal"]["count"],
+              "porta", f["horizontal"]["port"], "máximo de portas por destino", f["vertical"]["count"])
+    print("Resultado por IP público e protocolo. Sem identificação de assinantes.")
+    return 0 if findings and len(findings) == report["signals"] else 2
+
+
+def preview(cfg, end, folder, decoder, now=None, resolve=None, review=False):
+    if review and resolve is not None:
+        raise ValueError("Revisão histórica não consulta o receptor NAT")
+    pools_only = review or resolve is not None
     begin = end - timedelta(minutes=c.WINDOW)
     pools = [ip_network(x) for x in cfg["cgnat_pools"]]
     origins, minutes, outputs = set(), set(), Counter()
@@ -101,7 +130,7 @@ def preview(cfg, end, folder, decoder, now=None, resolve=None):
                         slot = random.randrange(seen[proto])
                         if slot < 256:
                             group[slot] = key
-        if resolve is not None:
+        if pools_only:
             return before, selected, len(selected)
         return before, records, total
 
@@ -119,13 +148,17 @@ def preview(cfg, end, folder, decoder, now=None, resolve=None):
     print("IPs distintos dos pools", len(origins), "minutos com tráfego dos pools", len(minutes), "/", c.WINDOW)
     print("Saídas dos pools por ifIndex (até 10)", outputs.most_common(10))
     print("Registros TCP/UDP dos pools com porta de origem válida", with_port, "/", transport)
-    print("Sinais simulados", "na interface inteira" if resolve is None else "nos pools", report["signals"])
+    print("Sinais simulados", "nos pools" if pools_only else "na interface inteira", report["signals"])
+    if pools_only and matched != report["observed"]:
+        raise ValueError("Contagem de registros inconsistente")
+    if review:
+        if len(minutes) != c.WINDOW:
+            return 2
+        return describe(report)
     if len(minutes) != c.WINDOW or not with_port:
         print("Amostra insuficiente para validar a face e as portas.")
         return 2
     if resolve is not None:
-        if matched != report["observed"]:
-            raise ValueError("Contagem de registros inconsistente")
         return check_a10(samples, resolve)
     print("Amostra disponível para revisão. Nenhuma atribuição de assinante.")
     return 0
@@ -133,7 +166,10 @@ def preview(cfg, end, folder, decoder, now=None, resolve=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--a10", action="store_true", help="limitar aos pools e conferir o socket NAT local")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--review-end", metavar="AAAA-MM-DDTHH:MMZ",
+                       help="rever sinais nos pools nos cinco minutos anteriores ao fim UTC, sem consulta NAT")
+    modes.add_argument("--a10", action="store_true", help="limitar aos pools e conferir o socket NAT local")
     args = parser.parse_args()
     os.environ.update(PATH="/usr/local/bin:/usr/bin:/bin", ORBYMON_SHARED_DECODE="0")
     bidir = bidir_config.read_config("/etc/orbymon/bidir.json")
@@ -142,6 +178,11 @@ def main():
         sys.exit("Confira a origem Huawei e os pools do perfil.")
     folder = Path("/var/lib/orbymon/flows/huawei")
     end = live.live_end()-timedelta(minutes=1)
+    if args.review_end:
+        try:
+            end = review_end(args.review_end, end)
+        except ValueError:
+            parser.error("Use o fim UTC em AAAA-MM-DDTHH:MMZ de uma janela fechada nas últimas 48 horas.")
     begin = end-timedelta(minutes=c.WINDOW)
     zones = ("America/Sao_Paulo", "UTC")
     def available(zone):
@@ -163,7 +204,7 @@ def main():
         def local(keys):
             return lookup_many(str(path), keys, timeout=3, chunk=512, retries=0)
         return preview(cfg, end, folder, live.decode_file, resolve=local)
-    return preview(cfg, end, folder, live.decode_file)
+    return preview(cfg, end, folder, live.decode_file, review=bool(args.review_end))
 
 
 if __name__ == "__main__":
