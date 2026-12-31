@@ -48,8 +48,26 @@ def observer():
     return ident
 
 
-def config():
+def legacy_config():
     return f"[Service]\nBindReadOnlyPaths={STAGE}:{LIVE}\n".encode()
+
+
+def config():
+    return legacy_config() + f"ExecStart=\nExecStart=/usr/bin/bash {LIVE}\n".encode()
+
+
+def preflight():
+    # A prévia apenas lê o arquivo na montagem que será usada pelo serviço.
+    command = ["/usr/bin/systemd-run", "--wait", "--collect", "--pipe",
+               "-p", f"BindReadOnlyPaths={STAGE}:{LIVE}", "-p", "ProtectSystem=strict",
+               "-p", "NoNewPrivileges=true", "-p", "PrivateTmp=true",
+               "/usr/bin/python3", "-IB", "-c",
+               "import os,sys,pathlib; a,b=map(pathlib.Path,sys.argv[1:]); "
+               "a.read_bytes()==b.read_bytes() or sys.exit(42); "
+               "os.execl('/usr/bin/bash','bash','-n',str(b))",
+               str(STAGE), str(LIVE)]
+    print("Prévia systemd: conteúdo e sintaxe, sem executar retenção", flush=True)
+    subprocess.run(command, check=True, env=ENV, stdin=subprocess.DEVNULL)
 
 
 def candidate():
@@ -115,7 +133,7 @@ def measure(source, command, tmp):
     return size, elapsed, used, total
 
 
-def benchmark(path):
+def benchmark(path, gzip6_only=False):
     require(shutil.disk_usage(TEMP).free > 3*1024*MIB, "Pouco espaço em /var/tmp")
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
         original = os.fstat(src.fileno())
@@ -125,6 +143,8 @@ def benchmark(path):
         for label, command in (("gzip1", ["/usr/bin/gzip", "-1c"]),
                                ("gzip6", ["/usr/bin/gzip", "-6c"]),
                                ("zstd9", ["/usr/bin/zstd", "-q", "-T1", "-9c"])):
+            if gzip6_only and label != "gzip6":
+                continue
             if not Path(command[0]).is_file() and label == "zstd9":
                 print("Zstd indisponível")
                 continue
@@ -137,7 +157,7 @@ def benchmark(path):
         require((current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns) ==
                 (original.st_dev, original.st_ino, original.st_size, original.st_mtime_ns),
                 "Arquivo mudou durante o ensaio")
-        return results["gzip6"] < min(original.st_size, results["gzip1"])
+        return results["gzip6"] < min(original.st_size, results.get("gzip1", original.st_size))
 
 
 def publish(path, data, mode):
@@ -152,7 +172,8 @@ def publish(path, data, mode):
 def verify():
     require(not DROP.is_symlink() and DROP.read_bytes() == config()
             and not STAGE.is_symlink() and STAGE.read_bytes() == candidate()
-            and str(DROP) in prop(UNIT, "DropInPaths").split()
+            and prop(UNIT, "DropInPaths").split() == [str(DROP)]
+            and f"argv[]=/usr/bin/bash {LIVE} " in prop(UNIT, "ExecStart")
             and f"{STAGE}:{LIVE}" in prop(UNIT, "BindReadOnlyPaths")
             and prop(UNIT, "NeedDaemonReload") == "no"
             and prop(TIMER, "ActiveState") == "active", "Piloto não confirmado")
@@ -160,7 +181,7 @@ def verify():
 
 
 def rollback():
-    require(not DROP.is_symlink() and DROP.read_bytes() == config(), "Configuração desconhecida")
+    require(not DROP.is_symlink() and DROP.read_bytes() in (config(), legacy_config()), "Configuração desconhecida")
     DROP.unlink()
     ctl("daemon-reload")
     require(str(STAGE) not in prop(UNIT, "BindReadOnlyPaths"), "Revisar reversão")
@@ -169,7 +190,7 @@ def rollback():
     print("Configuração original restaurada para as próximas execuções")
 
 
-def execute(action):
+def execute(action, hour=None):
     if action == "rollback":
         return rollback()
     before = observer()
@@ -178,20 +199,27 @@ def execute(action):
     else:
         if action != "bench":
             check()
-        path = choose(datetime.now(timezone.utc))
-        if action in ("bench", "apply"):
-            gain = benchmark(path)
-            if action == "apply":
+        now = datetime.now(timezone.utc)
+        if action == "resume":
+            require(hour is not None and hour <= now - timedelta(hours=3), "Hora UTC inválida ou recente")
+            path = FOLDER / hour.strftime("nat-events-%Y%m%d%H.tsv.gz")
+            require(path.is_file() and not path.is_symlink(), "Arquivo horário indisponível")
+            print("Retomada UTC", hour.strftime("%Y%m%d%H"), "apenas Gzip 6", flush=True)
+        else:
+            path = choose(now)
+        if action in ("bench", "apply", "resume"):
+            gain = benchmark(path, gzip6_only=True) if action == "resume" else benchmark(path)
+            if action in ("apply", "resume"):
                 require(gain, "Sem ganho com Gzip 6. Mantido o original")
                 check()
                 require(observer() == before, "Observador mudou")
-                publish(STAGE, candidate(), 0o755)
+                publish(STAGE, candidate(), 0o600)
                 installed = False
                 try:
                     subprocess.run(["/usr/bin/bash", "-n", str(STAGE)], env=ENV, check=True)
-                    subprocess.run(["/usr/bin/systemd-run", "--quiet", "--wait", "--pipe", "--collect",
-                                    "-p", f"BindReadOnlyPaths={STAGE}:{LIVE}",
-                                    "/usr/bin/test", "-x", str(LIVE)], env=ENV, check=True)
+                    preflight()
+                    require(prop(UNIT, "ActiveState") == "inactive" and observer() == before,
+                            "Estado mudou durante a prévia")
                     publish(DROP, config(), 0o644)
                     installed = True
                     ctl("daemon-reload")
@@ -209,15 +237,23 @@ def execute(action):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("check", "bench", "apply", "verify", "rollback"))
+    parser.add_argument("action", choices=("check", "bench", "apply", "resume", "verify", "rollback"))
+    parser.add_argument("--utc", type=lambda s: datetime.strptime(s, "%Y%m%d%H").replace(tzinfo=timezone.utc))
     args = parser.parse_args()
+    if (args.action == "resume") != bool(args.utc):
+        parser.error("Use resume --utc AAAAMMDDHH para repetir somente o teste Gzip 6")
     try:
         require(os.geteuid() == 0, "Execute como root")
         with open("/run/orbyflow-a10-compression.lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            if args.action in ("apply", "bench"):
+            if args.action in ("apply", "bench", "resume"):
                 resource.setrlimit(resource.RLIMIT_FSIZE, (768*MIB, 768*MIB))
-            execute(args.action)
+            execute(args.action, args.utc)
+    except subprocess.CalledProcessError as exc:
+        step = Path(exc.cmd[0]).name
+        if step == "systemctl":
+            step += " " + " ".join(exc.cmd[2:])
+        raise SystemExit(f"Interrompido em {step}, código {exc.returncode}") from None
     except RuntimeError as exc:
         raise SystemExit(str(exc)) from None
     except (OSError, subprocess.SubprocessError, EOFError, ValueError) as exc:
