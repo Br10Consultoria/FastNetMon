@@ -54,3 +54,37 @@ class StorageParity(TestCase):
             p["a10_usage"](Path(d))
             self.assertIn("20261230 horas=2", output.getvalue())
             self.assertNotIn("private", output.getvalue())
+
+    def test_attribute_counts_and_rounding_do_not_hide_mismatch(self):
+        a = PAIR.copy()
+        b = PAIR.copy()
+        b[17] = 1.2500001
+        b[16] = 3.0
+        b[12] = "private"
+        report, ok = compare("F2", [a], [b])
+        self.assertFalse(ok)
+        self.assertIn("dst_latitude/arredondamento_6=1", report)
+        self.assertIn("src_longitude/nulo=1", report)
+        self.assertIn("dst_asn_name/valor=1", report)
+        self.assertNotIn("private", report)
+
+    def test_distinct_loss_and_variants(self):
+        doubled = FLOW[:-5] + [4, 200, 0, 0, 2]
+        self.assertIn("DISTINCT=1", compare("F4", [doubled], [FLOW, FLOW])[0])
+        changed = FLOW.copy()
+        changed[10] = "OTHER"
+        self.assertIn("pool/variantes_CH=1", compare("F4", [doubled], [changed, FLOW])[0])
+
+    def test_benchmark_in_memory(self):
+        import gzip
+        import tempfile
+        from contextlib import redirect_stdout
+        from io import StringIO
+        with tempfile.TemporaryDirectory() as d, redirect_stdout(StringIO()) as output:
+            path = Path(d)/"nat-events-2026123010.tsv.gz"
+            data = gzip.compress(b"private"*1000)
+            path.write_bytes(data)
+            p["benchmark"](Path(d), datetime(2026, 12, 30, 14))
+            self.assertEqual(path.read_bytes(), data)
+            self.assertIn("restauração OK", output.getvalue())
+            self.assertNotIn("private", output.getvalue())

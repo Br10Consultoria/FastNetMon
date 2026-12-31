@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Amostras Huawei fechadas, somente leitura, sem exportar identificadores."""
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
+from collections import Counter
+import argparse
+import subprocess
 import gzip
 from http.client import HTTPConnection
 import json
@@ -79,6 +82,28 @@ def group(kind, rows):
     return groups
 
 
+def differences(kind, a, b, common):
+    fields = TABLES[kind][4].split()
+    counts = Counter()
+    for key in common:
+        if a[key][1] == b[key][1]:
+            continue
+        for i, name in enumerate(fields):
+            left, right = ({v[i] for v in groups[key][1]} for groups in (a, b))
+            if left == right:
+                continue
+            reason = "valor"
+            if len(right) > 1:
+                reason = "variantes_CH"
+            elif None in left or None in right:
+                reason = "nulo"
+            elif name.endswith(("latitude", "longitude")) and left == {
+                    v.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP) for v in right}:
+                reason = "arredondamento_6"
+            counts[name + "/" + reason] += 1
+    return " ".join(f"{field}={n}" for field, n in sorted(counts.items()))
+
+
 def compare(kind, maria, ch):
     if max(len(maria), len(ch)) > LIMIT:
         return "INCOMPLETO limite de linhas", False
@@ -93,6 +118,12 @@ def compare(kind, maria, ch):
     report = (f"linhas Maria/CH={len(maria)}/{len(ch)} extras por chave CH={len(ch)-len(b)} "
               f"linhas idênticas extras CH={repeats} equivalentes={same} só Maria={len(a)-len(common)} "
               f"só CH={len(b)-len(common)} contadores divergentes={counters} atributos divergentes={attrs}")
+    if attrs:
+        report += " campos: " + differences(kind, a, b, common)
+    if repeats:
+        distinct = group(kind, set(map(tuple, ch)))
+        changed = sum(a[k][0] == b[k][0] and a[k][0] != distinct[k][0] for k in common)
+        report += f" chaves que perderiam paridade com DISTINCT={changed}"
     if maria:
         raw = b"".join(json.dumps(row, default=str, ensure_ascii=False, separators=(",", ":")).encode()
                        + b"\n" for row in maria)
@@ -121,8 +152,57 @@ def a10_usage(folder):
         print("A10 sem arquivos horários reconhecidos")
 
 
+def zstd(data, mode):
+    return subprocess.run(["/usr/bin/zstd", "-q", "-c", "-T1", mode], input=data,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          timeout=15, check=True, env={"LC_ALL": "C"}).stdout
+
+
+def benchmark(folder, now):
+    # Somente o início de arquivos antigos, sem escrever cópias, nomes ou conteúdo.
+    for age in (4, 12, 24):
+        hour = (now - timedelta(hours=age)).strftime("%Y%m%d%H")
+        path = folder / f"nat-events-{hour}.tsv.gz"
+        if path.is_symlink() or not path.is_file():
+            print("A10 UTC", hour, "sem amostra")
+            continue
+        with gzip.open(path, "rb") as stream:
+            raw = stream.read(8 * 1024 * 1024)
+        if not raw:
+            print("A10 UTC", hour, "vazio")
+            continue
+        lengths = {}
+        for level in (1, 6):
+            compressed = gzip.compress(raw, compresslevel=level)
+            if gzip.decompress(compressed) != raw:
+                raise ValueError
+            lengths["gzip" + str(level)] = len(compressed)
+        if Path("/usr/bin/zstd").is_file():
+            for mode in ("-3", "-9"):
+                compressed = zstd(raw, mode)
+                if zstd(compressed, "-d") != raw:
+                    raise ValueError
+                lengths["zstd" + mode] = len(compressed)
+        print("A10 UTC", hour, "bytes", len(raw), lengths, "restauração OK", flush=True)
+
+
 def main():
     import pymysql
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--utc", action="append", type=lambda s: datetime.strptime(
+        s, "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc))
+    parser.add_argument("--a10-test", action="store_true")
+    args = parser.parse_args()
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    minutes = args.utc or [now - timedelta(minutes=n) for n in (30, 360, 1440)]
+    if len(minutes) > 3 or any(t > now - timedelta(minutes=15) for t in minutes):
+        parser.error("Use até três minutos UTC encerrados há pelo menos 15 minutos")
+    if args.a10_test:
+        try:
+            benchmark(Path("/var/log/orbymon/a10nat"), now)
+        except (OSError, EOFError, subprocess.SubprocessError) as exc:
+            print("Ensaio A10 incompleto", type(exc).__name__)
+
     try:
         a10_usage(Path("/var/log/orbymon/a10nat"))
     except OSError:
@@ -131,9 +211,7 @@ def main():
                          connect_timeout=4, read_timeout=9, charset="utf8mb4")
     ok = True
     try:
-        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
-        for age in (30, 360, 1440):
-            minute = now - timedelta(minutes=age)
+        for minute in minutes:
             for kind in TABLES:
                 result, match = compare(kind, *read(db, kind, minute))
                 print(minute.strftime("%F %R UTC"), kind, result, flush=True)
