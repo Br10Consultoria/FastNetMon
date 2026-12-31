@@ -63,3 +63,39 @@ class Pilot(TestCase):
                 p.execute(action)
         self.assertEqual(p.DROP.read_bytes(), b"local")
         p.ctl.assert_not_called()
+
+    def legacy(self):
+        p = self.p
+        unit = p.LIVE.parent / p.UNIT
+        unit.write_bytes((ROOT/"deploy/systemd"/p.UNIT).read_bytes().replace(
+            b"Description=OrbyFlow -", b"Description=OrbyMon -"))
+        self.assertEqual(p.digest(unit), p.LEGACY_SERVICE)
+        p.prop = lambda name, key: str(unit) if key == "FragmentPath" else self.prop(name, key)
+        return unit
+
+    def test_legacy_description_roundtrip(self):
+        p = self.p
+        unit = self.legacy()
+        for action in ("check", "apply", "verify", "rollback"):
+            p.execute(action)
+        self.assertEqual(p.digest(unit), p.LEGACY_SERVICE)
+
+    def test_unknown_unit_stops_before_apply(self):
+        p = self.p
+        unit = self.legacy()
+        unit.write_bytes(unit.read_bytes().replace(b"User=orbymon", b"User=root"))
+        with self.assertRaisesRegex(RuntimeError, "Unidade systemd"):
+            p.execute("apply")
+        self.assertFalse(p.MODULE.exists())
+        self.run_cmd.assert_not_called()
+        p.ctl.assert_not_called()
+
+    def test_legacy_does_not_bypass_module_check(self):
+        p = self.p
+        self.legacy()
+        p.LIVE.write_text("custom")
+        with self.assertRaisesRegex(RuntimeError, "Módulo reputation"):
+            p.execute("apply")
+        self.assertFalse(p.MODULE.exists())
+        self.run_cmd.assert_not_called()
+        p.ctl.assert_not_called()

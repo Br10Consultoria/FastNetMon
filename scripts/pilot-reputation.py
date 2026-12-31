@@ -19,6 +19,9 @@ BASE = "daf5eb818c212aa17fe28e28dbc7636dc32561f943ff5636c6acf76a7c2e832a"
 NEW = "18f5a026a0b068cb65fbf6d5579ef197d2974af70ff07d18f754a1ce240d1a33"
 SERVICE = "d47ebc7d1c122e91fba6c7edec1375acf0b8067c9021a28a9d223264553342f1"
 
+# f469a95 e fb35af2 diferem somente em Description=OrbyMon/OrbyFlow.
+LEGACY_SERVICE = "4598b51bdddb9e5e201aebe0c9b5fde345a2f1d663426f9218fc8ffb5813cdbc"
+
 
 def config():
     return (f"[Service]\nBindReadOnlyPaths={MODULE}:{LIVE}\n"
@@ -82,8 +85,15 @@ def execute(action):
         return rollback()
     before = observer()
     require(prop(TIMER, "ActiveState") == "active", "Timer inativo")
-    require(digest(LIVE) == BASE and digest(Path(prop(UNIT, "FragmentPath"))) == SERVICE,
-            "Base ou unidade divergente do piloto fb35af2")
+    module_hash = digest(LIVE)
+    fragment = prop(UNIT, "FragmentPath")
+    require(fragment and Path(fragment).is_file(), "Unidade de reputação ausente")
+    unit_hash = digest(Path(fragment))
+    label = {SERVICE: "OrbyFlow", LEGACY_SERVICE: "OrbyMon"}.get(unit_hash)
+    print("reputation.py:", "fb35af2" if module_hash == BASE else "divergente", module_hash)
+    print(UNIT, label or "divergente", unit_hash)
+    require(module_hash == BASE, "Módulo reputation.py diferente da base fb35af2")
+    require(label, "Unidade systemd de reputação desconhecida")
     if action == "verify":
         verify()
     else:
@@ -129,4 +139,7 @@ if __name__ == "__main__":
     require(os.geteuid() == 0, "Execute como root")
     with open("/run/orbyflow-reputation.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        execute(args.action)
+        try:
+            execute(args.action)
+        except RuntimeError as exc:
+            raise SystemExit(f"Piloto interrompido. {exc}") from None
