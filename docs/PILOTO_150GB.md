@@ -95,3 +95,27 @@ O piloto guarda lotes originais, inclusive os campos ausentes, em uma linha
 por arquivo no mesmo commit do checkpoint. Nomes de ASN preenchidos e somas
 fracionárias permanecem no fluxo original. A falha de compactação provoca
 rollback e nova tentativa no formato original. Não remova os checkpoints.
+
+### Cópia de ensaio da F2 em 29/12/2026 UTC
+
+Execute como root com a venv do piloto e Python -IBu scripts/pilot-f2-archive.py.
+A sessão MariaDB é somente leitura. Cada consulta cobre dez minutos em uma
+partição histórica Huawei. As consultas independentes não formam um snapshot
+único. Uma mudança tardia exige nova conferência antes de qualquer decisão.
+O cliente limita a duração de cada consulta no servidor a 20 segundos.
+A prioridade do cliente não limita o I/O interno do MariaDB.
+
+O diretório /root/orbyflow-f2-20261229 contém IPs e outros dados sensíveis.
+Restrinja o acesso e aplique a política de retenção também a essa cópia local.
+Não há limpeza automática. O teto dos blocos é 6 GiB, com margem mínima de
+10 GiB antes da proteção nos dois volumes a cada bloco. Repetir o comando
+relê a origem e confere os blocos existentes sem substituição.
+
+O manifesto gzip registra a contagem e SHA256 de cada JSONL descompactado.
+O primeiro registro de cada arquivo contém o DDL, a ordem das colunas e o
+início UTC. Os demais são listas de valores, com DATETIME e DECIMAL em texto.
+Para ensaio em banco isolado, confira os hashes, use decode em cada linha
+após o cabeçalho e INSERT parametrizado na ordem indicada. Compare todas
+as colunas por chave primária. Não execute DDL de arquivo sem revisão.
+A cópia não recupera espaço, não substitui backup externo e não autoriza
+remover partições ou interromper a escrita.
