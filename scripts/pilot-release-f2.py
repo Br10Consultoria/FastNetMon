@@ -1,0 +1,159 @@
+"""Liberação exclusiva da F2 de 29/12/2026 UTC. Sem alteração de retenção."""
+import argparse
+import fcntl
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+
+HERE = Path(__file__).resolve().parent
+A = runpy.run_path(str(HERE / 'pilot-f2-archive.py'))
+C = runpy.run_path(str(HERE / 'pilot-day-coverage.py'))
+require = A['require']
+TABLE = A['TABLE']
+STAGE = 'orby_hold_f2_20261229'
+FOLDER = A['OUT']
+PIN = 'a65561b2cad6c2647206c9d23e7b0996ee73273825cd4cf6497a94bb99aa3ad3'
+ROWS = 14685659
+GIB = 1024**3
+
+
+def manifest(folder):
+    path = folder / 'manifest.json.gz'
+    require(path.is_file() and not path.is_symlink(), 'Manifesto ausente')
+    with gzip.open(path) as f:
+        data = f.read(1024**2)
+    require(hashlib.sha256(data).hexdigest() == PIN, 'Manifesto divergente')
+    items = json.loads(data)
+    names = [(A['DAY'] + i*A['STEP']).strftime('%H%M.jsonl.gz') for i in range(144)]
+    require([x['file'] for x in items] == names and sum(x['rows'] for x in items) == ROWS,
+            'Manifesto incompleto')
+    for x in items:
+        block = folder / x['file']
+        require(block.is_file() and not block.is_symlink(), 'Bloco ausente')
+        A['check_file'](block, x['sha256_jsonl'])
+    print('Arquivo validado, 144 blocos e', ROWS, 'linhas no manifesto')
+    return items
+
+
+def compare(c, items, guard, detached):
+    # Na segunda passagem a tabela isolada já está sob LOCK TABLES WRITE.
+    # START TRANSACTION nesse ponto soltaria o lock.
+    target = STAGE + ' FORCE INDEX (PRIMARY)' if detached else A['PART']
+    if detached:
+        for condition in ("source < 'huawei'", "source > 'huawei'",
+                          "source='huawei' AND bucket_utc < '2026-12-29'",
+                          "source='huawei' AND bucket_utc >= '2026-12-30'"):
+            c.execute(f'SELECT 1 FROM {target} WHERE {condition} LIMIT 1')
+            require(c.fetchone() is None, 'Dados adicionais na tabela isolada')
+    for i, x in enumerate(items):
+        guard()
+        start = A['DAY'] + i*A['STEP']
+        with gzip.open(FOLDER / x['file']) as f:
+            header = f.readline(1024**2)
+        meta = json.loads(header)
+        require(meta['utc'] == str(start), 'Horário divergente')
+        digest = hashlib.sha256(header)
+        total = 0
+        for offset in range(10):
+            minute = start + A['timedelta'](minutes=offset)
+            for size in (1024, 256, 64):
+                try:
+                    if not detached:
+                        c.execute('START TRANSACTION READ ONLY')
+                    try:
+                        columns, data, n = A['read_minute'](c, minute, False, size, 64*A['MIB'], target)
+                    finally:
+                        if not detached:
+                            c.execute('ROLLBACK')
+                    break
+                except Exception as e:
+                    if e.args[:1] != (1969,) or size == 64:
+                        print('Erro em', minute)
+                        raise
+            require(columns == meta['columns'], 'Colunas divergentes')
+            digest.update(data)
+            total += n
+        require(total == x['rows'] and digest.hexdigest() == x['sha256_jsonl'],
+                'Dados divergentes em ' + str(start))
+        if i % 6 == 5 or i == 0:
+            print('Isolada' if detached else 'Original', i+1, '/144 blocos iguais')
+
+
+def release(db, guard, apply):
+    items = manifest(FOLDER)
+    with db.cursor() as c:
+        c.execute("SET SESSION time_zone='+00:00',lock_wait_timeout=3, max_statement_time=20")
+        c.execute("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        c.execute("SELECT @@innodb_file_per_table, UTC_DATE() >= '2027-01-01'")
+        require(c.fetchone() == (1, 1), 'Verifique espaço por tabela e data')
+        c.execute("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=%s", (STAGE,))
+        require(c.fetchone() is None, 'Tabela de reserva já existe. Preservada.')
+        ddl = A['metadata'](c)
+        A['plan'](c, False, A['DAY'])
+        compare(c, items, guard, False)
+        require(C['audit'](db, 'f2'), 'Cobertura ClickHouse incompleta')
+        if not apply:
+            print('Prévia concluída, sem alterações')
+            return
+        c.execute('SET SESSION max_statement_time=20')
+        require(A['metadata'](c) == ddl, 'Estrutura alterada')
+        guard()
+        before = shutil.disk_usage('/var/lib/mysql').free
+        print('Preparando reserva', STAGE)
+        c.execute(f'CREATE TABLE {STAGE} LIKE {TABLE}')
+        c.execute(f'ALTER TABLE {STAGE} REMOVE PARTITIONING')
+        c.execute(f'SELECT 1 FROM {STAGE} LIMIT 1')
+        require(c.fetchone() is None, 'Reserva ocupada')
+        guard()
+        c.execute(f'ALTER TABLE {TABLE} EXCHANGE PARTITION p20261229 WITH TABLE {STAGE}')
+        print('29/12 isolado em', STAGE, 'Partição ativa vazia após a troca.')
+        c.execute(f'LOCK TABLES {STAGE} WRITE')
+        try:
+            compare(c, items, guard, True)
+            require(manifest(FOLDER) == items, 'Arquivo alterado')
+            guard()
+            print('Conferência final concluída. Removendo somente', STAGE)
+            c.execute(f'DROP TABLE {STAGE}')
+            print('Remoção concluída')
+        finally:
+            c.execute('UNLOCK TABLES')
+        after = shutil.disk_usage('/var/lib/mysql').free
+        print(f'Variação líquida de espaço livre desde a troca {(after-before)/GIB:+.3f} GiB')
+        guard()
+
+
+def main():
+    import pymysql
+    parser = argparse.ArgumentParser()
+    parser.add_argument('action', choices=['check', 'release-20261229'])
+    args = parser.parse_args()
+    os.umask(0o077)
+    require(FOLDER.resolve() == FOLDER and FOLDER.stat().st_uid == 0 and
+            FOLDER.stat().st_mode & 0o777 == 0o700 and
+            FOLDER.stat().st_dev != Path('/var/lib/mysql').stat().st_dev, 'Verificar destino')
+    lock = os.open('/root/.orbyflow-archive.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    invocation = A['observer']()
+
+    def guard():
+        require(A['observer']() == invocation, 'Execução SOC mudou')
+
+    guard()
+    with pymysql.connect(unix_socket='/run/mysqld/mysqld.sock', user='root', database='orbymon',
+                         charset='utf8mb4', autocommit=True, read_timeout=60, connect_timeout=5) as db:
+        release(db, guard, args.action == 'release-20261229')
+    print('Observador preservado')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as error:
+        print('Interrompido', type(error).__name__, str(error) if type(error) is RuntimeError
+              else next((x for x in error.args if isinstance(x, int)), '-'))
+        print('Confira a última etapa e preserve eventual tabela', STAGE)
+        raise SystemExit(1)

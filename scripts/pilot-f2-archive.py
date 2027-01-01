@@ -107,8 +107,8 @@ def publish(folder, name, data, digest):
     return len(data)
 
 
-def query(f4, after="", limit=1024):
-    target = F4 + " FORCE INDEX (PRIMARY)" if f4 else PART
+def query(f4, after="", limit=1024, target=None):
+    target = F4 + " FORCE INDEX (PRIMARY)" if f4 else (target or PART)
     order = F4_ORDER if f4 else ORDER
     return (f"SELECT * FROM {target} WHERE source='huawei' AND bucket_utc >= %s "
             f"AND bucket_utc < %s {after} ORDER BY {order} LIMIT {limit}")
@@ -131,14 +131,14 @@ def continuation(fields, values):
     return "AND (" + " OR ".join(terms) + ")", tuple(params)
 
 
-def read_minute(c, minute, f4, size, remaining):
+def read_minute(c, minute, f4, size, remaining, target=None):
     bounds = (minute, minute + timedelta(minutes=1))
     fields = (F4_ORDER if f4 else ORDER).split(",")[1:]
     after, params = "", ()
     data = bytearray()
     count = 0
     while True:
-        c.execute(query(f4, after, size), bounds + params)
+        c.execute(query(f4, after, size, target), bounds + params)
         columns = [x[0] for x in c.description]
         if f4:
             require(columns == F4_COLUMNS, "Layout F4 inesperado")

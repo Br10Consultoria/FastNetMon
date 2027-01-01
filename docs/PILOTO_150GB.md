@@ -129,3 +129,22 @@ após o cabeçalho e INSERT parametrizado na ordem indicada. Compare todas
 as colunas por chave primária. Não execute DDL de arquivo sem revisão.
 A cópia não recupera espaço, não substitui backup externo e não autoriza
 remover partições ou interromper a escrita.
+
+### Liberação excepcional do histórico F2 de 29/12/2026 UTC
+
+O script pilot-release-f2.py é exclusivo deste piloto. A ação check verifica
+a cópia local previamente identificada por hash, lê as 24 colunas da F2 e
+confere os contadores ClickHouse contra as entregas V2. A ação
+release-20261229 repete os testes e troca p20261229 por uma partição vazia.
+As consultas diretas ao MariaDB deixam de ver esse dia. A retenção segue igual.
+A troca exige brevemente um bloqueio de metadados na tabela de produção.
+
+O script relê a tabela isolada sob bloqueio exclusivo e compara todos os blocos
+com o manifesto antes de remover a reserva. Registros posteriores à troca ficam
+na partição ativa. Se houver falha após a troca, preserve orby_hold_f2_20261229
+e examine o journal e as duas tabelas antes de tentar qualquer recuperação.
+Uma nova execução recusa uma reserva existente. Não force a remoção dela.
+A troca inversa requer confirmar que a partição ainda está vazia, que os
+limites estão intactos e que a reserva contém o dia original. Após a remoção,
+recuperar o histórico requer importar os blocos preservados. A cópia local
+não protege contra perda do servidor.
