@@ -28,7 +28,8 @@ class ArchiveTests(unittest.TestCase):
                            ["src_latitude", "src_longitude", "dst_latitude", "dst_longitude"] + ["y"]*3]
 
             def execute(self, *args):
-                self.minute = args[1][0]
+                if len(args) == 2:
+                    self.minute = args[1][0]
 
             def __iter__(self):
                 return (r for r in list.__iter__(self) if r[1] == self.minute)
@@ -46,8 +47,9 @@ class ArchiveTests(unittest.TestCase):
             description = [(k,) for k in a["F4_COLUMNS"]]
             calls = []
 
-            def execute(self, sql, args):
-                self.calls.append((sql, args))
+            def execute(self, sql, args=None):
+                if args:
+                    self.calls.append((sql, args))
 
             def __iter__(self):
                 yield ("huawei", self.calls[-1][1][0], "out", "pool", "P", "192.0.2.1",
@@ -76,3 +78,33 @@ class ArchiveTests(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "Plano"):
             a["plan"](Cursor(), False, a["DAY"])
+
+    def test_timeout_does_not_duplicate_partial_minute(self):
+        from unittest.mock import patch
+
+        class Cursor:
+            description = [(k,) for k in a["F4_COLUMNS"]]
+            failed = False
+
+            def execute(self, sql, args=None):
+                if args is None:
+                    return
+                self.minute = args[0]
+                self.start = args[-1]+1 if len(args) > 2 else 0
+                if self.start == 1024 and not self.failed:
+                    self.failed = True
+                    raise Exception(1969)
+                self.size = int(sql.split("LIMIT ")[1])
+
+            def __iter__(self):
+                total = 1025 if self.minute.minute == 29 else 1
+                for i in range(self.start, min(total, self.start+self.size)):
+                    yield ("huawei", self.minute, "out", "pool", "P", "192.0.2.1",
+                           "", "2001:db8::1", "tcp", 0, 443, 16, i, 2.5, 9.75, 0, 0, 1)
+
+        c = Cursor()
+        with patch("time.sleep"):
+            data, count = a["segment"](c, a["DAY"]+timedelta(minutes=20), "ddl", True)
+        self.assertTrue(c.failed)
+        self.assertEqual(count, 1034)
+        self.assertEqual([a["decode"](r, True)[12] for r in data.splitlines()[10:]], list(range(1025)))

@@ -99,8 +99,13 @@ rollback e nova tentativa no formato original. Não remova os checkpoints.
 ### Cópias de ensaio F2 e F4 em 29/12/2026 UTC
 
 Execute como root com a venv do piloto e Python -IBu scripts/pilot-f2-archive.py.
-A sessão MariaDB é somente leitura. Cada consulta de dados cobre um minuto e o script
-agrupa dez consultas por bloco. Confere o plano inicial antes de ler as linhas.
+A sessão MariaDB é somente leitura. O script agrupa dez minutos por bloco.
+Cada minuto usa uma transação de leitura repetível. As páginas seguem a
+chave primária completa, sem OFFSET. O erro 1969 descarta o minuto parcial
+e reduz a página de 1024 para 256 e depois 64 linhas, com duas tentativas
+adicionais no máximo. O limite de 20 segundos por consulta continua ativo.
+Uma nova execução relê os minutos anteriores e valida os arquivos existentes
+antes de publicar novos blocos. Confere o plano inicial antes de ler as linhas.
 A F2 valida os limites da partição e recusa fontes adicionais.
 Com --f4 o mesmo comando exporta apenas a origem Huawei de orby_flow_minute
 no dia indicado, sem pressupor particionamento. O diretório separado

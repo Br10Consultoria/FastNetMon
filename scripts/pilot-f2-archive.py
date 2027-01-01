@@ -107,11 +107,11 @@ def publish(folder, name, data, digest):
     return len(data)
 
 
-def query(f4):
+def query(f4, after="", limit=1024):
     target = F4 + " FORCE INDEX (PRIMARY)" if f4 else PART
     order = F4_ORDER if f4 else ORDER
     return (f"SELECT * FROM {target} WHERE source='huawei' AND bucket_utc >= %s "
-            f"AND bucket_utc < %s ORDER BY {order}")
+            f"AND bucket_utc < %s {after} ORDER BY {order} LIMIT {limit}")
 
 
 def plan(c, f4, start):
@@ -121,40 +121,77 @@ def plan(c, f4, start):
     require(row["key"] == "PRIMARY" and row["type"] == "range", "Plano sem intervalo primário")
 
 
+def continuation(fields, values):
+    # Comparação lexicográfica explícita para o otimizador de intervalos do MariaDB.
+    terms, params = [], []
+    for i, field in enumerate(fields):
+        tests = [f"{k}=%s" for k in fields[:i]] + [f"{field}>%s"]
+        terms.append("(" + " AND ".join(tests) + ")")
+        params.extend(values[:i+1])
+    return "AND (" + " OR ".join(terms) + ")", tuple(params)
+
+
+def read_minute(c, minute, f4, size, remaining):
+    bounds = (minute, minute + timedelta(minutes=1))
+    fields = (F4_ORDER if f4 else ORDER).split(",")[1:]
+    after, params = "", ()
+    data = bytearray()
+    count = 0
+    while True:
+        c.execute(query(f4, after, size), bounds + params)
+        columns = [x[0] for x in c.description]
+        if f4:
+            require(columns == F4_COLUMNS, "Layout F4 inesperado")
+        else:
+            require(len(columns) == 24 and columns[:9] == ORDER.split(",") and
+                    columns[17:21] == ["src_latitude", "src_longitude", "dst_latitude", "dst_longitude"],
+                    "Layout F2 inesperado")
+        page = list(c)
+        for row in page:
+            require(row[0] == "huawei" and row[1] == minute, "Origem ou minuto inesperado")
+            encoded = line(row)
+            require(decode(encoded, f4) == row, "Falha ao recuperar campos")
+            data.extend(encoded)
+            count += 1
+            require(len(data) <= remaining, "Bloco maior que 64 MiB")
+        if len(page) < size:
+            break
+        key = tuple(page[-1][columns.index(k)] for k in fields)
+        after, params = continuation(fields, key)
+    require(count > 0, "Cobertura incompleta")
+    return columns, data, count
+
+
 def segment(c, start, ddl, f4=False):
     data = bytearray()
     count = 0
     for offset in range(10):
         minute = start + timedelta(minutes=offset)
-        try:
-            c.execute(query(f4), (minute, minute + timedelta(minutes=1)))
-            columns = [x[0] for x in c.description]
-            if f4:
-                require(columns == F4_COLUMNS, "Layout F4 inesperado")
-            else:
-                require(len(columns) == 24 and columns[:9] == ORDER.split(",") and
-                        columns[17:21] == ["src_latitude", "src_longitude", "dst_latitude", "dst_longitude"],
-                        "Layout F2 inesperado")
-            if not offset:
-                data.extend(line(dict(columns=columns, schema=ddl, utc=start)))
-            previous = count
-            for row in c:
-                require(row[0] == "huawei" and row[1] == minute, "Origem ou minuto inesperado")
-                encoded = line(row)
-                require(decode(encoded, f4) == row, "Falha ao recuperar campos")
-                data.extend(encoded)
-                count += 1
-                require(len(data) <= 64*MIB, "Bloco maior que 64 MiB")
-            require(count > previous, "Cobertura incompleta")
-        except Exception:
-            print("Falha na leitura UTC", minute, flush=True)
-            raise
+        for size in (1024, 256, 64):
+            try:
+                c.execute("START TRANSACTION READ ONLY")
+                try:
+                    columns, payload, n = read_minute(c, minute, f4, size, 64*MIB-len(data))
+                finally:
+                    c.execute("ROLLBACK")
+                break
+            except Exception as exc:
+                if exc.args[:1] != (1969,) or size == 64:
+                    print("Falha na leitura UTC", minute, "página", size, flush=True)
+                    raise
+                print("1969 UTC", minute, "repetindo minuto com página", size//4, flush=True)
+                time.sleep(2)
+        if not offset:
+            data.extend(line(dict(columns=columns, schema=ddl, utc=start)))
+        data.extend(payload)
+        require(len(data) <= 64*MIB, "Bloco maior que 64 MiB")
+        count += n
     return data, count
 
 
 def archive(db, folder, guard, f4=False):
-    from pymysql.cursors import SSCursor
     with db.cursor() as c:
+        c.execute("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         c.execute("SET SESSION TRANSACTION READ ONLY")
         c.execute("SET SESSION max_statement_time=20, lock_wait_timeout=2, time_zone='+00:00'")
         ddl = metadata(c, f4)
@@ -164,7 +201,7 @@ def archive(db, folder, guard, f4=False):
     for i in range(144):
         guard()
         start = DAY + i*STEP
-        with db.cursor(SSCursor) as c:
+        with db.cursor() as c:
             data, count = segment(c, start, ddl, f4)
         name = start.strftime("%H%M.jsonl.gz")
         digest = hashlib.sha256(data).hexdigest()
@@ -174,7 +211,7 @@ def archive(db, folder, guard, f4=False):
         raw += len(data)
         rows += count
         manifest.append(dict(file=name, sha256_jsonl=digest, rows=count))
-        if i == 0 or i % 6 == 5:
+        if i < 3 or i % 6 == 5:
             print(start + STEP, "UTC blocos", i+1, "linhas", rows, f"gzip={total/MIB:.2f} MiB")
         time.sleep(.2)
     with db.cursor() as c:
