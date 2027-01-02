@@ -47,7 +47,8 @@ def batches(db,kind,begin,end):
             db.rollback()
 
 
-def expected(kind,rows,begin,end):
+def expected(kind,rows,begin,end,*,window=None):
+    lower, upper = window or (START, END)
     files = {filename(begin+timedelta(seconds=30*i)) for i in range(int((end-begin).total_seconds()/30))}
     seen = set()
     result = {}
@@ -65,17 +66,17 @@ def expected(kind,rows,begin,end):
             continue
         for stamp, values in data.items():
             minute = datetime.strptime(stamp,"%Y-%m-%d %H:%M:%S")
-            if START<=minute<END:
+            if lower<=minute<upper:
                 result[stamp,token] = tuple(values[:4])
     return result, len(files-seen), bad
 
 
-def query(kind,begin):
+def query(kind,begin,duration=HOUR):
     _,_,table,bucket,metrics = SPECS[kind]
     sums = ",".join(f"sum({m})" for m in metrics.split(","))
     return f"""SELECT toString({bucket},'UTC') AS stamp,{kind}_batch_token,count(),{sums}
         FROM orbyflow.{table} WHERE source='huawei'
-        AND {bucket}>=toDateTime('{begin}','UTC') AND {bucket}<toDateTime('{begin+HOUR}','UTC')
+        AND {bucket}>=toDateTime('{begin}','UTC') AND {bucket}<toDateTime('{begin+duration}','UTC')
         GROUP BY stamp,{kind}_batch_token LIMIT 10001"""
 
 

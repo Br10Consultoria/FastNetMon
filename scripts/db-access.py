@@ -50,6 +50,10 @@ scan_notify_state threat_c2_notify_state
 """)
 
 
+# Métricas locais somente para o Grafana, sem ampliar as credenciais da ingestão.
+GRAFANA = GRAFANA | tables("pilot_history pilot_space pilot_checks")
+
+
 def query(sql):
     # Nenhuma consulta lê colunas com senhas ou comandos SHOW GRANTS.
     result = subprocess.run(["mariadb", "--protocol=socket", "--batch", "--skip-column-names",
