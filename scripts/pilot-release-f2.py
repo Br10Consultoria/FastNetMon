@@ -6,7 +6,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import runpy
+from datetime import datetime, timedelta
 import shutil
 
 HERE = Path(__file__).resolve().parent
@@ -83,6 +85,34 @@ def compare(c, items, guard, detached):
             print('Isolada' if detached else 'Original', i+1, '/144 blocos iguais')
 
 
+def verify_structure(before, after):
+    if before == after:
+        return
+    # Só aceita a expansão diária de p_future feita pela retenção. Todos
+    # os caracteres antes da cauda e a definição de p_future são fixos.
+    old, new = before.splitlines(keepends=True), after.splitlines(keepends=True)
+    message = 'Estrutura alterada fora da expansão permitida de p_future'
+    require(len(new) > len(old) >= 3 and old[:-1] == new[:len(old)-1]
+            and old[-1] == new[-1] and re.fullmatch(
+                r' PARTITION `?p_future`? VALUES LESS THAN \(MAXVALUE\) ENGINE = InnoDB\)', old[-1]), message)
+    day = re.compile(r" PARTITION `?p(\d{8})`? VALUES LESS THAN \('(\d{4}-\d{2}-\d{2})(?: 00:00:00)?'\) ENGINE = InnoDB,")
+    expected = None
+    for line in new[len(old)-2:-1]:
+        match = day.fullmatch(line.rstrip('\n'))
+        require(match, message)
+        start = datetime.strptime(match[1], '%Y%m%d')
+        upper = datetime.fromisoformat(match[2])
+        require(start >= A['DAY'] and (expected is None or start == expected)
+                and upper == start + timedelta(days=1), message)
+        expected = upper
+    print('Expansão de p_future conferida. Novas partições diárias', len(new)-len(old))
+
+
+def archived_ddl():
+    with gzip.open(FOLDER / '0000.jsonl.gz') as f:
+        return json.loads(f.readline(1024**2))['schema']
+
+
 def release(db, guard, apply):
     items = manifest(FOLDER)
     with db.cursor() as c:
@@ -93,14 +123,16 @@ def release(db, guard, apply):
         c.execute("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=%s", (STAGE,))
         require(c.fetchone() is None, 'Tabela de reserva já existe. Preservada.')
         ddl = A['metadata'](c)
+        verify_structure(archived_ddl(), ddl)
         A['plan'](c, False, A['DAY'])
         compare(c, items, guard, False)
         require(C['audit'](db, 'f2'), 'Cobertura ClickHouse incompleta')
+        c.execute('SET SESSION max_statement_time=20')
+        latest = A['metadata'](c)
+        verify_structure(ddl, latest)
         if not apply:
             print('Prévia concluída, sem alterações')
             return
-        c.execute('SET SESSION max_statement_time=20')
-        require(A['metadata'](c) == ddl, 'Estrutura alterada')
         guard()
         before = shutil.disk_usage('/var/lib/mysql').free
         print('Preparando reserva', STAGE)
@@ -108,6 +140,7 @@ def release(db, guard, apply):
         c.execute(f'ALTER TABLE {STAGE} REMOVE PARTITIONING')
         c.execute(f'SELECT 1 FROM {STAGE} LIMIT 1')
         require(c.fetchone() is None, 'Reserva ocupada')
+        require(A['metadata'](c) == latest, 'Estrutura mudou durante preparo da reserva')
         guard()
         c.execute(f'ALTER TABLE {TABLE} EXCHANGE PARTITION p20261229 WITH TABLE {STAGE}')
         print('29/12 isolado em', STAGE, 'Partição ativa vazia após a troca.')

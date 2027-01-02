@@ -17,7 +17,7 @@ class ReleaseTests(unittest.TestCase):
         def compare(c, items, guard, detached):
             if detached and late:
                 raise RuntimeError('late')
-        with patch.dict(g, manifest=lambda folder: [], compare=compare), \
+        with patch.dict(g, archived_ddl=lambda: 'ddl', manifest=lambda folder: [], compare=compare), \
              patch.dict(g['A'], metadata=lambda c: 'ddl', plan=MagicMock()), \
              patch.dict(g['C'], audit=lambda db, kind: covered), \
              patch('shutil.disk_usage', return_value=MagicMock(free=123)):
@@ -41,3 +41,17 @@ class ReleaseTests(unittest.TestCase):
         self.simulate()
         self.assertEqual([s for s in self.commands if s.startswith('DROP')],
                          ['DROP TABLE orby_hold_f2_20261229'])
+
+    def test_future_only(self):
+        verify = release.__globals__['verify_structure']
+        prefix = ("CREATE TABLE t (id int)\n"
+                  " PARTITION `p20261229` VALUES LESS THAN ('2026-12-30') ENGINE = InnoDB,\n")
+        suffix = " PARTITION `p_future` VALUES LESS THAN (MAXVALUE) ENGINE = InnoDB)"
+        added = " PARTITION `p20261230` VALUES LESS THAN ('2026-12-31') ENGINE = InnoDB,\n"
+        ddl = prefix + added + suffix
+        verify(prefix + suffix, ddl)
+        for altered in (ddl.replace('id int', 'id bigint'), ddl.replace('p20261229', 'p_old'),
+                        ddl.replace('p20261230', 'p20270101'), ddl.replace('2026-12-31', '2027-01-01'),
+                        ddl.replace('MAXVALUE', '0'), ddl.replace('InnoDB', 'MyISAM')):
+            with self.assertRaises(RuntimeError):
+                verify(prefix + suffix, altered)
