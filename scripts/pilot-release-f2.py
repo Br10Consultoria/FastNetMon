@@ -113,7 +113,7 @@ def archived_ddl():
         return json.loads(f.readline(1024**2))['schema']
 
 
-def release(db, guard, apply):
+def release(db, guard, apply, *, single_pass=False):
     items = manifest(FOLDER)
     with db.cursor() as c:
         c.execute("SET SESSION time_zone='+00:00',lock_wait_timeout=3, max_statement_time=20")
@@ -125,7 +125,17 @@ def release(db, guard, apply):
         ddl = A['metadata'](c)
         verify_structure(archived_ddl(), ddl)
         A['plan'](c, False, A['DAY'])
-        compare(c, items, guard, False)
+        if apply and single_pass:
+            # Recusa partição já esvaziada ou com lacunas óbvias antes da troca.
+            for i in range(144):
+                start = A['DAY'] + i*A['STEP']
+                c.execute(f"SELECT 1 FROM {A['PART']} WHERE source='huawei' "
+                          "AND bucket_utc >= %s AND bucket_utc < %s LIMIT 1",
+                          (start, start + A['STEP']))
+                require(c.fetchone() == (1,), 'Bloco ausente. Nenhuma troca.')
+            print('144 blocos presentes. Comparação integral somente na reserva.')
+        else:
+            compare(c, items, guard, False)
         require(C['audit'](db, 'f2'), 'Cobertura ClickHouse incompleta')
         c.execute('SET SESSION max_statement_time=20')
         latest = A['metadata'](c)
@@ -162,7 +172,7 @@ def release(db, guard, apply):
 def main():
     import pymysql
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['check', 'release-20261229'])
+    parser.add_argument('action', choices=['check', 'release-20261229', 'single-pass-20261229'])
     args = parser.parse_args()
     os.umask(0o077)
     require(FOLDER.resolve() == FOLDER and FOLDER.stat().st_uid == 0 and
@@ -178,7 +188,7 @@ def main():
     guard()
     with pymysql.connect(unix_socket='/run/mysqld/mysqld.sock', user='root', database='orbymon',
                          charset='utf8mb4', autocommit=True, read_timeout=60, connect_timeout=5) as db:
-        release(db, guard, args.action == 'release-20261229')
+        release(db, guard, args.action != 'check', single_pass=args.action == 'single-pass-20261229')
     print('Observador preservado')
 
 

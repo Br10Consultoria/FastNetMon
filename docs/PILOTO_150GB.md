@@ -148,3 +148,11 @@ A troca inversa requer confirmar que a partição ainda está vazia, que os
 limites estão intactos e que a reserva contém o dia original. Após a remoção,
 recuperar o histórico requer importar os blocos preservados. A cópia local
 não protege contra perda do servidor.
+
+Após uma conferência prévia completa, single-pass-20261229 permite dispensar
+a primeira leitura integral do MariaDB. Verifica o arquivo fixado pelo hash,
+a estrutura, a presença de registros em cada intervalo de dez minutos e
+a cobertura no ClickHouse. Isola o dia antes de comparar as linhas. Se
+houver divergência ou interrupção após a troca, as consultas no MariaDB
+já terão perdido acesso imediato ao dia, mas os dados continuam na reserva
+até a conferência final. Não inicie junto com release-20261229.

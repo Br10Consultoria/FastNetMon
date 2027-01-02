@@ -7,21 +7,23 @@ release = runpy.run_path(str(Path(__file__).resolve().parents[1]/'scripts/pilot-
 
 
 class ReleaseTests(unittest.TestCase):
-    def simulate(self, *, apply=True, covered=True, late=False, existing=False):
+    def simulate(self, *, apply=True, covered=True, late=False, existing=False, fast=False, missing=False):
         db = MagicMock()
         cur = db.cursor.return_value.__enter__.return_value
-        cur.fetchone.side_effect = [(1, 1), (1,) if existing else None, None]
+        cur.fetchone.side_effect = [(1, 1), (1,) if existing else None] + ([(1,) if not missing else None]*144 if fast and apply else []) + [None]
         self.commands = []
         cur.execute.side_effect = lambda sql, *args: self.commands.append(sql)
         g = release.__globals__
+        self.passes = []
         def compare(c, items, guard, detached):
+            self.passes.append(detached)
             if detached and late:
                 raise RuntimeError('late')
         with patch.dict(g, archived_ddl=lambda: 'ddl', manifest=lambda folder: [], compare=compare), \
              patch.dict(g['A'], metadata=lambda c: 'ddl', plan=MagicMock()), \
              patch.dict(g['C'], audit=lambda db, kind: covered), \
              patch('shutil.disk_usage', return_value=MagicMock(free=123)):
-            release(db, lambda: None, apply)
+            release(db, lambda: None, apply, single_pass=fast)
 
     def test_no_change(self):
         self.simulate(apply=False)
@@ -55,3 +57,15 @@ class ReleaseTests(unittest.TestCase):
                         ddl.replace('MAXVALUE', '0'), ddl.replace('InnoDB', 'MyISAM')):
             with self.assertRaises(RuntimeError):
                 verify(prefix + suffix, altered)
+
+    def test_single_pass(self):
+        self.simulate(fast=True)
+        self.assertEqual(self.passes, [True])
+        self.simulate()
+        self.assertEqual(self.passes, [False, True])
+        self.simulate(fast=True, apply=False)
+        self.assertEqual(self.passes, [False])
+        for opt in ({'late':True}, {'covered':False}, {'missing':True}):
+            with self.assertRaises(RuntimeError):
+                self.simulate(fast=True, **opt)
+            self.assertFalse(any(s.startswith('DROP') for s in self.commands))
