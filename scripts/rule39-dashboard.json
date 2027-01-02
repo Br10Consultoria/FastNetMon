@@ -1,0 +1,407 @@
+{
+  "uid": "orbyflow-regra39",
+  "title": "SOC • Persistência Telnet e IoT",
+  "schemaVersion": 39,
+  "version": 1,
+  "tags": [
+    "OrbyFlow",
+    "SOC",
+    "simulação"
+  ],
+  "editable": false,
+  "time": {
+    "from": "now-48h",
+    "to": "now"
+  },
+  "refresh": "5m",
+  "links": [
+    {
+      "type": "link",
+      "title": "Central OrbyFlow",
+      "url": "/d/orbyflow-central",
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Regra 39 • simulação sem alertas",
+      "type": "text",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "h": 4,
+        "w": 24
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Saída TCP 23 e 2323** · SYN sem ACK · mesma origem acima de 200 PPS por três minutos. Picos estimados por amostragem. A prioridade orienta a revisão. Um IP de pool pode representar vários dispositivos.\n\nOs cartões e a comparação histórica usam as 14 sequências originais. Os demais painéis seguem o intervalo selecionado. Horários em UTC."
+      }
+    },
+    {
+      "id": 2,
+      "title": "Reproduzidas",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "h": 4,
+        "w": 6
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "noValue": "Sem dados"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "refId": "A",
+          "rawSql": "SELECT SUM(status='ok' AND legacy=1) AS total FROM orby_shadow39_window WHERE replay=1"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Mesma origem",
+      "type": "stat",
+      "gridPos": {
+        "x": 6,
+        "y": 4,
+        "h": 4,
+        "w": 6
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "noValue": "Sem dados"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "refId": "A",
+          "rawSql": "SELECT SUM(status='ok' AND persistent_count>0) AS total FROM orby_shadow39_window WHERE replay=1"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Origens alternadas",
+      "type": "stat",
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "h": 4,
+        "w": 6
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "noValue": "Sem dados"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "refId": "A",
+          "rawSql": "SELECT SUM(status='ok' AND persistent_count=0) AS total FROM orby_shadow39_window WHERE replay=1"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Inconclusivas",
+      "type": "stat",
+      "gridPos": {
+        "x": 18,
+        "y": 4,
+        "h": 4,
+        "w": 6
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "noValue": "Sem dados"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "refId": "A",
+          "rawSql": "SELECT SUM(status<>'ok') AS total FROM orby_shadow39_window WHERE replay=1"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Comparação histórica • 14 sequências do observador",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "h": 10,
+        "w": 24
+      },
+      "description": "Picos do minuto podem corresponder a IPs diferentes. Um início exige também a leitura do minuto anterior.",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "enablePagination": true
+        }
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "refId": "A",
+          "rawSql": "SELECT CAST(stamp AS CHAR) AS `Fim UTC`, status AS Estado,\npeak1 AS `PPS −2`,peak2 AS `PPS −1`,peak3 AS `PPS final`,persistent_count AS Persistentes,opened AS Inícios\nFROM orby_shadow39_window WHERE replay=1 ORDER BY stamp DESC"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Simulação contínua • comparação com o SOC",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "h": 6,
+        "w": 24
+      },
+      "description": "Uma marca indica que o observador atingiu três minutos. A persistência individual pode começar em outro minuto.",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "enablePagination": true
+        }
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "refId": "A",
+          "rawSql": "SELECT status AS Estado,COUNT(*) AS Minutos,CAST(MAX(stamp) AS CHAR) AS `Último UTC`,\nSUM(observer_hit) AS `Marcas SOC`,SUM(observer_hit=1 AND persistent_count>0) AS `Marcas persistentes`,\nSUM(observer_hit=1 AND persistent_count=0 AND status='ok') AS `Alternância`,SUM(opened) AS `Inícios por IP`,\nSUM(opened IS NULL) AS `Inícios indeterminados` FROM orby_shadow39_window WHERE replay=0 AND stamp>=TIMESTAMPADD(SECOND,$__unixEpochFrom(),'1970-01-01') AND stamp<TIMESTAMPADD(SECOND,$__unixEpochTo(),'1970-01-01') GROUP BY status"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Recorrência por origem • até 100",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "h": 8,
+        "w": 24
+      },
+      "description": "O código representa o endereço observado, não identifica um assinante. Janelas podem se sobrepor.",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "enablePagination": true
+        }
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "refId": "A",
+          "rawSql": "SELECT origin_id AS Origem,scope AS Escopo,COUNT(*) AS Janelas,SUM(is_new) AS Inícios,MAX(external_count) AS `Destinos externos (máx.)`,\nCAST(MAX(stamp) AS CHAR) AS `Última UTC` FROM orby_shadow39_source WHERE stamp>=TIMESTAMPADD(SECOND,$__unixEpochFrom(),'1970-01-01') AND stamp<TIMESTAMPADD(SECOND,$__unixEpochTo(),'1970-01-01') GROUP BY origin_id,scope ORDER BY Inícios DESC,Janelas DESC LIMIT 100"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Evidências • até 200 linhas",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "h": 11,
+        "w": 24
+      },
+      "description": "Máximo de 20 origens por janela. A10 compara o fim exato e o bloco de 5 s em até 128 chaves por origem. ACK reverso amostrado é indício. Ausência de registro não exclui retorno.",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "enablePagination": true
+        }
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "orbyflow-mysql"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mysql",
+            "uid": "orbyflow-mysql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "refId": "A",
+          "rawSql": "SELECT CAST(stamp AS CHAR) AS UTC,origin_id AS Origem,priority AS Triagem,scope AS Escopo,\npps1 AS `PPS −2`,pps2 AS `PPS −1`,pps3 AS `PPS final`,destinations AS Destinos,external_count AS Externos,\nrecords23 AS `Reg. 23`,records2323 AS `Reg. 2323`,replies AS `Retorno potencial`,nat_status AS A10,\nmapped AS Mapas,inside_count AS `Internos na amostra` FROM orby_shadow39_source WHERE stamp>=TIMESTAMPADD(SECOND,$__unixEpochFrom(),'1970-01-01') AND stamp<TIMESTAMPADD(SECOND,$__unixEpochTo(),'1970-01-01') ORDER BY stamp DESC,pps3 DESC LIMIT 200"
+        }
+      ]
+    }
+  ]
+}
