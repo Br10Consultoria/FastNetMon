@@ -1,3 +1,4 @@
+import tempfile
 import runpy
 import unittest
 from datetime import date
@@ -52,3 +53,37 @@ class RollingTests(unittest.TestCase):
         self.assertEqual(f(one), one)
         with self.assertRaises(RuntimeError):
             f(one+one)
+
+    def test_managed_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'retention.env'
+            target = path.parent/'managed'/path.name
+            target.parent.mkdir()
+            target.write_text("ORBYMON_LOG_RETENTION_DAYS='15'\nORBYMON_FLOW_RETENTION_DAYS='7'\n")
+            target.chmod(0o640)
+            path.symlink_to(target)
+            snap = rolling['read_config'](path)
+            rolling['update_config'](path, snap, rolling['retention'](snap[2]))
+            self.assertEqual(path.readlink(), target)
+            self.assertEqual(path.read_text(), "ORBYMON_LOG_RETENTION_DAYS=2\nORBYMON_FLOW_RETENTION_DAYS='7'\n")
+            self.assertEqual(target.stat().st_mode & 0o777, 0o640)
+            with self.assertRaises(RuntimeError):
+                rolling['update_config'](path, snap, '')
+
+    def test_unexpected_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'retention.env'
+            other = path.parent/'other'
+            other.write_text('untouched')
+            path.symlink_to(other)
+            with self.assertRaises(RuntimeError):
+                rolling['read_config'](path)
+            path.unlink()
+            path.symlink_to('managed/retention.env')
+            with self.assertRaises(RuntimeError):
+                rolling['read_config'](path)
+            (path.parent/'managed').mkdir()
+            (path.parent/'managed'/path.name).symlink_to(other)
+            with self.assertRaises(OSError):
+                rolling['read_config'](path)
+            self.assertEqual(other.read_text(), 'untouched')

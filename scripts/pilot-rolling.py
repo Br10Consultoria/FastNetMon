@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 
@@ -188,6 +189,34 @@ def atomic(path, data, mode, owner=None):
     os.replace(f.name,path)
 
 
+def read_config(path):
+    target = path
+    if path.is_symlink():
+        target = path.parent/'managed'/path.name
+        require(path.readlink() in (target, Path('managed')/path.name)
+                and not target.parent.is_symlink() and target.exists(),
+                'Link de retenção fora do layout do Admin ou sem destino')
+    elif not path.exists():
+        return target, None, ''
+    with open(target, 'r', encoding='utf-8',
+              opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+        st = os.fstat(stream.fileno())
+        require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size <= 65536,
+                'Arquivo de retenção inesperado')
+        return target, st, stream.read()
+
+
+def update_config(path, snapshot, updated):
+    target, st, original = snapshot
+    require(read_config(path)==snapshot, 'Configuração A10 mudou')
+    if original != updated:
+        if st is None:
+            atomic(target, updated.encode(), 0o644)
+        else:
+            atomic(target, updated.encode(), st.st_mode & 0o777, (st.st_uid, st.st_gid))
+        require(read_config(path)[2]==updated, 'Falha na releitura da configuração')
+
+
 def retention(text):
     pattern = r"""(?m)^ORBYMON_LOG_RETENTION_DAYS=['"]?([0-9]+)['"]?[ \t]*$"""
     matches = re.findall(pattern,text)
@@ -237,8 +266,9 @@ def main():
     if mode!='rotate':
         lock=os.open('/root/.orbyflow-archive.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        require(not ENV.is_symlink(),'Configuração inesperada')
-        original=ENV.read_text() if ENV.exists() else ''
+        snapshot=read_config(ENV)
+        original=snapshot[2]
+        print('Configuração de retenção', snapshot[0])
         updated=retention(original)
         print('Logs A10 até dois dias na próxima retenção. Alteração necessária:', original!=updated)
     before=shutil.disk_usage('/var/lib/mysql').free
@@ -247,13 +277,7 @@ def main():
         run_db(db.cursor(),mode,datetime.now(timezone.utc).date())
     if mode=='apply-reset':
         install()
-        if original!=updated:
-            if ENV.exists():
-                st=ENV.stat()
-                require(ENV.read_text()==original, 'Configuração A10 mudou')
-                atomic(ENV,updated.encode(),st.st_mode & 0o777,(st.st_uid,st.st_gid))
-            else:
-                atomic(ENV,updated.encode(),0o644)
+        update_config(ENV, snapshot, updated)
     after=shutil.disk_usage('/var/lib/mysql').free
     print(mode,'OK. Espaço livre GiB',round(after/GIB,3),'variação',round((after-before)/GIB,3))
 
