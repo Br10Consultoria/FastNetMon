@@ -78,3 +78,26 @@ Para conferir um endereço, copie o código de 20 caracteres e use o modo `ip` e
 ```
 
 O leitor sem privilégios consulta os arquivos Huawei de até três janelas válidas recentes dessa origem. Só exibe o IP quando os dois leitores concordam e o código e os três valores PPS coincidem com uma janela armazenada. Um arquivo expirado pode impedir a consulta. O endereço pode ser compartilhado. O IP não é gravado no Grafana ou nas tabelas da simulação. Não compartilhe capturas desse terminal.
+
+## Painel v3 com IP, porta, PPS e banda
+
+Requer o monitor original ativo e o painel v2. Quem já puder consultar a fonte MariaDB do Grafana com a conta orbymon_grafana poderá ler os IPs de borda na tabela orby_shadow39_live. Restrinja a fonte e a pasta às equipes autorizadas. O instalador concede SELECT nessa tabela à conta existente. A consulta do painel é de leitura. Não há alteração do detector, do A10 ou dos parâmetros de amostragem.
+
+Como root, a partir da raiz do clone validado, execute
+
+```bash
+PY=/opt/orbymon/.venv/bin/python
+"$PY" -IBu scripts/pilot-rule39-live.py check &&
+"$PY" -IBu scripts/pilot-rule39-live.py apply &&
+"$PY" -IBu scripts/pilot-rule39-live.py verify
+```
+
+O primeiro painel de dados mostra até 500 linhas no intervalo do Grafana. Cada linha corresponde ao minuto final de uma janela persistente válida, a um IP de origem e a uma porta TCP de destino. Horário da Bahia em UTC−3 e coluna UTC adicional. O monitor usa os dois arquivos Huawei de 30 segundos por minuto. Cada leitor precisa reproduzir os mesmos registros. A origem deve conferir com o código, os três PPS e a contagem de registros por porta na janela. Os destinos são distintos dentro da linha. PPS usa pacotes divididos por 60 e Mbps usa bytes vezes oito divididos por 60 milhões, sem novo fator de amostragem. O risco representa a janela inteira. O endereço observado na borda pode ser compartilhado.
+
+A coleta inicial processa até 32 janelas por origem e horário combinados, começando pelas recentes. O timer orbyflow-rule39-live.timer continua em lotes de até 32 pares de origem e horário a cada cinco minutos. A rotina remove linhas auxiliares anteriores a 14 dias a cada execução. Os dados v1 e v2 são preservados. Confira o estado com o comando verify e o journal de orbyflow-rule39-live.service. Pendente indica fila, cobertura ou arquivo indica arquivos ausentes ou incompletos, leitores ou divergencia exige revisão. Sem dados confirmados os campos ficam vazios. Nas tabelas de risco e de evidências, a vinculação ao código só aparece com uma única correspondência no histórico retido.
+
+Para voltar à apresentação v2, o comando abaixo desativa a coleta v3, restaura o painel anterior, revoga a leitura da tabela auxiliar e apaga somente as linhas identificadas da v3.
+
+```bash
+/opt/orbymon/.venv/bin/python -IBu scripts/pilot-rule39-live.py rollback
+```
