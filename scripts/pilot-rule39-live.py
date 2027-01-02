@@ -19,6 +19,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = Path("/usr/local/lib/orbyflow-rule39-v1")
 NAME = "pilot-rule39-live.py"
+BROKEN_D54A485 = "2a1d10295ac1f5cfecd4e9ee5059c3f7959d89fa9a899011cc9538ba64d2310d"
 UNIT = "orbyflow-rule39-live"
 SYSTEM = Path("/etc/systemd/system")
 TABLE = "orby_shadow39_live"
@@ -153,7 +154,7 @@ def worker():
     files = filters.minute_files(
         w.FOLDER,
         min(stamps) - 2 * w.MIN,
-        max(stamps) + w.MIN + timedelta(seconds=w.SETTLE),
+        max(stamps) + w.MIN + timedelta(seconds=filters.SETTLE),
     )
     cache = {}
     output = []
@@ -274,7 +275,29 @@ def sample(db, c):
         capture_output=True,
         check=False,
     )
-    require(p.returncode == 0, "Falha no leitor Huawei v3")
+    if p.returncode:
+        # Somente a classe do erro. O stderr pode incluir endereços ou configuração.
+        kind = (
+            p.stderr.strip().splitlines()[-1].split(":", 1)[0]
+            if p.stderr.strip()
+            else ""
+        )
+        if kind not in {
+            "AttributeError",
+            "OSError",
+            "ImportError",
+            "ModuleNotFoundError",
+            "PermissionError",
+            "FileNotFoundError",
+            "RuntimeError",
+            "ValueError",
+            "KeyError",
+            "TypeError",
+            "TimeoutExpired",
+            "CalledProcessError",
+        }:
+            kind = "erro local"
+        raise RuntimeError(f"Falha no leitor Huawei v3 ({kind}, saída {p.returncode})")
     results = json.loads(p.stdout)
     require(len(results) == len(jobs), "Resultado incompleto")
     for job, rows in zip(jobs, results, strict=True):
@@ -374,6 +397,22 @@ def verify(c):
     print("Pendentes", c.fetchone()[0])
 
 
+def replaceable(path, data):
+    if not os.path.lexists(path):
+        return True
+    require(
+        path.resolve() == path and path.is_file(), "Caminho inesperado " + str(path)
+    )
+    current = path.read_bytes()
+    if current == data:
+        return False
+    require(
+        path == ROOT / NAME and hashlib.sha256(current).hexdigest() == BROKEN_D54A485,
+        "Arquivo local diferente " + str(path),
+    )
+    return True
+
+
 def deploy(mode, db, c):
     v = runpy.run_path(str(HERE / "pilot-rule39-review.py"))
     base = v["base"]
@@ -401,11 +440,10 @@ def deploy(mode, db, c):
             "Requer painel v2 ou v3 original",
         )
     for path, data in files.items():
-        if os.path.lexists(path):
-            require(
-                path.resolve() == path and path.read_bytes() == data,
-                "Arquivo local diferente " + str(path),
-            )
+        if replaceable(path, data):
+            require(mode != "verify", "Arquivo pendente " + str(path))
+            if path == ROOT / NAME and path.exists():
+                print("Versão d54a485 reconhecida. Correção do leitor pendente.")
     if mode == "rollback":
         owned(c)
         if (SYSTEM / (UNIT + ".timer")).exists():
@@ -451,8 +489,9 @@ def deploy(mode, db, c):
         verify(c)
         return
     for path, data in files.items():
-        if not path.exists():
+        if replaceable(path, data):
             publish(path, data, 0o644)
+            require(path.read_bytes() == data, "Falha ao instalar " + str(path))
     sample(db, c)
     verify(c)
     c.execute(f"GRANT SELECT ON orbymon.{TABLE} TO {ACCOUNT}")
