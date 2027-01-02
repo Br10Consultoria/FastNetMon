@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import re
 import runpy
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import shutil
 
 HERE = Path(__file__).resolve().parent
@@ -85,13 +85,45 @@ def compare(c, items, guard, detached):
             print('Isolada' if detached else 'Original', i+1, '/144 blocos iguais')
 
 
-def verify_structure(before, after):
+def verify_structure(before, after, today=None):
     if before == after:
         return
+    today = today or datetime.now(timezone.utc).date()
+    names = re.compile(r"PARTITION `?(p(?:_old|_future|[0-9]{8}))`? VALUES LESS THAN ")
+    saved, live = set(names.findall(before)), set(names.findall(after))
+    print('Partições ausentes em relação à referência', sorted(saved-live),
+          'adicionadas', sorted(live-saved))
+    # O primeiro elemento da lista começa por "(" e os demais por espaço.
+    # Reconstitui somente a retirada de um prefixo expirado pela política de 7 dias.
+    head, sep, tail = before.partition("\n(PARTITION ")
+    current, sep2, rest = after.partition("\n(PARTITION ")
+    if sep and sep2:
+        require(head == current, 'Mudança nas colunas, índices, opções ou particionamento')
+        first = re.compile(r"`?p(\d{8})`? VALUES LESS THAN \('(\d{4}-\d{2}-\d{2})(?: 00:00:00)?'\) ENGINE = InnoDB,\n PARTITION ")
+        removed = []
+        while True:
+            old_day, live_day = first.match(tail), first.match(rest)
+            if not old_day or not live_day or old_day[1] == live_day[1]:
+                break
+            start = datetime.strptime(old_day[1], '%Y%m%d')
+            end = start + timedelta(days=1)
+            require(start < A['DAY'] - timedelta(days=1) and old_day[1] < live_day[1]
+                    and end == datetime.fromisoformat(old_day[2])
+                    and end.date() <= today - timedelta(days=7),
+                    'Partição inicial removida fora da retenção')
+            removed.append(old_day[1])
+            tail = tail[old_day.end():]
+        if removed:
+            before = head + sep + tail
+            require(all(re.search(r"PARTITION `?p" + day + r"`? VALUES LESS THAN ", tail)
+                        for day in ('20261228', '20261229')), 'Limites do dia alvo ausentes')
+            print('Partições já expiradas na retenção UTC', ','.join(removed))
+            if before == after:
+                return
     # Só aceita a expansão diária de p_future feita pela retenção. Todos
     # os caracteres antes da cauda e a definição de p_future são fixos.
     old, new = before.splitlines(keepends=True), after.splitlines(keepends=True)
-    message = 'Estrutura alterada fora da expansão permitida de p_future'
+    message = 'Mudança de partições fora da retenção reconhecida'
     require(len(new) > len(old) >= 3 and old[:-1] == new[:len(old)-1]
             and old[-1] == new[-1] and re.fullmatch(
                 r' PARTITION `?p_future`? VALUES LESS THAN \(MAXVALUE\) ENGINE = InnoDB\)', old[-1]), message)

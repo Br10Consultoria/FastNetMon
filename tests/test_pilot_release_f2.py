@@ -69,3 +69,23 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.simulate(fast=True, **opt)
             self.assertFalse(any(s.startswith('DROP') for s in self.commands))
+
+    def test_expired_prefix(self):
+        from datetime import date
+        verify = release.__globals__['verify_structure']
+        def ddl(days):
+            return ("CREATE TABLE t (id int)\n(" + ",\n ".join(
+                [f"PARTITION `p202612{d}` VALUES LESS THAN ('2026-12-{d+1}') ENGINE = InnoDB"
+                 for d in days] + ["PARTITION `p_future` VALUES LESS THAN (MAXVALUE) ENGINE = InnoDB)"]))
+        old = ddl(range(25, 30))
+        today = date(2027, 1, 2)
+        verify(old, ddl(range(26, 30)), today)
+        verify(old, ddl(range(26, 31)), today)
+        for new in (ddl(range(27, 30)), ddl([25, 27, 28, 29]), ddl([26, 27, 29]),
+                    ddl([26, 27, 28]), ddl(range(26, 30)).replace("id int", "id bigint")):
+            with self.assertRaises(RuntimeError):
+                verify(old, new, today)
+        with self.assertRaises(RuntimeError):
+            verify(old, ddl(range(26, 30)), date(2027, 1, 1))
+        with self.assertRaises(RuntimeError):
+            verify(old, ddl([29]), date(2027, 1, 7))
